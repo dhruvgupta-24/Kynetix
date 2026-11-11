@@ -13,6 +13,7 @@
 import '../models/workout_session.dart';
 import '../services/workout_service.dart';
 import '../services/recovery_service.dart';
+import '../services/hypertrophy_volume_service.dart';
 
 class WorkoutDashboardViewModel {
   // ── Weekly stats ────────────────────────────────────────────────────────────
@@ -22,6 +23,9 @@ class WorkoutDashboardViewModel {
   final int currentStreak;
   final List<String> musclesThisWeek;
   final int totalPrsAllTime;
+
+  // ── Weekly Hypertrophy Volume ────────────────────────────────────────────────
+  final WeeklyHypertrophyReport weeklyHypertrophy;
 
   // ── Split completion ─────────────────────────────────────────────────────────
   final Map<String, bool> splitCompletion;
@@ -53,6 +57,7 @@ class WorkoutDashboardViewModel {
     required this.currentStreak,
     required this.musclesThisWeek,
     required this.totalPrsAllTime,
+    required this.weeklyHypertrophy,
     required this.splitCompletion,
     required this.trainingDaysInSplit,
     required this.completedDaysThisWeek,
@@ -102,6 +107,10 @@ class WorkoutDashboardViewModel {
       }
     }
 
+    final weeklyHypertrophy = HypertrophyVolumeService.compute(
+      sessions: svc.sessions.toList(),
+    );
+
     return WorkoutDashboardViewModel(
       workoutsThisWeek: svc.workoutsThisWeek,
       totalVolumeThisWeek: svc.totalVolumeThisWeek,
@@ -109,6 +118,7 @@ class WorkoutDashboardViewModel {
       currentStreak: svc.currentStreak,
       musclesThisWeek: svc.muscleGroupsTrainedThisWeek,
       totalPrsAllTime: totalPrs,
+      weeklyHypertrophy: weeklyHypertrophy,
       splitCompletion: completion,
       trainingDaysInSplit: trainingDays,
       completedDaysThisWeek: completedDays,

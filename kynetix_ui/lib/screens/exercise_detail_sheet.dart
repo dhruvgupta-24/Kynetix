@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import '../models/exercise_definition.dart';
 import '../models/workout_split.dart';
 import '../services/workout_service.dart';
+import '../services/profile_service.dart';
+import '../services/strength_standards_service.dart';
+import '../widgets/strength_standard_card.dart';
 import '../config/app_theme.dart';
 import '../widgets/exercise_media_widget.dart';
 
@@ -65,6 +68,18 @@ class ExerciseDetailSheet extends StatelessWidget {
 
     final lastSession = history.isNotEmpty ? history.first : null;
     final lastTopSet = lastSession?.entry.topWorkingSet;
+
+    final userProfile = ProfileService.instance.currentUserProfile;
+    final strengthStandard = (hasLogs && bestE1rm > 0 && userProfile != null && userProfile.weight > 0)
+        ? StrengthStandardsService.evaluate(
+            exerciseName: definition.name,
+            exerciseId: definition.id,
+            bestE1rmKg: bestE1rm,
+            bodyweightKg: userProfile.weight,
+            gender: userProfile.gender,
+            age: userProfile.age,
+          )
+        : null;
 
     return Container(
       constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
@@ -343,6 +358,11 @@ class ExerciseDetailSheet extends StatelessWidget {
                             ),
                     ),
                   ),
+
+                  if (strengthStandard != null) ...[
+                    const SizedBox(height: KSpacing.md),
+                    StrengthStandardCard(result: strengthStandard),
+                  ],
 
                   const SizedBox(height: KSpacing.xl),
 

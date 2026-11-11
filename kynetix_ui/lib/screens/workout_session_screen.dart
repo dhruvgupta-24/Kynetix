@@ -38,6 +38,8 @@ import '../ui/k_rolling.dart';
 import 'package:flutter/services.dart' show HapticFeedback, SystemSound, SystemSoundType;
 import '../services/analytics_service.dart';
 import '../services/session_score.dart';
+import '../services/set_progression_trend.dart';
+import '../widgets/set_progression_badge.dart';
 
 // ─── WorkoutSessionScreen ─────────────────────────────────────────────────────
 //
@@ -3180,6 +3182,10 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   todaySets: widget.sets,
                   indexInToday: mainFlatIdx,
                 );
+                final trend = SetProgressionTrend.evaluate(
+                  current: mainSet,
+                  previous: prevForRow,
+                );
                 // Completed working sets in ink; PRs wear the accent (with the PR
                 // label); warm-ups stay quiet.
                 final badgeColor = isPr ? KColor.ember : (isWarmUp ? KColor.textSecondary : KColor.ink);
@@ -3212,9 +3218,20 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
-                                  style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
+                                        style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (trend != null) ...[
+                                      const SizedBox(width: 8),
+                                      SetProgressionBadge(trend: trend),
+                                    ],
+                                  ],
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
@@ -3279,6 +3296,15 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                             builder: (context) {
                               final drop = group.subSets[d];
                               final dropFlatIdx = widget.sets.indexOf(drop);
+                              final prevDrop = PreviousSetLookup.forLoggedSet(
+                                previousSets: widget.lastEntry?.sets ?? const [],
+                                todaySets: widget.sets,
+                                indexInToday: dropFlatIdx,
+                              );
+                              final dropTrend = SetProgressionTrend.evaluate(
+                                current: drop,
+                                previous: prevDrop,
+                              );
                               return Padding(
                                 padding: const EdgeInsets.only(left: 20, top: 4, bottom: 4),
                                 child: Container(
@@ -3301,9 +3327,20 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
-                                        child: Text(
-                                          '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
-                                          style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+                                        child: Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
+                                                style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (dropTrend != null) ...[
+                                              const SizedBox(width: 6),
+                                              SetProgressionBadge(trend: dropTrend),
+                                            ],
+                                          ],
                                         ),
                                       ),
                                       Semantics(

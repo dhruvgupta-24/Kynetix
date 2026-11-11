@@ -12,6 +12,7 @@ import 'workout_setup_screen.dart';
 import 'workout_session_screen.dart';
 import 'workout_history_screen.dart';
 import '../widgets/muscle_body_map.dart';
+import '../widgets/weekly_hypertrophy_card.dart';
 
 // ─── WorkoutScreen ────────────────────────────────────────────────────────────
 //
@@ -252,6 +253,17 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         key: const ValueKey('stats'),
         padding: const EdgeInsets.fromLTRB(4, 0, 4, KSpacing.xxl),
         child: _QuickStatsRow(viewModel: vm),
+      ),
+
+      // 4.5 Weekly Hypertrophy Volume
+      Padding(
+        key: const ValueKey('hypertrophy'),
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, KSpacing.xxl),
+        child: _Section(
+          title: 'Hypertrophy volume',
+          trailing: '10-20 sets optimal',
+          child: WeeklyHypertrophyCard(report: vm.weeklyHypertrophy),
+        ),
       ),
 
       // 5. Last workout
