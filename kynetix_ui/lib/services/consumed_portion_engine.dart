@@ -274,13 +274,17 @@ class ConsumedPortionEngine {
     final mlPerUnit = 65.0;
     final consumed  = carbLoad * mlPerUnit;
     final hasPakoda = ctx.lc.contains('pakoda') || ctx.lc.contains('pakora');
+    final calFloorMin = hasPakoda ? 100.0 : 30.0;
+    final calFloorMax = hasPakoda ? 130.0 : 40.0;
+    final proFloorMin = hasPakoda ? 3.0 : 1.0;
+    final proFloorMax = hasPakoda ? 4.0 : 1.5;
     final pakodaKcalMin = hasPakoda ? 100.0 : 0.0;
     final pakodaKcalMax = hasPakoda ? 150.0 : 0.0;
     return ConsumedFloor(
-      caloriesMin: ((consumed * 0.58) + pakodaKcalMin).clamp(100.0, 500.0).toDouble(),
-      caloriesMax: ((consumed * 0.58) + pakodaKcalMax).clamp(130.0, 650.0).toDouble(),
-      proteinMin:  (consumed * 0.023 * 0.88).clamp(3.0, 25.0).toDouble(),
-      proteinMax:  (consumed * 0.023       ).clamp(4.0, 30.0).toDouble(),
+      caloriesMin: ((consumed * 0.58) + pakodaKcalMin).clamp(calFloorMin, 500.0).toDouble(),
+      caloriesMax: ((consumed * 0.58) + pakodaKcalMax).clamp(calFloorMax, 650.0).toDouble(),
+      proteinMin:  (consumed * 0.023 * 0.88).clamp(proFloorMin, 25.0).toDouble(),
+      proteinMax:  (consumed * 0.023       ).clamp(proFloorMax, 30.0).toDouble(),
       rationale: 'Kadhi: ~${consumed.toInt()}ml consumed'
                  '${hasPakoda ? " + pakoda" : ""}',
     );

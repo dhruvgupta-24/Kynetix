@@ -160,7 +160,9 @@ class NutritionPipeline {
           if (_isSane(candidate, name)) {
             _debugLog('[Pipeline]     ✅ Match in UserNutritionMemory: ${candidate.calories.mid.toStringAsFixed(1)} kcal, ${candidate.protein.mid.toStringAsFixed(1)}g protein, AI BLOCKED');
             finalItems.add(candidate);
-            pinned.add(candidate.name.toLowerCase().trim());
+            if (IndianCurryTable.match(name) == null || normParsed.unit != 'serving') {
+              pinned.add(candidate.name.toLowerCase().trim());
+            }
             matchesUsed.add('user_override: $name');
             priorityLevels.add('User Memory');
             continue;

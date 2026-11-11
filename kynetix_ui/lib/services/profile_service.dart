@@ -138,9 +138,7 @@ class ProfileService {
           workoutDaysMin: toI(data['workout_days_min']) ?? backup.workoutDaysMin,
           workoutDaysMax: toI(data['workout_days_max']) ?? backup.workoutDaysMax,
           goal: toS(data['goal']) ?? backup.goal,
-          portionAnchor: data.containsKey('portion_anchor')
-              ? anchor(data['portion_anchor'])
-              : backup.portionAnchor,
+          portionAnchor: anchor(data['portion_anchor']) ?? backup.portionAnchor,
           averageDailySteps: backup.averageDailySteps,
           healthSyncEnabled: backup.healthSyncEnabled,
           lastHealthSyncAt: backup.lastHealthSyncAt,
@@ -175,7 +173,7 @@ class ProfileService {
         workoutDaysMin: toI(data['workout_days_min']) ?? local?.workoutDaysMin ?? 2,
         workoutDaysMax: toI(data['workout_days_max']) ?? local?.workoutDaysMax ?? 3,
         goal: toS(data['goal']) ?? local?.goal ?? kMaintenance,
-        portionAnchor: anchor(data['portion_anchor']),
+        portionAnchor: anchor(data['portion_anchor']) ?? local?.portionAnchor,
         averageDailySteps: null, // Not in the legacy columns.
         healthSyncEnabled: false,
         carryForwardEnabled: data['carry_forward_enabled'] as bool? ?? false,
@@ -234,7 +232,7 @@ class ProfileService {
       workoutDaysMin: base.workoutDaysMin,
       workoutDaysMax: base.workoutDaysMax,
       goal: base.goal,
-      portionAnchor: base.portionAnchor,
+      portionAnchor: base.portionAnchor ?? local.portionAnchor ?? r.portionAnchor,
       averageDailySteps: steps.averageDailySteps,
       healthSyncEnabled: local.healthSyncEnabled,
       lastHealthSyncAt: steps.lastHealthSyncAt,

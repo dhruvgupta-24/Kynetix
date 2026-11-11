@@ -113,9 +113,11 @@ class AccompanimentPortionResolver {
             riceLadles * dish.family.gramsPer(anchor, perRoti: false);
         if (dish.family != CurryFamily.raita) grams *= share;
         // An implicit "2 dal" still means two helpings' worth.
-        grams *= math.max(1.0, it.quantity);
+        final q = it.mode == EstimationMode.contextualIntake ? 1.0 : math.max(1.0, it.quantity);
+        grams *= q;
       } else {
-        grams = katoriGrams * (it.quantity > 0 ? it.quantity : 1);
+        final q = it.mode == EstimationMode.contextualIntake ? 1.0 : (it.quantity > 0 ? it.quantity : 1.0);
+        grams = katoriGrams * q;
       }
       grams = (grams / 5).round() * 5.0;
       if (grams < 5) grams = 5;
@@ -177,6 +179,9 @@ class AccompanimentPortionResolver {
   /// Grams of a curry the person stated, or null when they gave only a dish
   /// name (to be sized by the carbs).
   static double? explicitGramsOf(NutritionItem it) {
+    if (it.mode == EstimationMode.contextualIntake && it.eatingPatternScalarApplied) {
+      return null;
+    }
     final unit = it.unit.toLowerCase().trim();
     final q = it.quantity > 0 ? it.quantity : 1.0;
     switch (unit) {

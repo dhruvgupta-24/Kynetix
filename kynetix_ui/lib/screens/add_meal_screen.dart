@@ -445,6 +445,8 @@ class _AddMealScreenState extends State<AddMealScreen>
         row.source = source;
         row.isSaved = stored != null;
         row.parsed = p;
+        row.carbSized = (p.unit == 'g' || p.unit == 'serving') &&
+            IndianCurryTable.match(p.normalizedName) != null;
         row.originalCalories = cal;
         row.micros = result.items.isNotEmpty && result.items.every((i) => i.micros != null)
             ? result.items.fold<Micronutrients>(Micronutrients.empty, (a, i) => a + i.micros!)
@@ -454,6 +456,7 @@ class _AddMealScreenState extends State<AddMealScreen>
       } finally {
         if (mounted && _rows.contains(row)) {
           setState(() => row.isEstimating = false);
+          _resizeCarbSizedCurries();
           _updateTotalsAndValidate();
         }
       }
@@ -494,7 +497,7 @@ class _AddMealScreenState extends State<AddMealScreen>
         ((double.tryParse(r.calCtrl.text) ?? 0) - r.originalCalories).abs() < 1;
     final follow = {
       for (final r in _rows)
-        if (r.carbSized && !r.isSaved && untouched(r)) r,
+        if (r.carbSized && untouched(r)) r,
     };
     if (follow.isEmpty) return;
 
@@ -663,6 +666,7 @@ class _AddMealScreenState extends State<AddMealScreen>
     setState(() {
       _rows.removeAt(index);
     });
+    _resizeCarbSizedCurries();
     _updateTotalsAndValidate();
   }
 
@@ -949,7 +953,8 @@ class _AddMealScreenState extends State<AddMealScreen>
       
       final qty = row.parsed.quantity > 0.0 ? row.parsed.quantity : 1.0;
       
-      if (_rememberEdits) {
+      final touched = (cVal - row.originalCalories).abs() >= 1;
+      if (_rememberEdits && (!row.carbSized || touched)) {
         await UserNutritionMemory.instance.saveOverride(
           row.parsed.normalizedName,
           cVal / qty,

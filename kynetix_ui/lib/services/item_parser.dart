@@ -60,6 +60,11 @@ class ItemParser {
       }
     });
 
+    // 2b. Smart Compound Indian Meal Split
+    // Handles multi-item meals without explicit delimiters:
+    // e.g. "2 roti kadhi", "2 roti 1 ladle rice kadhi", "3 roti aloo gobi"
+    text = _splitCompoundMeals(text);
+
     // We now split by '|'
     final rawChunks = text.split('|').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
     if (kDebugMode) {
@@ -80,6 +85,60 @@ class ItemParser {
     }
 
     return parsedItems;
+  }
+
+  static final RegExp _midQuantitySplitRe = RegExp(
+    r'(\b[a-z]+)\s+((?:\d+(?:\.\d+)?|half|quarter|one|two|three|four)\s+[a-z])',
+  );
+
+  static const List<String> _knownCarbNouns = [
+    'rotis', 'roti', 'chapatis', 'chapati', 'phulkas', 'phulka',
+    'parathas', 'paratha', 'paranthas', 'parantha', 'naans', 'naan',
+    'kulchas', 'kulcha', 'bhaturas', 'bhatura', 'bhature',
+    'puris', 'puri', 'pooris', 'poori',
+    'chawal', 'chaawal', 'rice', 'pav', 'pao',
+  ];
+
+  static final RegExp _carbBoundarySplitRe = RegExp(
+    '\\b(${_knownCarbNouns.join('|')})\\s+([a-z]+)',
+  );
+
+  static String _splitCompoundMeals(String text) {
+    var processed = text;
+    final protected = <String, String>{};
+    int tokenIdx = 0;
+    for (final phrase in ParserLexicon.protectedPhrases) {
+      if (processed.contains(phrase)) {
+        final placeholder = '__PROT_${tokenIdx++}__';
+        protected[placeholder] = phrase;
+        processed = processed.replaceAll(phrase, placeholder);
+      }
+    }
+
+    // Split when a new quantity starts mid-text: "2 roti 1 ladle rice" -> "2 roti | 1 ladle rice"
+    processed = processed.replaceAllMapped(_midQuantitySplitRe, (m) {
+      return '${m.group(1)} | ${m.group(2)}';
+    });
+
+    // Split when a carb noun is followed by another food / dish: "2 roti kadhi" -> "2 roti | kadhi"
+    processed = processed.replaceAllMapped(_carbBoundarySplitRe, (m) {
+      final carb = m.group(1)!;
+      final nextWord = m.group(2)!;
+      const nonSplits = {
+        'canai', 'slice', 'slices', 'piece', 'pieces', 'bowl', 'bowls',
+        'plate', 'plates', 'cup', 'cups', 'ladle', 'ladles', 'spoon', 'spoons',
+        'tbsp', 'tsp', 'katori', 'katoris', 'g', 'gm', 'gms', 'gram', 'grams', 'ml',
+      };
+      if (nonSplits.contains(nextWord)) {
+        return '$carb $nextWord';
+      }
+      return '$carb | $nextWord';
+    });
+
+    for (final e in protected.entries) {
+      processed = processed.replaceAll(e.key, e.value);
+    }
+    return processed;
   }
 
   static const Set<String> _foodNounUnits = {'roti', 'rotis', 'chapati', 'chapatis', 'egg', 'eggs'};
