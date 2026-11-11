@@ -96,7 +96,9 @@ class ItemParser {
     'parathas', 'paratha', 'paranthas', 'parantha', 'naans', 'naan',
     'kulchas', 'kulcha', 'bhaturas', 'bhatura', 'bhature',
     'puris', 'puri', 'pooris', 'poori',
+    'theplas', 'thepla', 'dosas', 'dosa', 'idlis', 'idli',
     'chawal', 'chaawal', 'rice', 'pav', 'pao',
+    'bread', 'breads', 'toast', 'toasts', 'slices',
   ];
 
   static final RegExp _carbBoundarySplitRe = RegExp(
@@ -128,6 +130,8 @@ class ItemParser {
         'canai', 'slice', 'slices', 'piece', 'pieces', 'bowl', 'bowls',
         'plate', 'plates', 'cup', 'cups', 'ladle', 'ladles', 'spoon', 'spoons',
         'tbsp', 'tsp', 'katori', 'katoris', 'g', 'gm', 'gms', 'gram', 'grams', 'ml',
+        'ki', 'ke', 'ka', 'with', 'and', 'or', 'fried', 'white', 'brown', 'plain',
+        'steamed', 'boiled',
       };
       if (nonSplits.contains(nextWord)) {
         return '$carb $nextWord';

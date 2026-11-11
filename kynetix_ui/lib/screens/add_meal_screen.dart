@@ -377,7 +377,7 @@ class _AddMealScreenState extends State<AddMealScreen>
         ..microsKcal = cal
         ..carbSized = item.unit == 'g' &&
             item.mode == EstimationMode.contextualIntake &&
-            IndianCurryTable.match(item.name) != null;
+            (IndianCurryTable.match(item.name) != null || role == FoodRole.accompaniment);
 
       row.calCtrl.addListener(_onMacroFieldChanged);
       row.proCtrl.addListener(_onMacroFieldChanged);
@@ -446,7 +446,7 @@ class _AddMealScreenState extends State<AddMealScreen>
         row.isSaved = stored != null;
         row.parsed = p;
         row.carbSized = (p.unit == 'g' || p.unit == 'serving') &&
-            IndianCurryTable.match(p.normalizedName) != null;
+            (IndianCurryTable.match(p.normalizedName) != null || row.role == FoodRole.accompaniment);
         row.originalCalories = cal;
         row.micros = result.items.isNotEmpty && result.items.every((i) => i.micros != null)
             ? result.items.fold<Micronutrients>(Micronutrients.empty, (a, i) => a + i.micros!)

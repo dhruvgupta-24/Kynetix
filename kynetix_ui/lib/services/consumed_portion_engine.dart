@@ -110,12 +110,17 @@ class ConsumedPortionEngine {
       _DalKind.tadka   => (105.0, 4.5),
       _DalKind.makhani => (140.0, 5.5),
     };
-    // Floors: roughly what one roti's worth of that dal would give.
-    final (calFloorMin, calFloorMax, proFloorMin, proFloorMax) = switch (kind) {
-      _DalKind.thin    => ( 50.0,  65.0, 2.5, 3.5),
-      _DalKind.tadka   => ( 90.0, 105.0, 3.5, 4.5),
-      _DalKind.makhani => (120.0, 140.0, 4.5, 5.5),
+    // Floors: scaled with carb load to protect small/carb-anchored portions.
+    final (baseFloorMin, baseFloorMax, baseProMin, baseProMax) = switch (kind) {
+      _DalKind.thin    => ( 30.0,  45.0, 1.5, 2.5),
+      _DalKind.tadka   => ( 55.0,  75.0, 2.5, 3.5),
+      _DalKind.makhani => ( 80.0, 100.0, 3.5, 4.5),
     };
+    final scale = carbLoad.clamp(0.4, 1.0);
+    final calFloorMin = (baseFloorMin * scale).toDouble();
+    final calFloorMax = (baseFloorMax * scale).toDouble();
+    final proFloorMin = (baseProMin * scale).toDouble();
+    final proFloorMax = (baseProMax * scale).toDouble();
     final multiplier = ctx.isRestaurant ? 1.35 : 1.0;
     final label = switch (kind) {
       _DalKind.thin    => 'Thin',
@@ -227,11 +232,16 @@ class ConsumedPortionEngine {
   ConsumedFloor _drySabzi(_MealCtx ctx, double carbLoad) {
     final gPerUnit = 52.0;
     final consumed = carbLoad * gPerUnit;
+    final scale = carbLoad.clamp(0.4, 1.0);
+    final calFloorMin = (30.0 * scale).toDouble();
+    final calFloorMax = (45.0 * scale).toDouble();
+    final proFloorMin = (0.8 * scale).toDouble();
+    final proFloorMax = (1.2 * scale).toDouble();
     return ConsumedFloor(
-      caloriesMin: (consumed * 0.90 * 0.88).clamp(60.0, 400.0).toDouble(),
-      caloriesMax: (consumed * 0.90       ).clamp(80.0, 500.0).toDouble(),
-      proteinMin:  (consumed * 0.020 * 0.88).clamp(1.0, 20.0).toDouble(),
-      proteinMax:  (consumed * 0.020       ).clamp(2.0, 25.0).toDouble(),
+      caloriesMin: (consumed * 0.90 * 0.88).clamp(calFloorMin, 400.0).toDouble(),
+      caloriesMax: (consumed * 0.90       ).clamp(calFloorMax, 500.0).toDouble(),
+      proteinMin:  (consumed * 0.020 * 0.88).clamp(proFloorMin, 20.0).toDouble(),
+      proteinMax:  (consumed * 0.020       ).clamp(proFloorMax, 25.0).toDouble(),
       rationale: 'Dry sabzi: ~${consumed.toInt()}g consumed',
     );
   }
@@ -241,11 +251,16 @@ class ConsumedPortionEngine {
     final mlPerUnit = 48.0;
     final consumed  = carbLoad * mlPerUnit;
     final multiplier = ctx.isRestaurant ? 1.2 : 1.0;
+    final scale = carbLoad.clamp(0.4, 1.0);
+    final calFloorMin = (30.0 * scale).toDouble();
+    final calFloorMax = (45.0 * scale).toDouble();
+    final proFloorMin = (0.6 * scale).toDouble();
+    final proFloorMax = (1.0 * scale).toDouble();
     return ConsumedFloor(
-      caloriesMin: ((consumed * 0.78) * multiplier * 0.85).clamp(60.0, 400.0).toDouble(),
-      caloriesMax: ((consumed * 0.78) * multiplier       ).clamp(80.0, 500.0).toDouble(),
-      proteinMin:  ((consumed * 0.016) * multiplier * 0.85).clamp(1.0, 20.0).toDouble(),
-      proteinMax:  ((consumed * 0.016) * multiplier       ).clamp(2.0, 25.0).toDouble(),
+      caloriesMin: ((consumed * 0.78) * multiplier * 0.85).clamp(calFloorMin, 400.0).toDouble(),
+      caloriesMax: ((consumed * 0.78) * multiplier       ).clamp(calFloorMax, 500.0).toDouble(),
+      proteinMin:  ((consumed * 0.016) * multiplier * 0.85).clamp(proFloorMin, 20.0).toDouble(),
+      proteinMax:  ((consumed * 0.016) * multiplier       ).clamp(proFloorMax, 25.0).toDouble(),
       rationale: 'Gravy sabzi: ~${consumed.toInt()}ml consumed',
     );
   }
@@ -412,11 +427,19 @@ class _MealCtx {
     }
     if (_hasAny(lc, ['aloo jeera', 'bhindi', 'gobhi', 'gobi',
                       'aloo sabzi', 'dry sabzi', 'aloo matar dry',
-                      'baingan'])) {
+                      'baingan', 'karela', 'tindora', 'shimla mirch', 'beans'])) {
       return _DishProfile.drySabzi;
     }
     if (_hasAny(lc, ['sabzi', 'curry', 'gravy', 'mixed veg',
-                      'methi', 'palak', 'saag'])) {
+                      'methi', 'palak', 'saag', 'lauki', 'ghiya', 'tori',
+                      'turai', 'tinda', 'arbi', 'parwal', 'kathal'])) {
+      return _DishProfile.gravySabzi;
+    }
+    // Generalized accompaniment fallback
+    if (FoodRoleClassifier.classify(lc) == FoodRole.accompaniment) {
+      if (lc.contains('dry') || lc.contains('fry') || lc.contains('bharta')) {
+        return _DishProfile.drySabzi;
+      }
       return _DishProfile.gravySabzi;
     }
     return null;

@@ -160,7 +160,9 @@ class NutritionPipeline {
           if (_isSane(candidate, name)) {
             _debugLog('[Pipeline]     ✅ Match in UserNutritionMemory: ${candidate.calories.mid.toStringAsFixed(1)} kcal, ${candidate.protein.mid.toStringAsFixed(1)}g protein, AI BLOCKED');
             finalItems.add(candidate);
-            if (IndianCurryTable.match(name) == null || normParsed.unit != 'serving') {
+            final isAccompaniment = IndianCurryTable.match(name) != null ||
+                FoodRoleClassifier.classify(name) == FoodRole.accompaniment;
+            if (!isAccompaniment || normParsed.unit != 'serving') {
               pinned.add(candidate.name.toLowerCase().trim());
             }
             matchesUsed.add('user_override: $name');

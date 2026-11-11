@@ -121,6 +121,10 @@ class FoodRoleClassifier {
     'pancake', 'waffle', 'crepe',
   ];
 
+  static final _dishSuffixPattern = RegExp(
+    r'\b(curry|gravy|masala|sabzi|sabji|subzi|tarkari|bhaji|korma|kurma|bhurji|saag|makhani|rasam|sambar|sambhar|kadhi|kadi|salan|kootu|poriyal|thoran|avial|kuzhambu|kulambu|saaru|charu|jhol|tari|sukka)\b',
+  );
+
   static const _accompanimentKeywords = <String>[
     // Indian dishes
     'dal', 'daal', 'rajma', 'channa', 'chole', 'chickpea', 'chhole',
@@ -131,6 +135,11 @@ class FoodRoleClassifier {
     'kala chana', 'black chana', 'kidney bean',
     'chana', 'chane', 'lobia', 'matar', 'kofta', 'aloo',
     'mix veg', 'kadhai',
+    'lauki', 'ghiya', 'dudhi', 'tori', 'turai', 'torai', 'ridge gourd', 'gilki',
+    'tinda', 'tinde', 'karela', 'bitter gourd', 'arbi', 'arvi', 'colocasia',
+    'tindora', 'kundru', 'ivy gourd', 'parwal', 'shimla mirch', 'capsicum',
+    'kathal', 'jackfruit', 'shalgam', 'soya chaap', 'chaap',
+    'dahi', 'curd', 'raita', 'pachadi',
     // Western / global
     'sauce', 'pasta sauce', 'marinara', 'bolognese', 'alfredo', 'pesto',
     'salsa', 'enchilada sauce', 'tikka sauce',
@@ -152,6 +161,7 @@ class FoodRoleClassifier {
   static FoodRole classify(String normalizedFoodName) {
     final lc = normalizedFoodName.toLowerCase();
     if (_dalPattern.hasMatch(lc) ||
+        _dishSuffixPattern.hasMatch(lc) ||
         _matchesAny(lc, _accompanimentDishKeywords)) {
       return FoodRole.accompaniment;
     }

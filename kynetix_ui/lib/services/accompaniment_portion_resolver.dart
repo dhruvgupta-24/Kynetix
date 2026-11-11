@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../data/indian_curry_table.dart';
 import '../models/nutrition_result.dart';
 import '../models/user_profile.dart' show PortionAnchor;
+import 'food_role_classifier.dart';
 import 'mock_estimation_service.dart' show NutrientRange;
 
 // ─── AccompanimentPortionResolver ─────────────────────────────────────────────
@@ -87,7 +88,13 @@ class AccompanimentPortionResolver {
       if (carbIdx.contains(i)) continue;
       final it = items[i];
       if (pinned.contains(it.name.toLowerCase().trim())) continue;
-      final dish = IndianCurryTable.match(it.name);
+      var dish = IndianCurryTable.match(it.name);
+      if (dish == null) {
+        final role = FoodRoleClassifier.classify(it.name);
+        if (role == FoodRole.accompaniment) {
+          dish = _syntheticDishFor(it);
+        }
+      }
       if (dish == null) continue;
       dishes[i] = dish;
       final g = explicitGramsOf(it);
@@ -307,6 +314,83 @@ class AccompanimentPortionResolver {
       fiber: r(0.4),
       eatingPatternScalarApplied: true,
       micros: it.micros == null || it.calories.mid <= 0 ? null : it.micros!.scaled(130 * grams / 100 / it.calories.mid),
+    );
+  }
+
+  static final RegExp _liquidRe = RegExp(
+    r'\b(dal|daal|dhal|sambar|sambhar|rasam|kadhi|kadi|soup|shorba|broth|kootu|jhol|tari|saaru|charu|kuzhambu|kulambu)\b',
+  );
+  static final RegExp _raitaRe = RegExp(
+    r'\b(raita|dahi|curd|yogurt|pachadi|tzatziki)\b',
+  );
+  static final RegExp _legumeRe = RegExp(
+    r'\b(chole|chhole|chana|rajma|rajmah|lobia|beans?|chawli|chickpea|chickpeas|kidney bean|kidney beans)\b',
+  );
+  static final RegExp _richRe = RegExp(
+    r'\b(paneer|chicken|meat|mutton|lamb|fish|prawns?|shrimp|egg|anda|machli|soya|chaap|korma|kurma|makhani|kofta|butter|malai|bhurji|tikka|keema|kheema|sukka)\b',
+  );
+  static final RegExp _dryRe = RegExp(
+    r'\b(dry|sukhi|sookhi|fry|bharta|bhujia|jeera|bhindi|karela|tindora|shimla mirch|gobi|gobhi|cabbage|patta|bandh|poriyal|thoran|bhaja)\b',
+  );
+
+  /// Builds a dynamic [CurryDish] for any accompaniment not in the static
+  /// [IndianCurryTable], using its estimated macros per 100g.
+  static CurryDish _syntheticDishFor(NutritionItem it) {
+    final lc = it.name.toLowerCase().trim();
+    final CurryFamily family;
+    if (_liquidRe.hasMatch(lc)) {
+      family = CurryFamily.liquid;
+    } else if (_raitaRe.hasMatch(lc)) {
+      family = CurryFamily.raita;
+    } else if (_legumeRe.hasMatch(lc)) {
+      family = CurryFamily.legume;
+    } else if (_richRe.hasMatch(lc)) {
+      family = CurryFamily.rich;
+    } else if (_dryRe.hasMatch(lc)) {
+      family = CurryFamily.dry;
+    } else {
+      family = CurryFamily.vegGravy;
+    }
+
+    final (baseKcal100, basePro100, baseCarb100, baseFat100, baseFib100) = switch (family) {
+      CurryFamily.liquid   => (75.0, 3.8, 9.0, 2.2, 1.8),
+      CurryFamily.rasam    => (30.0, 1.0, 4.0, 1.1, 0.6),
+      CurryFamily.legume   => (130.0, 5.5, 14.0, 5.0, 5.0),
+      CurryFamily.rich     => (160.0, 8.0, 7.0, 12.0, 1.5),
+      CurryFamily.vegGravy => (80.0, 2.0, 8.0, 4.5, 2.5),
+      CurryFamily.dry      => (90.0, 2.0, 9.0, 5.0, 3.0),
+      CurryFamily.raita    => (55.0, 2.8, 5.0, 2.5, 0.3),
+    };
+
+    final kcalMid = it.calories.mid;
+    final double kcal100, pro100, carb100, fat100, fib100;
+    if (kcalMid > 0) {
+      final refGrams = (it.unit.toLowerCase() == 'g' || it.unit.toLowerCase() == 'ml') && it.quantity > 0
+          ? it.quantity
+          : katoriGrams;
+      final scaleTo100 = 100.0 / refGrams;
+      kcal100 = (kcalMid * scaleTo100).clamp(20.0, 450.0);
+      pro100 = (it.protein.mid * scaleTo100).clamp(0.0, 50.0);
+      carb100 = ((it.carbohydrates?.mid ?? 0) * scaleTo100).clamp(0.0, 50.0);
+      fat100 = ((it.fat?.mid ?? 0) * scaleTo100).clamp(0.0, 40.0);
+      fib100 = ((it.fiber?.mid ?? 0) * scaleTo100).clamp(0.0, 20.0);
+    } else {
+      kcal100 = baseKcal100;
+      pro100 = basePro100;
+      carb100 = baseCarb100;
+      fat100 = baseFat100;
+      fib100 = baseFib100;
+    }
+
+    return CurryDish(
+      it.name,
+      family,
+      kcal100,
+      pro100,
+      carb100,
+      fat100,
+      fib100,
+      aliases: [lc],
     );
   }
 
