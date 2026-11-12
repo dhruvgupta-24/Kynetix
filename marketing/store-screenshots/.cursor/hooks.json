@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "npx -y @reticlehq/server@3.9.0 hook prompt --agent cursor"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "npx -y @reticlehq/server@3.9.0 hook tool --agent cursor",
+        "matcher": "Shell|Write|Delete"
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "npx -y @reticlehq/server@3.9.0 hook tool --agent cursor",
+        "matcher": "Shell|Write|Delete"
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "npx -y @reticlehq/server@3.9.0 hook tool --agent cursor"
+      }
+    ]
+  }
+}

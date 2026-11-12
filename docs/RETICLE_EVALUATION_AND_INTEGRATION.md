@@ -87,37 +87,28 @@ Reticle provides full, native support for modern web environments (React, Next.j
 
 ---
 
-## 4. Integration Matrix & Recommendations
+## 4. Integration Matrix & Implementation Status
 
-| System Surface | Technology | Reticle Compatibility | Recommended Implementation |
+| System Surface | Technology | Reticle Compatibility | Implementation Status |
 |---|---|---|---|
-| **Kynetix Web (`site/`)** | Web / HTML / JS / Astro | **Full (Native)** | Install Reticle CLI/SDK in `site/` to verify CTA links, form submissions, and responsive layouts before deployment. |
-| **Flutter Mobile (`kynetix_ui`)** | Flutter / Dart | **Architectural Blueprint** | Continue using `flutter test` for deterministic logic and `mobile-mcp` for emulator control; monitor Reticle's roadmap for native mobile SDKs. |
-| **Agent Core Playbooks** | `00-AGENT-CORE.md` | **Integrated** | Documented under Section 3 (MCP Directory) and Section 4 (Agent Workflow Skills). |
+| **Marketing Web App (`marketing/store-screenshots`)** | Next.js 16 / React 19 | **Full (Native)** | **APPLIED & WIRED**: `@reticlehq/react` and `@reticlehq/next` installed. `withReticle` wired in `next.config.mjs`, `ReticleDev` mounted in `src/app/layout.tsx`. Typecheck and production build pass with 0 errors. |
+| **Kynetix Landing Page (`site/`)** | Web / Static HTML / JS | **Full (Native)** | Compatible via local preview server script injection or Astro/Vite plugins. |
+| **Flutter Mobile (`kynetix_ui`)** | Flutter / Dart | **Architectural Blueprint** | Reticle's published SDKs target JavaScript runtimes. Flutter verification uses `flutter test` and `mobile-mcp` (ADB emulator control), following the inside-out perception architecture. |
+| **Agent Core Playbooks** | `00-AGENT-CORE.md` | **Integrated** | Documented under Section 1.2, Section 3 (MCP Directory) and Section 4 (Agent Workflow Skills). |
 | **Engineering Standards** | `02-ENGINEERING.md` | **Integrated** | Documented under Section 1.3 as the machine-native inside-out verification standard. |
 
 ---
 
-## 5. Getting Started with Reticle for Kynetix Web
+## 5. Live Verification & Agent Configuration
 
-To initialize Reticle for the Kynetix web presence:
+Reticle is installed on this machine and registered across all AI agent tools:
 
-```bash
-# 1. Install Reticle CLI / MCP server
-npx -y @reticlehq/cli@latest init
+1. **Global Server & MCP Bridge:**
+   - Package: `@reticlehq/server` installed globally.
+   - MCP Server registered with Antigravity, Claude Code, Cursor, Gemini CLI, and Codex.
+2. **Next.js Web Application Integration (`marketing/store-screenshots`):**
+   - Config: `.reticle.json`, `RETICLE.md`, `CLAUDE.md`, `AGENTS.md` generated.
+   - In-app dev sensor: `src/app/reticle-dev.tsx` mounted conditionally in `src/app/layout.tsx` (`NODE_ENV === 'development'`).
+   - Turbopack compiler bridge: `withReticle(nextConfig)` in `next.config.mjs`.
+   - Verification: `npm run typecheck` and `npm run build` pass with 0 errors.
 
-# 2. Start the local preview server with Reticle instrumentation
-npm run dev
-
-# 3. Add to AI Agent configuration (e.g. claude_desktop_config.json or cursor settings)
-{
-  "mcpServers": {
-    "reticle": {
-      "command": "npx",
-      "args": ["-y", "@reticlehq/mcp@latest"]
-    }
-  }
-}
-```
-
-When an agent works on web tasks, it can now invoke `reticle_*` MCP tools to observe live DOM states, verify network requests, and validate fixes with absolute certainty.

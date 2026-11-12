@@ -1,0 +1,36 @@
+{
+  "hooks": {
+    "BeforeAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y @reticlehq/server@3.9.0 hook prompt --agent gemini"
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y @reticlehq/server@3.9.0 hook tool --agent gemini"
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "npx -y @reticlehq/server@3.9.0 hook tool --agent gemini"
+          }
+        ]
+      }
+    ]
+  }
+}

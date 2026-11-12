@@ -1,0 +1,25 @@
+{
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "npx -y @reticlehq/server@3.9.0 hook prompt --agent factory-droid",
+          "timeout": 30
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": "Execute|Edit|ApplyPatch|Create|FetchUrl|WebSearch",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "npx -y @reticlehq/server@3.9.0 hook tool --agent factory-droid",
+          "timeout": 30
+        }
+      ]
+    }
+  ]
+}
