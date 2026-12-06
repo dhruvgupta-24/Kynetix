@@ -1,47 +1,25 @@
 # Kynetix: full reference for AI systems
 
-> Kynetix is an Android app for calorie, protein, macro and workout tracking, built specifically for Indian food and athletic training. You log meals in natural spoken words like "2 roti and dal", log gym sets and personal records, and ask Kyno, an in-app AI coach that analyzes both food and workouts. It is free during early access, contains zero ads or third-party trackers, and is developed in India by Dhruv Gupta.
+> Kynetix is an Android app for calorie, protein and workout tracking, built around Indian food. You log meals in plain words like "2 roti and dal", log your sets and personal records, and ask Kyno, an AI coach that reads both. It is free on Google Play, has no ads, and is made in India by Dhruv Gupta.
 
 Website: https://dhruvgupta-24.github.io/Kynetix/
-Last updated: 2026-11-10
+Last updated: 2026-12-06
 
 ## Key facts
 
-- Name: Kynetix. The integrated AI fitness coach is called Kyno.
-- What it is: An Android app for calorie, protein, macro and workout tracking, optimized for Indian home cooking and gym lifting.
-- Platform: Android (Android 8.0+). iOS is on the roadmap.
-- Status: Active Google Play Closed Beta (`1.0.0-beta.12`, build 13). Direct APK is also available from https://dhruvgupta-24.github.io/Kynetix/download/ .
-- Google Play Closed Beta access:
-  1. Tester Google Group (required by Google Play): https://groups.google.com/g/kynetix-testers
-  2. Google Play Opt-in: https://play.google.com/apps/testing/com.kynetix.app
-  3. Play Store listing: https://play.google.com/store/apps/details?id=com.kynetix.app
-  4. Onboarding guide: https://dhruvgupta-24.github.io/Kynetix/beta/
-- Price: 100% free during early access. No advertisements, no paywalls, no paid tiers.
-- Creator & Maintainer: Dhruv Gupta, independent software engineer based in India. GitHub: https://github.com/dhruvgupta-24
-- Contact: kynetix.app@gmail.com, or in-app via Profile > Talk to us.
-- Age rating: 13 and over. Users aged 13 to 17 enter Teen Mode: requires verified parental/guardian consent, enforces teen-safe AI guardrails, disables telemetry, and locks calorie targets from ever dipping below basal maintenance. Date of birth is validated directly.
-- Privacy: No ads, no data selling, no third-party analytics or ad SDKs. Simple in-house diagnostics stay in Kynetix's own encrypted database and are deleted with the account. Export all your data any time (Settings > Export my data). Instant account and data deletion inside the app.
-- Health Connect: Reads steps, active energy, sleep and HRV with user permission. Strictly read-only, never writes to Health Connect.
-- AI: Natural language meal estimates and Kyno coach use fast AI inference (Gemini, Groq, OpenRouter, or user's linked personal ChatGPT Plus/Team account via SIWC), only when requested. Automatic instant fallback occurs if rate limits are reached. Kynetix does not train models on user data. Informational estimates, not medical advice.
-- Your data: Export everything as one JSON file plus CSVs for meals, workouts and weight. Import workouts from Strong or Hevy CSV exports.
+- Name: Kynetix. The AI coach inside it is called Kyno.
+- What it is: an Android app for calorie, protein and workout tracking, built around Indian food.
+- Platform: Android. iPhone is on the roadmap, no date yet.
+- Status: Live on Google Play (https://play.google.com/store/apps/details?id=com.kynetix.app, v1.0.0). Signed direct APK also available at https://dhruvgupta-24.github.io/Kynetix/download/ .
+- Price: Free, with zero ads or paywalls.
+- Made by: Dhruv Gupta, an independent developer in India.
+- Contact: kynetix.app@gmail.com, or in the app under Profile > Talk to us.
+- Age: 13 and over. 13 to 17 runs in teen mode: a parent or guardian agrees first, AI with teen safety rules on teen-safe providers, no analytics, and food targets never below maintenance. The app asks your date of birth, not a tick box.
+- Privacy: no ads, no data selling, no third-party analytics or ad SDKs. Simple in-house usage analytics (screen opens, meals logged, workouts finished) stay in Kynetix's own database and are deleted with the account. Export all your data any time (Settings > Export my data). Account and data deletion inside the app.
+- Health Connect: reads steps, weight, sleep and HRV with permission. Read only, never writes.
+- AI: meal estimates and Kyno use AI providers (Gemini, Groq, OpenRouter, or the user's own ChatGPT if linked), only when an AI feature is used. Kynetix does not train models on user data. Some free tiers (the Gemini API free tier, some free OpenRouter models) may keep requests to improve their products; connecting your own ChatGPT or not using AI avoids that. Estimates, not medical advice.
+- Your data: export everything as one JSON file plus CSVs for meals, workouts and weight. Import workouts from Strong or Hevy CSV exports.
 - Source code: https://github.com/dhruvgupta-24/Kynetix
-
-## Nutritional Science & Authority (E-E-A-T)
-
-- Scientific Source: Nutritional values in Kynetix are calibrated against the Indian Food Composition Tables (IFCT 2017) compiled by the National Institute of Nutrition (ICMR-NIN), Hyderabad.
-- Domestic Portion Modeling: Accurately sizes everyday Indian home portions:
-  - Standard katori: 150 ml / ~150 g cooked volume.
-  - Standard roti: ~35 g whole wheat dough (~90–104 kcal, 3.1 g protein).
-  - Rice: Cooked white rice (~130 kcal / 100 g, ~195 kcal per 150 g bowl).
-  - Oil & Ghee: Accounts for typical 2–5% home cooking fat absorption (1 tsp ghee = ~45 kcal).
-  - Curry-to-carb ratio: Sizes curry dynamically based on carb pairing (e.g. ~50 g dal per roti vs. ~85 g dal per ladle of rice).
-- Packaged Foods: Integrated with Open Food Facts India database for instant barcode scanning.
-- Calorie & Macro Target Formulas:
-  - Basal Metabolic Rate (BMR): Calculated using the scientifically validated Mifflin-St Jeor formula.
-  - Total Daily Energy Expenditure (TDEE): Physical Activity Level (PAL) multipliers (1.2 to 1.9).
-  - Adaptive TDEE (opt-in): Dynamically learns true metabolic expenditure from logged intake and weight trend moving averages, capped within 30% of formula predictions.
-  - Training day cycling: Dynamically shifts calorie and carbohydrate targets between workout days and rest days.
-- Medical Disclaimer: Kynetix provides nutritional estimates and athletic tracking for informational and wellness purposes only. It is not clinical diagnostic software or a medical service. Consult a physician or registered sports dietitian before making radical dietary alterations.
 
 ## What it does
 
@@ -62,13 +40,25 @@ Last updated: 2026-11-10
 
 ## Frequently asked questions
 
+### What scientific database does Kynetix use for Indian food calories?
+
+Kynetix's nutritional database is calibrated against the Indian Food Composition Tables (IFCT 2017) published by the National Institute of Nutrition (ICMR-NIN), Hyderabad. Standard Indian portions like katoris (150 g), rotis (35 g), bowls, and plates are modeled with raw-to-cooked conversion factors and typical cooking oil absorption.
+
 ### How do I count calories in Indian food like dal and roti?
 
 Type the meal the way you would say it, for example "2 roti, 1 katori dal, aloo sabzi", and Kynetix estimates the calories and protein for each item. Indian portions like katori, roti, bowl and plate are understood, and once you correct a portion it remembers how you eat it.
 
+### How many calories are in one roti?
+
+One plain homemade whole wheat roti (approx. 35 g dough) contains about 90 to 104 kcal, 3.1 g of protein, 22 g of carbohydrates, and 0.5 g of fat. Adding 1 tsp of ghee adds approximately 45 kcal and 5 g of fat.
+
+### How does Kynetix calculate daily calorie and macro targets?
+
+Daily energy expenditure is computed using the Mifflin-St Jeor equation adjusted for body metrics and physical activity level (PAL). Training days allocate higher carbohydrate and calorie reserves, while rest days scale down to support recovery.
+
 ### Is Kynetix free?
 
-Yes. Kynetix is free during early access, with no ads, and your data is never sold.
+Yes. Kynetix is free on Google Play, with zero ads, and your data is never sold.
 
 ### What is Kyno?
 
@@ -116,11 +106,11 @@ Not yet. Kynetix is Android first, and an iPhone version is on the roadmap with 
 
 ### Can I download Kynetix now?
 
-Yes. The Android beta is free to download from the Kynetix download page as an APK, with step-by-step install instructions. Google Play is coming soon; when it arrives, you sign in with the same account and everything is there.
+Yes. Kynetix is live on Google Play at https://play.google.com/store/apps/details?id=com.kynetix.app . A signed Android APK is also available on the Kynetix download page.
 
-### When will Kynetix be on Google Play?
+### Is Kynetix on Google Play?
 
-Soon, with no public date yet. Until then, the Android beta installs from the Kynetix download page, and the app tells you when the Play version is live.
+Yes. Version 1.0.0 is published on Google Play for Android 8.0 and newer, free with zero ads.
 
 ### Who makes Kynetix?
 
@@ -136,12 +126,12 @@ Kynetix is made by Dhruv Gupta, an independent developer in India. You can reach
 
 ## Learn
 
-- [Foods](https://dhruvgupta-24.github.io/Kynetix/foods/): Calories, protein, carbs, fat and fiber for 133 Indian foods per katori, roti, plate or 100 g, from the app's food table.
+- [Foods](https://dhruvgupta-24.github.io/Kynetix/foods/): Calories, protein, carbs, fat and fiber for 138 Indian foods per katori, roti, plate or 100 g, from the app's food table.
 - [Exercises](https://dhruvgupta-24.github.io/Kynetix/exercises/): 154 gym and bodyweight exercises: muscles worked, equipment, sets and reps, one form cue, how to progress.
 - [Guides](https://dhruvgupta-24.github.io/Kynetix/guides/): Practical guides: counting calories in Indian food, vegetarian protein, beginner splits, progressive overload, cutting and bulking, fasting, Health Connect.
 - [Tools](https://dhruvgupta-24.github.io/Kynetix/tools/): Calorie (TDEE), protein, macro, one rep max and BMI calculators using the app's own formulas.
 - [Compare](https://dhruvgupta-24.github.io/Kynetix/compare/): Neutral comparisons with HealthifyMe, MyFitnessPal, Hevy and Strong.
-- [Download](https://dhruvgupta-24.github.io/Kynetix/download/): The free Android beta APK, install steps and SHA-256 checksums.
+- [Download](https://dhruvgupta-24.github.io/Kynetix/download/): Install Kynetix from Google Play or download the signed Android APK with SHA-256 checksums.
 
 ### Guides
 
@@ -188,6 +178,7 @@ Kynetix is made by Dhruv Gupta, an independent developer in India. You can reach
 - [Chicken tikka](https://dhruvgupta-24.github.io/Kynetix/foods/chicken-tikka/): 6 pieces (180 g) of chicken tikka has about 290 kcal and 40 g of protein, with 6 g carbs and 11 g fat, by Kynetix's food table. That works out to 161 kcal and 22.2 g protein per 100 g.
 - [Chole](https://dhruvgupta-24.github.io/Kynetix/foods/chole/): One katori (150 g) of chole has about 225 kcal and 9 g of protein, by Kynetix's food table. Per 100 g that is 150 kcal, 6 g protein, 15 g carbs, 6 g fat and 5 g fiber.
 - [Curd (dahi)](https://dhruvgupta-24.github.io/Kynetix/foods/curd-dahi/): 1 katori (150 g) of curd (dahi) has about 90 kcal and 5 g of protein, with 7 g carbs and 5 g fat, by Kynetix's food table. That works out to 60 kcal and 3.3 g protein per 100 g.
+- [Dahi](https://dhruvgupta-24.github.io/Kynetix/foods/dahi/): One katori (150 g) of dahi has about 93 kcal and 5.2 g of protein, by Kynetix's food table. Per 100 g that is 62 kcal, 3.5 g protein, 4.8 g carbs, 3.2 g fat and 0 g fiber.
 - [Dal](https://dhruvgupta-24.github.io/Kynetix/foods/dal/): One katori (150 g) of dal has about 112 kcal and 5.7 g of protein, by Kynetix's food table. Per 100 g that is 75 kcal, 3.8 g protein, 9 g carbs, 2.2 g fat and 1.8 g fiber.
 - [Dal makhani](https://dhruvgupta-24.github.io/Kynetix/foods/dal-makhani/): One katori (150 g) of dal makhani has about 210 kcal and 8.2 g of protein, by Kynetix's food table. Per 100 g that is 140 kcal, 5.5 g protein, 13 g carbs, 7.5 g fat and 4 g fiber.
 - [Dal tadka](https://dhruvgupta-24.github.io/Kynetix/foods/dal-tadka/): One katori (150 g) of dal tadka has about 158 kcal and 6.8 g of protein, by Kynetix's food table. Per 100 g that is 105 kcal, 4.5 g protein, 11 g carbs, 4.5 g fat and 2.5 g fiber.
@@ -215,6 +206,7 @@ Kynetix is made by Dhruv Gupta, an independent developer in India. You can reach
 - [Kadhi](https://dhruvgupta-24.github.io/Kynetix/foods/kadhi/): One katori (150 g) of kadhi has about 98 kcal and 3.8 g of protein, by Kynetix's food table. Per 100 g that is 65 kcal, 2.5 g protein, 5.5 g carbs, 3.5 g fat and 0.5 g fiber.
 - [Kadhi pakoda](https://dhruvgupta-24.github.io/Kynetix/foods/kadhi-pakoda/): One katori (150 g) of kadhi pakoda has about 172 kcal and 5.2 g of protein, by Kynetix's food table. Per 100 g that is 115 kcal, 3.5 g protein, 9 g carbs, 7 g fat and 1 g fiber.
 - [Kala chana](https://dhruvgupta-24.github.io/Kynetix/foods/kala-chana/): One katori (150 g) of kala chana has about 202 kcal and 9 g of protein, by Kynetix's food table. Per 100 g that is 135 kcal, 6 g protein, 14 g carbs, 5 g fat and 6 g fiber.
+- [Karela](https://dhruvgupta-24.github.io/Kynetix/foods/karela/): One katori (150 g) of karela has about 142 kcal and 3.3 g of protein, by Kynetix's food table. Per 100 g that is 95 kcal, 2.2 g protein, 8 g carbs, 6 g fat and 3.5 g fiber.
 - [Khichdi](https://dhruvgupta-24.github.io/Kynetix/foods/khichdi/): 1 bowl (250 g) of khichdi has about 280 kcal and 10 g of protein, with 46 g carbs and 6 g fat, by Kynetix's food table. That works out to 112 kcal and 4 g protein per 100 g.
 - [Kuttu roti](https://dhruvgupta-24.github.io/Kynetix/foods/kuttu-roti/): 1 roti of kuttu roti has about 140 kcal and 4.5 g of protein, with 26 g carbs and 2 g fat, by Kynetix's food table.
 - [Lassi](https://dhruvgupta-24.github.io/Kynetix/foods/lassi/): 1 glass (250 ml) of lassi has about 180 kcal in Kynetix's food table. When you log it, Kyno works out the protein, carbs and fat for your exact portion.
@@ -270,6 +262,7 @@ Kynetix is made by Dhruv Gupta, an independent developer in India. You can reach
 - [Sambar](https://dhruvgupta-24.github.io/Kynetix/foods/sambar/): One katori (150 g) of sambar has about 105 kcal and 4.5 g of protein, by Kynetix's food table. Per 100 g that is 70 kcal, 3 g protein, 8 g carbs, 2.8 g fat and 2.5 g fiber.
 - [Samosa](https://dhruvgupta-24.github.io/Kynetix/foods/samosa/): 1 samosa of samosa has about 250 kcal in Kynetix's food table. When you log it, Kyno works out the protein, carbs and fat for your exact portion.
 - [Shahi paneer](https://dhruvgupta-24.github.io/Kynetix/foods/shahi-paneer/): One katori (150 g) of shahi paneer has about 322 kcal and 11.2 g of protein, by Kynetix's food table. Per 100 g that is 215 kcal, 7.5 g protein, 9 g carbs, 16.5 g fat and 1 g fiber.
+- [Shimla mirch](https://dhruvgupta-24.github.io/Kynetix/foods/shimla-mirch/): One katori (150 g) of shimla mirch has about 141 kcal and 3 g of protein, by Kynetix's food table. Per 100 g that is 94 kcal, 2 g protein, 9 g carbs, 5.5 g fat and 2.5 g fiber.
 - [Singhare atta roti](https://dhruvgupta-24.github.io/Kynetix/foods/singhare-atta-roti/): 1 roti of singhare atta roti has about 140 kcal and 2.5 g of protein, with 28 g carbs and 2 g fat, by Kynetix's food table.
 - [Skimmed milk](https://dhruvgupta-24.github.io/Kynetix/foods/skimmed-milk/): 1 glass (250 ml) of skimmed milk has about 88 kcal and 8.5 g of protein, with 12 g carbs and 0.5 g fat, by Kynetix's food table.
 - [Skyr / protein yogurt](https://dhruvgupta-24.github.io/Kynetix/foods/skyr-protein-yogurt/): 1 cup (100 g) of skyr / protein yogurt has about 70 kcal and 10 g of protein, with 6 g carbs and 0.5 g fat, by Kynetix's food table. That works out to 70 kcal and 10 g protein per 100 g.
@@ -279,10 +272,12 @@ Kynetix is made by Dhruv Gupta, an independent developer in India. You can reach
 - [Sweet potato](https://dhruvgupta-24.github.io/Kynetix/foods/sweet-potato/): 1 medium (150 g) of sweet potato has about 130 kcal and 2.4 g of protein, with 30 g carbs and 0.2 g fat, by Kynetix's food table. That works out to 87 kcal and 1.6 g protein per 100 g.
 - [Tandoori chicken](https://dhruvgupta-24.github.io/Kynetix/foods/tandoori-chicken/): 2 pieces (250 g) of tandoori chicken has about 330 kcal and 40 g of protein, with 6 g carbs and 16 g fat, by Kynetix's food table. That works out to 132 kcal and 16 g protein per 100 g.
 - [Tinda](https://dhruvgupta-24.github.io/Kynetix/foods/tinda/): One katori (150 g) of tinda has about 82 kcal and 1.7 g of protein, by Kynetix's food table. Per 100 g that is 55 kcal, 1.1 g protein, 4.5 g carbs, 3.6 g fat and 1.5 g fiber.
+- [Tindora](https://dhruvgupta-24.github.io/Kynetix/foods/tindora/): One katori (150 g) of tindora has about 120 kcal and 2.7 g of protein, by Kynetix's food table. Per 100 g that is 80 kcal, 1.8 g protein, 7 g carbs, 5 g fat and 2.8 g fiber.
 - [Tofu](https://dhruvgupta-24.github.io/Kynetix/foods/tofu/): 150 g of tofu has about 215 kcal and 24 g of protein, with 4 g carbs and 12 g fat, by Kynetix's food table. That works out to 143 kcal and 16 g protein per 100 g.
 - [Tofu bhurji](https://dhruvgupta-24.github.io/Kynetix/foods/tofu-bhurji/): 1 katori (150 g) of tofu bhurji has about 240 kcal and 22 g of protein, with 6 g carbs and 14 g fat, by Kynetix's food table. That works out to 160 kcal and 14.7 g protein per 100 g.
 - [Toned milk](https://dhruvgupta-24.github.io/Kynetix/foods/toned-milk/): 1 glass (250 ml) of toned milk has about 150 kcal and 8 g of protein, with 12 g carbs and 8 g fat, by Kynetix's food table.
 - [Toor dal](https://dhruvgupta-24.github.io/Kynetix/foods/toor-dal/): One katori (150 g) of toor dal has about 128 kcal and 6 g of protein, by Kynetix's food table. Per 100 g that is 85 kcal, 4 g protein, 10 g carbs, 2.8 g fat and 2.5 g fiber.
+- [Tori](https://dhruvgupta-24.github.io/Kynetix/foods/tori/): One katori (150 g) of tori has about 75 kcal and 1.8 g of protein, by Kynetix's food table. Per 100 g that is 50 kcal, 1.2 g protein, 5 g carbs, 2.8 g fat and 1.8 g fiber.
 - [Upma](https://dhruvgupta-24.github.io/Kynetix/foods/upma/): 1 plate (200 g) of upma has about 250 kcal and 6 g of protein, with 38 g carbs and 8 g fat, by Kynetix's food table. That works out to 125 kcal and 3 g protein per 100 g.
 - [Veg biryani](https://dhruvgupta-24.github.io/Kynetix/foods/veg-biryani/): 1 plate (300 g) of veg biryani has about 450 kcal in Kynetix's food table. When you log it, Kyno works out the protein, carbs and fat for your exact portion.
 - [Veg pulao](https://dhruvgupta-24.github.io/Kynetix/foods/veg-pulao/): 1 plate (200 g) of veg pulao has about 300 kcal and 6 g of protein, with 50 g carbs and 8 g fat, by Kynetix's food table. That works out to 150 kcal and 3 g protein per 100 g.

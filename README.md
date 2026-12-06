@@ -15,19 +15,21 @@
 </p>
 
 <p align="center">
-  <a href="https://dhruvgupta-24.github.io/Kynetix/"><b>Website</b></a> &nbsp;·&nbsp;
+  <a href="https://play.google.com/store/apps/details?id=com.kynetix.app"><b>Google Play</b></a> &nbsp;·&nbsp;
+  <a href="https://dhruvgupta-24.github.io/Kynetix/">Website</a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/privacy/">Privacy</a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/terms/">Terms</a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/delete-account/">Delete account</a>
 </p>
 
 <p align="center">
+  <a href="https://play.google.com/store/apps/details?id=com.kynetix.app"><img alt="Get it on Google Play" src="https://img.shields.io/badge/Google%20Play-Live-FF6A3D?logo=googleplay&logoColor=white"></a>
   <img alt="Android" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white">
   <img alt="Flutter" src="https://img.shields.io/badge/Flutter-3.41-02569B?logo=flutter&logoColor=white">
   <img alt="Supabase" src="https://img.shields.io/badge/Supabase-Postgres%20%2B%20RLS-3FCF8E?logo=supabase&logoColor=white">
 </p>
 
-<p align="center"><sub>Coming soon to Google Play. iPhone later.</sub></p>
+<p align="center"><sub>Live on <a href="https://play.google.com/store/apps/details?id=com.kynetix.app">Google Play</a> for Android (<a href="https://dhruvgupta-24.github.io/Kynetix/download/">direct APK</a> also available). iPhone later.</sub></p>
 
 <br>
 
@@ -219,7 +221,7 @@ supabase/
   functions/           Edge functions (ai-chat-router, ai-meal-coach, delete-account, ...)
   migrations/          Postgres schema and RLS
   templates/           Auth email templates
-site/                  The website (GitHub Pages): landing, privacy, terms, delete account
+site/                  The website (GitHub Pages): landing, download, learn hub, privacy, terms, delete account
 docs/                  Design notes, screenshots, brand assets
 ```
 
@@ -237,7 +239,7 @@ Short version: we keep what's needed to run the app, nothing gets sold, and dele
 
 ## Roadmap
 
-- [ ] Google Play launch. Soon.
+- [x] Google Play launch (`com.kynetix.app`, Dec 2026).
 - [ ] iPhone. Later. It's on the list, not on the calendar.
 
 ---

@@ -7,7 +7,7 @@ Practical, zero-spam launch copy and distribution playbooks designed specificall
 ## 1. Reddit: `r/Fitness_India`
 
 * **Target Subreddit:** `r/Fitness_India` (200k+ Indian fitness enthusiasts & lifters)
-* **Goal:** Recruit engaged beta testers, collect regional food database feedback, and establish organic goodwill.
+* **Goal:** Collect real-world regional food database feedback, engage early adopters, and build organic community trust.
 * **Flair:** Discussion / OC / Guide
 
 ### Post Copy
@@ -29,16 +29,16 @@ I got tired of this, so as an independent developer and lifter, I built **Kyneti
 * **Natural language meal logging:** Just type what you ate: *"2 roti, dal makhani, half bowl rice"* or snap a quick photo.
 * **Full strength training tracker built-in:** Log sets, reps, supersets, warmups, rest timers, and plate math in the same app. Your macro targets automatically adjust on heavy training days vs. rest days.
 * **Free barcode scanning:** Uses Open Food Facts for packaged goods with zero paywall.
-* **100% Offline-first & Private:** Everything runs locally on phone storage via encrypted SQLite. Zero ads, zero third-party trackers, and Health Connect integration is strictly read-only.
+* **100% Offline-first & Private:** Everything saves locally on your phone first and syncs with Supabase RLS when online. Zero ads, zero third-party trackers, and Health Connect integration is strictly read-only.
 * **Open Source:** The core is completely open-source under the MIT license on GitHub (https://github.com/dhruvgupta-24/Kynetix).
 
 ### Current Status:
-The app is currently in active beta on Android (Google Play closed beta and direct APK download on GitHub).
+Kynetix is live on Google Play for Android (`com.kynetix.app`), with direct signed APKs also on GitHub Releases.
 
-I’d genuinely love for fellow lifters here to test it out, stress-test the food database with your home meals, and tell me what’s missing or needs tweaking.
+I’d genuinely love for fellow lifters here to try it out, stress-test the food database with your home meals, and tell me what’s missing or needs tweaking.
 
+* **Google Play:** https://play.google.com/store/apps/details?id=com.kynetix.app
 * **Website & direct APK:** https://dhruvgupta-24.github.io/Kynetix/download/
-* **Google Play Closed Beta:** https://dhruvgupta-24.github.io/Kynetix/beta/
 * **GitHub Repository:** https://github.com/dhruvgupta-24/Kynetix
 
 Any feedback—positive or critical—on portion accuracy, UI speed, or lifting features is hugely appreciated!
@@ -112,15 +112,6 @@ I'd love your feedback on the architecture, offline sync design, and usability!
 
 ---
 
-## 4. Play Store Closed Beta Recruitment (20-Tester Playbook)
+## 4. Play Store Launch Archive (Closed Test Graduated Dec 2026)
 
-Google Play requires 20 opted-in testers for 14 continuous days before granting production track access.
-
-### Quick Conversion Sequence:
-1. **Tester Instructions Page:** Share direct link to `https://dhruvgupta-24.github.io/Kynetix/beta/`.
-2. **Two-Step Onboarding:**
-   - Step 1: Join the public Google Group with your Play Store account: `https://groups.google.com/g/kynetix-testers`
-   - Step 2: Accept the web invite: `https://play.google.com/apps/testing/com.kynetix.app`
-3. **Tester Retention Strategy:**
-   - Send weekly beta update logs highlighting tester-reported bug fixes.
-   - Acknowledge tester contributions in `CONTRIBUTORS.md` and app release notes.
+Kynetix completed its 14-day closed test and graduated to Production on Google Play (`https://play.google.com/store/apps/details?id=com.kynetix.app`). `/beta/` now points visitors straight to the live Play Store listing.

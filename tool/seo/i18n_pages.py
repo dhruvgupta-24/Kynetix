@@ -119,6 +119,9 @@ def foods_index(lang):
     render(path, lang, T["idx_title"], T["idx_desc"][:160], body, ld, og="og-foods.png", og_alt=T["idx_h1"], active="foods")
 
 
+PLAY_URL = "https://play.google.com/store/apps/details?id=com.kynetix.app"
+
+
 def home(lang):
     H = HOME_T[lang]
     T = FOOD_T[lang]
@@ -127,8 +130,8 @@ def home(lang):
     top = "".join(f'<li><a href="{BASE}{fpath(lang, F.FOODS[k])}"><b>{e(FOOD_NAMES[lang][k])}</b><span>{F.kc(F.main_row(F.FOODS[k])[1]["kcal"])} kcal / {e(serv(lang, F.main_row(F.FOODS[k])[0]))}</span></a></li>' for k in TOP10)
     tools_href = f"{BASE}hi/tools/" if lang == "hi" else f"{BASE}tools/"
     body = (f'<section class="l-hero"><div class="l-hero-in"><p class="kicker">Kynetix</p><h1 class="c-h1 l-h1">{e(H["h1"])}</h1><p class="lede-l">{e(H["lede"])}</p>'
-            f'<div class="badges"><a class="badge play dl" href="{BASE}download/"><span><small>Android</small><b>{e(H["cta"])}</b></span></a>'
-            f'<p class="badge ios" role="note"><span><small>Google Play</small><b>{e(H["play"])}</b></span></p><p class="badge ios" role="note"><span><small>iPhone</small><b>{e(H["ios"])}</b></span></p></div></div></section>'
+            f'<div class="badges"><a class="badge play dl" href="{PLAY_URL}" rel="noopener"><span><small>Android, Free</small><b>{e(H["play"])}</b></span></a>'
+            f'<a class="badge" href="{BASE}download/" style="text-decoration:none"><span><small>Direct download</small><b>{e(H["cta"])}</b></span></a><p class="badge ios" role="note"><span><small>iPhone</small><b>{e(H["ios"])}</b></span></p></div></div></section>'
             f'<section class="c-sec" aria-labelledby="what-t"><h2 id="what-t">{e(H["what"])}</h2><p class="answer">{e(H["definition"])}</p><ul class="facts">{facts}</ul><p>{e(H["lang_note"])}</p></section>'
             f'<section class="c-sec" aria-labelledby="fd-t"><h2 id="fd-t">{e(H["foods_h"])}</h2><ul class="food-list">{top}</ul>'
             f'<p><a class="link-arrow" href="{BASE}{lang}/foods/"><span>{e(H["foods_more"])}</span></a></p></section>'

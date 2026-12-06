@@ -47,12 +47,14 @@ def llms(core):
             ("Guides", "guides/", "Practical guides: counting calories in Indian food, vegetarian protein, beginner splits, progressive overload, cutting and bulking, fasting, Health Connect."),
             ("Tools", "tools/", "Calorie (TDEE), protein, macro, one rep max and BMI calculators using the app's own formulas."),
             ("Compare", "compare/", "Neutral comparisons with HealthifyMe, MyFitnessPal, Hevy and Strong."),
-            ("Download", "download/", "The free Android beta APK, install steps and SHA-256 checksums.")]
+            ("Download", "download/", "Install Kynetix from Google Play or download the signed Android APK with SHA-256 checksums.")]
     langs = " ".join(f"[{page.NATIVE[l]}]({URL}{l}/)" for l in page.LANGS if l != "en")
     base = (page.SITE / "llms.txt").read_text(encoding="utf-8").split("\n## Optional")[0].rstrip()
     base = base.split("\n## Learn")[0].rstrip()
     add = ["", "## Learn", ""] + [f"- [{t}]({URL}{p}): {d}" for t, p, d in hubs] + ["", f"Localized pages: {langs}. The app itself is in English.", "",
-           "## Optional", "", f"- [Full text for AI systems]({URL}llms-full.txt): every fact, FAQ answer and hub in one file.",
+           "## Optional", "",
+           "- [Google Play listing](https://play.google.com/store/apps/details?id=com.kynetix.app): install Kynetix on Android from Google Play.",
+           f"- [Full text for AI systems]({URL}llms-full.txt): every fact, FAQ answer and hub in one file.",
            f"- [Source code]({page.REPO}): the Flutter app, Supabase backend and this website.", ""]
     (page.SITE / "llms.txt").write_text(base + "\n" + "\n".join(add), encoding="utf-8", newline="\n")
     full = (page.SITE / "llms-full.txt").read_text(encoding="utf-8").split("\n## Learn")[0].rstrip()

@@ -13,7 +13,7 @@ The canonical source of truth for Kynetix product marketing, positioning, custom
 * **For:** Indian fitness enthusiasts, lifters, and health-conscious individuals who eat homemade meals (dal, roti, sabzi, curd, paneer) and train consistently.
 * **Who Struggle With:** Mainstream fitness apps (MyFitnessPal, HealthifyMe) that lock basic barcode scanning and macro targets behind expensive yearly paywalls (₹3,000–₹5,000/yr), spam user screens with upsell coaching calls and intrusive ad networks, monetize private biometric data, and fail completely on Indian home-cooked portion geometry (katoris, rotis, gravies).
 * **Kynetix Is:** An offline-first, MIT-licensed open-source Android app that integrates calibrated Indian nutrition tracking (ICMR-NIN IFCT 2017) with dedicated strength training logging in a single unified interface.
-* **Unlike Competitors:** Kynetix is 100% ad-free, runs locally on phone storage via encrypted SQLite, supports natural-language meal logging ("2 roti, 1 katori dal"), includes free barcode scanning, connects seamlessly to Android Health Connect, and features an AI coach (Kyno) that understands South Asian food chemistry and weight lifting together.
+* **Unlike Competitors:** Kynetix is 100% ad-free, saves locally on your phone first (`SharedPreferences` + offline write queue, synced with Supabase RLS), supports natural-language meal logging ("2 roti, 1 katori dal"), includes free barcode scanning, connects seamlessly to Android Health Connect, and features an AI coach (Kyno) that understands South Asian food chemistry and weight lifting together.
 
 ---
 
@@ -28,7 +28,7 @@ The canonical source of truth for Kynetix product marketing, positioning, custom
 ### Persona 2: The Privacy & Open-Source Advocate ("Karthik")
 * **Profile:** 29, systems engineer, self-hoster, uses F-Droid / GitHub.
 * **Core Pain:** Refuses to upload his biometric health telemetry, daily weight fluctuations, and heart rate data to corporate cloud brokers or ad networks.
-* **What Convinces Him:** MIT license, open repository on GitHub (`dhruvgupta-24/Kynetix`), 100% offline-first local SQLite architecture, full JSON/CSV data export, zero analytics trackers, and single-tap complete account and data erasure.
+* **What Convinces Him:** MIT license, open repository on GitHub (`dhruvgupta-24/Kynetix`), offline-first on-device storage with cloud backup, full JSON/CSV data export, zero analytics trackers, and single-tap complete account and data erasure.
 
 ### Persona 3: The Dedicated Strength Athlete ("Vikram")
 * **Profile:** 27, powerlifting and hypertrophy practitioner.
@@ -58,7 +58,7 @@ The canonical source of truth for Kynetix product marketing, positioning, custom
 | **Indian Nutrition Geometry** | **ICMR-NIN IFCT 2017 calibrated (katori, roti, plate)** | Crowdsourced, heavily Western-skewed | Indian database present | None (Workout only) |
 | **Barcode Scanning** | **Built-in Free (Open Food Facts)** | Locked behind Premium paywall | Basic | None |
 | **Combined Food + Gym Tracker** | **Yes (Unified in one app)** | Food only (Workouts rudimentary) | Food only (Workouts rudimentary) | Workout only (No food tracking) |
-| **Offline-First Storage** | **Yes (Local SQLite + encrypted sync)** | No (Requires persistent connection) | No (Requires persistent connection) | Strong is offline; Hevy is cloud-dependent |
+| **Offline-First Storage** | **Yes (Local phone storage + cloud sync)** | No (Requires persistent connection) | No (Requires persistent connection) | Strong is offline; Hevy is cloud-dependent |
 | **Health Connect Integration** | **Native Read-Only (Steps, Weight, Sleep, HRV)** | Basic sync | Basic sync | Limited |
 | **AI Context Architecture** | **Kyno reads BOTH meals and gym sets** | Generic LLM tips | "Ria" chatbot / Human upsell | None |
 | **Data Sovereignty** | **Full JSON & CSV Export / Complete Erasure** | Limited export behind paid tiers | Restricted | CSV export |
@@ -75,7 +75,7 @@ Never use generic AI fluff or over-hyped tech tropes:
 * ✅ *Replacement:* Use direct verbs and concrete numbers: "saves 45 seconds", "stores locally on phone", "calibrated to ICMR-NIN standards", "tracks sets and PRs".
 
 ### 5.2 Voice Principles
-1. **Fact-First, Zero Fluff:** State exactly what the app does, what it costs (free), what platforms it supports (Android beta), and what it does not do (it is not a clinical medical device).
+1. **Fact-First, Zero Fluff:** State exactly what the app does, what it costs (free on Google Play, zero ads), what platforms it supports (Android, with iPhone on the roadmap), and what it does not do (it is not a clinical medical device).
 2. **Respect for South Asian Food Culture:** Avoid framing Indian food as "bad" or "untrackable". Treat homemade roti, dal, chana, and curd as legitimate nutritional building blocks.
 3. **Respect for User Autonomy:** No fear-mongering, no guilt-tripping notifications, no aggressive streak pressure.
 
@@ -101,7 +101,7 @@ Never use generic AI fluff or over-hyped tech tropes:
                         ┌───────────────────────────────────────┐
                         │    Landing Page / Download Funnel     │
                         │    • Value Clarity & Preempt Fears    │
-                        │    • Direct APK + Google Play Beta    │
+                        │    • Google Play + Direct APK         │
                         └───────────────────┬───────────────────┘
                                             │
                                             ▼
@@ -119,6 +119,6 @@ Never use generic AI fluff or over-hyped tech tropes:
 2. **Middle of Funnel (Competitor Alternative Searches):**
    - Objective comparison pages capturing high-intent searchers seeking alternatives to MyFitnessPal and HealthifyMe.
 3. **Bottom of Funnel (Zero-Friction Conversion):**
-   - Dual-path installation: Instant Google Play Closed Beta access or direct standalone signed APK download with SHA-256 verification.
+   - Dual-path installation: One-tap install on Google Play (`com.kynetix.app`) or direct standalone signed APK download with SHA-256 verification.
 4. **Viral Retention Loop (Share Cards & Widgets):**
    - 5 stylized post-workout share cards ("Receipt: Paid in Sweat. No refunds", "Skyline: Every set to scale", "In Real Terms: 33 auto rickshaws moved") designed for Instagram Stories and WhatsApp fitness groups.

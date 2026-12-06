@@ -11,7 +11,7 @@
     "Install right over your current app. No need to uninstall; your data stays put."
   ],
   "minVersionCode": 1,
-  "playUrl": "https://dhruvgupta-24.github.io/Kynetix/beta/",
+  "playUrl": "https://play.google.com/store/apps/details?id=com.kynetix.app",
   "sha256": {
     "arm64": "3062a258f67f2fd6a0c4c4972a8674693a65b7cb1bbdd4e36509217e9561c11f",
     "armv7": "0af0d309764f2122d9fc68c65e4d2cd4e2ce952470570517f24c1792675ea868"

@@ -57,11 +57,11 @@ def header(c):
         f'<button type="button" class="menu-btn" aria-haspopup="dialog" aria-controls="menu" aria-expanded="false">{ico("menu")}<span class="lb">Menu</span></button>'
     menu_links = [
         (f'{c["sec"]}#food', "Food"), (f'{c["sec"]}#training', "Training"), (f'{c["sec"]}#widgets', "Widgets"), (f'{c["sec"]}#kyno', "Kyno"),
-        (f'{c["sec"]}#share', "Share cards"), (f"{p}download/", "Download the beta"), (f"{p}foods/", "Food calories"),
+        (f'{c["sec"]}#share', "Share cards"), (f"{p}download/", "Download"), (f"{p}foods/", "Food calories"),
         (f"{p}exercises/", "Exercises"), (f"{p}guides/", "Guides"), (f"{p}tools/", "Calculators"), (f"{p}about/", "About and press"),
         (f"{p}privacy/", "Privacy"), (f"{p}terms/", "Terms"), (f"{p}delete-account/", "Delete account"),
     ]
-    pill = ('<a class="dl-pill" href="download/"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-down"/></svg><span>Download the beta</span></a>' + chr(10)
+    pill = ('<a class="dl-pill" href="https://play.google.com/store/apps/details?id=com.kynetix.app" rel="noopener"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-play"/></svg><span>Get on Google Play</span></a>' + chr(10)
             if c["home"] == "#top" else "")
     ml = "".join(f'<li style="--i:{i}"><a href="{h}">{t}</a></li>' for i, (h, t) in enumerate(menu_links))
     return f'''<a class="skip" href="#main">Skip to content</a>
@@ -73,7 +73,7 @@ def header(c):
 <dialog class="menu" id="menu" aria-label="Menu"><div class="menu-in">
 <div class="menu-top"><a class="brand" href="{c["home"]}" aria-label="Kynetix home">{WM}</a><button type="button" class="menu-x" aria-label="Close menu">{ico("close")}</button></div>
 <ol class="menu-list">{ml}</ol>
-<div class="menu-foot"><p>Android beta: download now. Google Play coming soon. iPhone is on the roadmap.</p><a href="mailto:kynetix.app@gmail.com">kynetix.app@gmail.com</a></div>
+<div class="menu-foot"><p>Available on Google Play for Android. iPhone is on the roadmap.</p><a href="mailto:kynetix.app@gmail.com">kynetix.app@gmail.com</a></div>
 </div><span class="menu-cut" aria-hidden="true"></span></dialog>'''
 
 

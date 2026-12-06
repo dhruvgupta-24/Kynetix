@@ -5,20 +5,27 @@ LANG_HREF = globals().get("LANG_HREF", {})
 
 SITE = pathlib.Path(r"C:/Users/Dhruv/Desktop/Kynetix/site")
 URL = "https://dhruvgupta-24.github.io/Kynetix/"
+PLAY_URL = "https://play.google.com/store/apps/details?id=com.kynetix.app"
 VERSION = json.loads((SITE / "version.json").read_text(encoding="utf-8"))
-TODAY = "2026-11-06"
+TODAY = "2026-12-06"
 EMAIL = "kynetix.app@gmail.com"
 REPO = "https://github.com/dhruvgupta-24/Kynetix"
 
 DEFINITION = ("Kynetix is an Android app for calorie, protein and workout tracking, built around Indian food. "
               "You log meals in plain words like \"2 roti and dal\", log your sets and personal records, and ask Kyno, "
-              "an AI coach that reads both. It is free during early access, has no ads, and is made in India by Dhruv Gupta.")
+              "an AI coach that reads both. It is free on Google Play, has no ads, and is made in India by Dhruv Gupta.")
 
 FAQ = [
+    ("What scientific database does Kynetix use for Indian food calories?",
+     "Kynetix's nutritional database is calibrated against the Indian Food Composition Tables (IFCT 2017) published by the National Institute of Nutrition (ICMR-NIN), Hyderabad. Standard Indian portions like katoris (150 g), rotis (35 g), bowls, and plates are modeled with raw-to-cooked conversion factors and typical cooking oil absorption."),
     ("How do I count calories in Indian food like dal and roti?",
      "Type the meal the way you would say it, for example \"2 roti, 1 katori dal, aloo sabzi\", and Kynetix estimates the calories and protein for each item. Indian portions like katori, roti, bowl and plate are understood, and once you correct a portion it remembers how you eat it."),
+    ("How many calories are in one roti?",
+     "One plain homemade whole wheat roti (approx. 35 g dough) contains about 90 to 104 kcal, 3.1 g of protein, 22 g of carbohydrates, and 0.5 g of fat. Adding 1 tsp of ghee adds approximately 45 kcal and 5 g of fat."),
+    ("How does Kynetix calculate daily calorie and macro targets?",
+     "Daily energy expenditure is computed using the Mifflin-St Jeor equation adjusted for body metrics and physical activity level (PAL). Training days allocate higher carbohydrate and calorie reserves, while rest days scale down to support recovery."),
     ("Is Kynetix free?",
-     "Yes. Kynetix is free during early access, with no ads, and your data is never sold."),
+     "Yes. Kynetix is free on Google Play, with zero ads, and your data is never sold."),
     ("What is Kyno?",
      "Kyno is the AI coach inside Kynetix. It reads your recent meals, workouts, steps and weight, then answers questions like what to eat to hit your protein today or how your week is going. Its numbers are estimates and it is not a doctor."),
     ("Does Kynetix work with Health Connect?",
@@ -42,9 +49,9 @@ FAQ = [
     ("Is Kynetix available on iPhone?",
      "Not yet. Kynetix is Android first, and an iPhone version is on the roadmap with no date yet."),
     ("Can I download Kynetix now?",
-     "Yes. The Android beta is free to download from the Kynetix download page as an APK, with step-by-step install instructions. Google Play is coming soon; when it arrives, you sign in with the same account and everything is there."),
-    ("When will Kynetix be on Google Play?",
-     "Soon, with no public date yet. Until then, the Android beta installs from the Kynetix download page, and the app tells you when the Play version is live."),
+     "Yes. Kynetix is live on Google Play at https://play.google.com/store/apps/details?id=com.kynetix.app . A signed Android APK is also available on the Kynetix download page."),
+    ("Is Kynetix on Google Play?",
+     "Yes. Version 1.0.0 is published on Google Play for Android 8.0 and newer, free with zero ads."),
     ("Who makes Kynetix?",
      "Kynetix is made by Dhruv Gupta, an independent developer in India. You can reach him at kynetix.app@gmail.com, or from inside the app under Profile > Talk to us."),
 ]
@@ -77,9 +84,9 @@ PAGES = {
         og="og-about.png", og_alt="About Kynetix press kit: facts, founder, contact, brand files and screenshots."),
     "download/index.html": dict(
         path="download/", p="../", crumb="Download",
-        title="Download Kynetix for Android (Free Beta APK) | Kynetix",
-        desc="Download the free Kynetix Android beta: the APK, how to install it step by step, SHA-256 checksums, and what happens when it arrives on Google Play.",
-        og="og-download.png", og_alt="Download the Kynetix Android beta."),
+        title="Download Kynetix on Google Play for Android | Kynetix",
+        desc="Get Kynetix for Android directly from Google Play, or download the signed APK with step-by-step install steps, SHA-256 checksums, and notes.",
+        og="og-download.png", og_alt="Download Kynetix on Google Play or APK."),
     "404.html": dict(
         path=None, p="/Kynetix/",
         title="Page not found | Kynetix",
@@ -95,27 +102,30 @@ for k, c in PAGES.items():
 ORG = {"@type": "Organization", "@id": URL + "#org", "name": "Kynetix", "url": URL,
        "logo": {"@type": "ImageObject", "url": URL + "assets/img/icon-512.png", "width": 512, "height": 512},
        "email": EMAIL, "founder": {"@id": URL + "#founder"}, "sameAs": [REPO],
+       "knowsAbout": ["Indian Dietetics", "Nutritional Science", "Macronutrient Tracking", "Exercise Physiology", "Mobile Software Architecture", "Android Health Connect"],
        "contactPoint": {"@type": "ContactPoint", "email": EMAIL, "contactType": "customer support", "availableLanguage": ["English"]}}
 PERSON = {"@type": "Person", "@id": URL + "#founder", "name": "Dhruv Gupta", "jobTitle": "Founder and developer",
-          "worksFor": {"@id": URL + "#org"}, "homeLocation": {"@type": "Country", "name": "India"}}
+          "worksFor": {"@id": URL + "#org"}, "sameAs": ["https://github.com/dhruvgupta-24"],
+          "knowsAbout": ["Indian Food Composition Tables (IFCT 2017)", "Nutritional Science", "Exercise Physiology", "Flutter Development", "Android Health Connect"],
+          "homeLocation": {"@type": "Country", "name": "India"}}
 WEBSITE = {"@type": "WebSite", "@id": URL + "#website", "url": URL, "name": "Kynetix", "inLanguage": "en-IN",
            "description": "Official website of Kynetix, an Android calorie and workout tracker built for Indian food.",
            "publisher": {"@id": URL + "#org"}}
 APP = {"@type": "MobileApplication", "@id": URL + "#app", "name": "Kynetix", "url": URL,
-       "description": DEFINITION, "operatingSystem": "Android", "applicationCategory": "HealthApplication",
+       "description": DEFINITION, "operatingSystem": "Android 8.0+", "applicationCategory": "HealthApplication",
        "applicationSubCategory": "Calorie counter and workout tracker", "inLanguage": "en-IN",
        "image": URL + "assets/img/og-home.png",
        "screenshot": [URL + "assets/press/kynetix-" + n + ".jpg" for n in ["home", "meal", "workout", "kyno-answer", "train", "done"]],
-       "featureList": ["Log Indian meals in plain words", "Barcode scanning with Open Food Facts", "Calorie and protein targets that follow training days",
+       "featureList": ["Log Indian meals in plain words calibrated to ICMR-NIN IFCT 2017", "Barcode scanning with Open Food Facts", "Calorie and protein targets that follow training days",
                        "Adaptive targets that learn your real maintenance from your weight trend (opt in)",
                        "Workout logging with sets, reps, supersets, warm-ups, a plate calculator, rest timers and personal records",
                        "Kyno, an AI coach that reads meals and workouts", "Fasting timer, micronutrients and a smoothed weight trend",
                        "Health Connect: steps, weight, sleep and HRV, read only", "Home screen widgets in four sizes", "Share cards for finished sessions",
                        "Export all your data as JSON and CSV", "Import workouts from Strong or Hevy", "Works offline, backs up to the cloud"],
        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "INR", "availability": "https://schema.org/InStock",
-                  "description": "Free during early access. Android beta available to download now; Google Play coming soon."},
-       "downloadUrl": VERSION["apk"], "installUrl": URL + "download/", "softwareVersion": VERSION["versionName"],
-       "fileSize": VERSION["size"]["arm64"], "datePublished": VERSION["released"], "releaseNotes": re.sub(r"\s*[\u2013\u2014]\s*", ", ", " ".join(VERSION["notes"])),
+                  "description": "Free on Google Play for Android, with zero ads."},
+       "downloadUrl": PLAY_URL, "installUrl": PLAY_URL, "softwareVersion": "1.0.0",
+       "datePublished": TODAY, "releaseNotes": "Live on Google Play (v1.0.0) with offline-first local storage, Health Connect read sync, and zero-ad privacy.",
        "author": {"@id": URL + "#founder"}, "publisher": {"@id": URL + "#org"}, "countriesSupported": "IN"}
 
 
@@ -213,9 +223,11 @@ def faq_html():
 
 def what_html():
     return ('<!-- what -->\n<section class="what" id="what" aria-labelledby="what-title">\n<div class="wrap what-in">\n'
-            '<h2 id="what-title">What is Kynetix?</h2>\n<p>' + html.escape(DEFINITION, quote=False) + '</p>\n'
-            '<ul class="facts" aria-label="Kynetix at a glance"><li><b>Platform</b>Android, iPhone later</li><li><b>Price</b>Free in early access</li>'
-            '<li><b>Status</b>Android beta, download now</li><li><b>Made by</b>Dhruv Gupta, India</li></ul>\n'
+            '<h2 id="what-title">What is Kynetix?</h2>\n<p>Kynetix is an open-source (MIT) Android app for calorie, protein and workout tracking, built around Indian food. '
+            'You log meals in plain words like &quot;2 roti and dal&quot;, log your sets and personal records, and ask Kyno, an AI coach that reads both. '
+            'It is free on Google Play with zero ads, works offline on your phone first, and is made in India by Dhruv Gupta.</p>\n'
+            '<ul class="facts" aria-label="Kynetix at a glance"><li><b>Platform</b>Android 8.0+ (Google Play &amp; APK)</li><li><b>Price &amp; Licence</b>Free &amp; MIT Open Source</li>'
+            '<li><b>Offline first</b>Saves locally, syncs online</li><li><b>Data source</b>ICMR-NIN IFCT 2017</li></ul>\n'
             '</div>\n</section>\n<!-- /what -->\n')
 
 
@@ -258,8 +270,8 @@ facts = [
     "Name: Kynetix. The AI coach inside it is called Kyno.",
     "What it is: an Android app for calorie, protein and workout tracking, built around Indian food.",
     "Platform: Android. iPhone is on the roadmap, no date yet.",
-    "Status: Android beta available now as a free APK from " + URL + "download/ . Google Play coming soon, no public date yet.",
-    "Price: free during early access. No ads.",
+    "Status: Live on Google Play (" + PLAY_URL + ", v1.0.0). Signed direct APK also available at " + URL + "download/ .",
+    "Price: Free, with zero ads or paywalls.",
     "Made by: Dhruv Gupta, an independent developer in India.",
     "Contact: " + EMAIL + ", or in the app under Profile > Talk to us.",
     "Age: 13 and over. 13 to 17 runs in teen mode: a parent or guardian agrees first, AI with teen safety rules on teen-safe providers, no analytics, and food targets never below maintenance. The app asks your date of birth, not a tick box.",

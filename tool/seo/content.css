@@ -91,3 +91,5 @@ html.content:not(.lang-en) .c-sec > h2 { font-family: inherit; font-weight: 700;
 .lede-l { font-size: 1.12rem; color: #DAD9D3; margin: 0; line-height: 1.65; }
 .badge.dl { text-decoration: none; background: var(--bone); color: var(--graphite); border-color: var(--bone); }
 .badge.dl small { color: #3A3A3F; }
+html.content:not(.lang-en) .badge { line-height: 1.38; }
+html.content:not(.lang-en) .badge > span { display: grid; gap: 3px; }

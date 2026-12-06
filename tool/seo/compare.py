@@ -2,14 +2,15 @@
 by what they are publicly known for, with a pointer to their store listing. No pricing claims."""
 from page import render, register, crumbs_html, faq_html, faq_ld, breadcrumb_ld, url, e, BASE
 
-AS_OF = "October 2026"
-KYNETIX = [("Platforms", "Android (beta). iPhone is on the roadmap."), ("Focus", "Food and training in one app, built around Indian food."),
+PLAY_URL = "https://play.google.com/store/apps/details?id=com.kynetix.app"
+AS_OF = "December 2026"
+KYNETIX = [("Platforms", "Android (on Google Play). iPhone is on the roadmap."), ("Focus", "Food and training in one app, built around Indian food."),
            ("Food logging", "Type meals in plain words (\"2 roti, dal\"); katori and roti portions; barcode scanning."),
            ("Workout logging", "Sets, reps, supersets, warm-ups, plate calculator, rest timer, splits, personal records and next-weight suggestions."),
            ("Targets", "Calorie and protein targets that follow your training days. Optionally adapts to your weight trend, learning your real maintenance from what you log and weigh."),
            ("Coach", "Kyno, an AI coach that reads your meals, lifts, steps and weight."),
            ("Your data", "Export everything as JSON and CSV. Import workouts from Strong or Hevy CSV exports. Saves on your phone first, backs up to the cloud."),
-           ("Price", "Free during early access, no ads.")]
+           ("Price", "Free on Google Play, zero ads.")]
 
 APPS = [
     dict(slug="kynetix-vs-healthifyme", name="HealthifyMe", kind="nutrition and fitness app from India",
@@ -57,6 +58,12 @@ def build():
                 f'<p class="small">From {e(a["name"])}\'s public app store listings as of {AS_OF}. Features and prices change, so check their listing for the latest.</p></section>'
                 f'<section class="c-sec" aria-labelledby="w-t"><h2 id="w-t">Which one is for you</h2><ul><li><b>{e(a["name"])}:</b> {e(a["pick_them"])}</li><li><b>Kynetix:</b> {e(a["pick_us"])}</li></ul></section>' +
                 faq_html(qas) +
+                '<section class="c-sec c-cta-box" style="margin-top:32px;padding:24px;border-radius:12px;border:1px solid rgba(242,241,236,.12);background:rgba(242,241,236,.03)">'
+                '<h3 style="margin-top:0">Ready to try Kynetix?</h3>'
+                '<p style="margin-bottom:16px">Free on Google Play, zero ads, and MIT open source. Install directly from Google Play or download the signed APK.</p>'
+                f'<div class="badges"><a class="badge dl" href="{PLAY_URL}" rel="noopener" style="text-decoration:none"><span><small>Android, Free</small><b>Get it on Google Play</b></span></a>'
+                f'<a class="badge" href="{BASE}download/" style="text-decoration:none"><span><small>Direct download</small><b>Download APK</b></span></a></div>'
+                '</section>'
                 f'<p><a class="link-arrow" href="{BASE}compare/"><span>All comparisons</span></a><a class="link-arrow" href="{BASE}"><span>See Kynetix</span></a></p>'
                 f'<p class="note">{e(a["name"])} is a trademark of its owner. Kynetix is not affiliated with it. We only state facts about Kynetix as facts.</p></article>')
         ld = [breadcrumb_ld(path, trail), faq_ld(path, qas, "en"),

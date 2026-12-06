@@ -5,7 +5,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 SITE = HERE.parents[1] / "site"
 BASE = "/Kynetix/"
 URL = "https://dhruvgupta-24.github.io/Kynetix/"
-TODAY = "2026-10-20"
+TODAY = "2026-12-06"
 EMAIL = "kynetix.app@gmail.com"
 REPO = "https://github.com/dhruvgupta-24/Kynetix"
 KX = (HERE / "kx.svgfrag").read_text(encoding="utf-8")
