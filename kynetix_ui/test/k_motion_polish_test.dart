@@ -111,6 +111,30 @@ void main() {
     expect(taps, 2);
   });
 
+  testWidgets('KButton squashes on finger-down and fires haptic once on commit, zero on cancel',
+      (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(_app(KButton(label: 'Commit', onTap: () => taps++)));
+
+    // Drag off to cancel: squashes on touch-down, emits zero haptics.
+    final canceled = await tester.startGesture(tester.getCenter(find.byType(KButton)));
+    await tester.pump(const Duration(milliseconds: 150)); // past the tap-down delay
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(_scaleOf(tester), closeTo(0.97, 0.003));
+    expect(haptics, isEmpty);
+    await canceled.moveBy(const Offset(0, 200));
+    await canceled.up();
+    await tester.pumpAndSettle();
+    expect(taps, 0);
+    expect(haptics, isEmpty);
+
+    // Completed tap: commits once and emits a single lightImpact haptic.
+    await tester.tap(find.byType(KButton));
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+    expect(haptics, ['HapticFeedbackType.lightImpact']);
+  });
+
   testWidgets('KButton legacy constructor still works (loading flag, success bool)',
       (tester) async {
     await tester.pumpWidget(_app(const KButton(label: 'Save', loading: true)));

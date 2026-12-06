@@ -11,6 +11,7 @@ import '../services/recovery_service.dart';
 import 'workout_setup_screen.dart';
 import 'workout_session_screen.dart';
 import 'workout_history_screen.dart';
+import 'app_shell.dart';
 import '../widgets/muscle_body_map.dart';
 import '../widgets/weekly_hypertrophy_card.dart';
 
@@ -67,6 +68,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     super.initState();
     _svc.addListener(_onServiceChange);
     WorkoutScreen.startRequests.addListener(_onStartRequest);
+    AppShell.tabReselected.addListener(_onTabReselected);
     // The day's pick on the Nutrition tab (Push, Pull, rest) drives the hero.
     PersistenceService.dayLogNotifier.addListener(_onServiceChange);
     if (_svc.isReady) {
@@ -78,9 +80,16 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   void dispose() {
     _svc.removeListener(_onServiceChange);
     WorkoutScreen.startRequests.removeListener(_onStartRequest);
+    AppShell.tabReselected.removeListener(_onTabReselected);
     PersistenceService.dayLogNotifier.removeListener(_onServiceChange);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onTabReselected() {
+    if (AppShell.tabReselected.value == 1 && mounted) {
+      AppShell.scrollControllerToTop(context, _scrollController);
+    }
   }
 
   void _onServiceChange() {

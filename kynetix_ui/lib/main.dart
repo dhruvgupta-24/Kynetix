@@ -307,7 +307,14 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
     splashFactory: InkRipple.splashFactory,
     pageTransitionsTheme: kPageTransitions,
     dividerTheme: DividerThemeData(color: p.divider, thickness: 1, space: 1),
+    materialTapTargetSize: MaterialTapTargetSize.padded,
     iconTheme: IconThemeData(color: p.textSecondary),
+    iconButtonTheme: IconButtonThemeData(
+      style: ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+        tapTargetSize: MaterialTapTargetSize.padded,
+      ),
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,

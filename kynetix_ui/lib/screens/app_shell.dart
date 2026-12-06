@@ -36,6 +36,30 @@ class AppShell extends StatefulWidget {
   /// refresh when they come back into view.
   static final currentTab = ValueNotifier<int>(0);
 
+  /// Fired when an already-active tab is re-tapped by the user.
+  /// Carries the re-selected tab index (0: Nutrition, 1: Train, 2: Kyno, 3: Profile).
+  static final tabReselected = ValueNotifier<int>(-1);
+
+  /// Scrolls [controller] to top (with haptic feedback) when already scrolled
+  /// past offset 0, collapsing instantly when reduced motion is active.
+  static void scrollControllerToTop(
+    BuildContext context,
+    ScrollController controller,
+  ) {
+    if (!controller.hasClients ||
+        controller.positions.length != 1 ||
+        controller.offset <= 0) {
+      return;
+    }
+    KHaptics.select();
+    final d = KMotion.of(context, KMotion.emphasized);
+    if (d == Duration.zero) {
+      controller.jumpTo(0);
+    } else {
+      controller.animateTo(0, duration: d, curve: KMotion.emphasizedCurve);
+    }
+  }
+
   @override
   State<AppShell> createState() => AppShellState();
 }
@@ -535,6 +559,8 @@ class AppShellState extends State<AppShell> {
     if (!mounted) return;
     if (index == _tab) {
       _compact.value = false;
+      AppShell.tabReselected.value = -1;
+      AppShell.tabReselected.value = index;
       return;
     }
     KHaptics.select();
@@ -1078,8 +1104,9 @@ class _NavItem extends StatelessWidget {
       selected: selected,
       label: data.label,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: Pressable(
+        scale: 0.92,
+        duration: const Duration(milliseconds: 70),
         onTap: onTap,
         child: ClipRect(
           child: OverflowBox(

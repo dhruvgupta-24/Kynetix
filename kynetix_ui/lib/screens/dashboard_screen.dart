@@ -104,13 +104,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _scrollToTop() {
-    if (!_scroll.hasClients) return;
-    KHaptics.select();
-    final d = KMotion.of(context, KMotion.emphasized);
-    if (d == Duration.zero) {
-      _scroll.jumpTo(0);
-    } else {
-      _scroll.animateTo(0, duration: d, curve: KMotion.emphasizedCurve);
+    AppShell.scrollControllerToTop(context, _scroll);
+  }
+
+  void _onTabReselected() {
+    if (AppShell.tabReselected.value == 0 && mounted) {
+      _scrollToTop();
     }
   }
 
@@ -209,6 +208,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // Settings now live on the Profile tab: pick up any change there when
     // Nutrition comes back into view.
     AppShell.currentTab.addListener(_onTabChange);
+    AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_onDayLogChange);
     BodyMetricsService.instance.changes.addListener(_onBodyChange);
     // Show a loading indicator if user already connected
@@ -229,6 +229,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       AppShell.addMealAction.value = null;
     }
     AppShell.currentTab.removeListener(_onTabChange);
+    AppShell.tabReselected.removeListener(_onTabReselected);
     WorkoutService.instance.removeListener(_onWorkoutServiceChange);
     PersistenceService.dayLogNotifier.removeListener(_onDayLogChange);
     BodyMetricsService.instance.changes.removeListener(_onBodyChange);

@@ -157,6 +157,11 @@ abstract class KHaptics {
     if (enabled) HapticFeedback.selectionClick();
   }
 
+  /// Instant touch-down tap, active tab re-selection, or light tactile click.
+  static void tap() {
+    if (enabled) HapticFeedback.selectionClick();
+  }
+
   /// A committing tap (log, save, add).
   static void commit() {
     if (enabled) HapticFeedback.lightImpact();

@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:animations/animations.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 
@@ -158,9 +160,9 @@ class _ShiftX extends AnimatedWidget {
   }
 }
 
-/// Feeds Android predictive back events into [route], so the back swipe
-/// scrubs the page transition. Mirrors the framework's own detector in
-/// PredictiveBackPageTransitionsBuilder, without imposing its visuals.
+/// Detects edge swipe back gestures and feeds them into [route] so that dragging
+/// follows the user's thumb 1:1, scrubs the page transition smoothly, and either
+/// commits or cancels on release. Also handles Android predictive back system events.
 class _KBackGestureDetector extends StatefulWidget {
   const _KBackGestureDetector({required this.route, required this.child});
 
@@ -173,36 +175,160 @@ class _KBackGestureDetector extends StatefulWidget {
 
 class _KBackGestureDetectorState extends State<_KBackGestureDetector>
     with WidgetsBindingObserver {
-  bool _active = false;
+  bool _systemActive = false;
+  bool _touchActive = false;
+  double _dragStartDx = 0.0;
+  double _dragFraction = 0.0;
+  VoidCallback? _pendingCommitCleanup;
+  late HorizontalDragGestureRecognizer _recognizer;
+
+  static const double _kBackGestureWidth = 28.0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _recognizer = HorizontalDragGestureRecognizer(debugOwner: this)
+      ..onStart = _handleDragStart
+      ..onUpdate = _handleDragUpdate
+      ..onEnd = _handleDragEnd
+      ..onCancel = _handleDragCancel;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _recognizer.dispose();
+    if (_touchActive || _systemActive) {
+      _touchActive = false;
+      _systemActive = false;
+      final nav = widget.route.navigator;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (nav != null && nav.mounted && nav.userGestureInProgress) {
+          nav.didStopUserGesture();
+        }
+      });
+    }
+    final cleanup = _pendingCommitCleanup;
+    if (cleanup != null) {
+      _pendingCommitCleanup = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => cleanup());
+    }
     super.dispose();
   }
 
+  // Touch drag gesture handlers (in-app edge swipe)
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (_systemActive || _touchActive || _pendingCommitCleanup != null) return;
+    if (widget.route.isCurrent && widget.route.popGestureEnabled) {
+      _recognizer.addPointer(event);
+    }
+  }
+
+  void _handleDragStart(DragStartDetails details) {
+    if (_systemActive || _touchActive || _pendingCommitCleanup != null) return;
+    if (!widget.route.isCurrent || !widget.route.popGestureEnabled) return;
+    _touchActive = true;
+    _dragStartDx = details.globalPosition.dx;
+    _dragFraction = 0.0;
+    // handleStartBackGesture sets progress to 1.0 and notifies Navigator once.
+    widget.route.handleStartBackGesture(progress: 1.0);
+  }
+
+  void _handleDragUpdate(DragUpdateDetails details) {
+    if (!_touchActive) return;
+    final width = context.size?.width ?? 360.0;
+    if (width <= 0) return;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final currentDx = details.globalPosition.dx;
+    final deltaX = isRtl ? (_dragStartDx - currentDx) : (currentDx - _dragStartDx);
+    _dragFraction = (deltaX / width).clamp(0.0, 1.0);
+    final progress = (1.0 - _dragFraction).clamp(0.0, 1.0);
+    widget.route.handleUpdateBackGestureProgress(progress: progress);
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    if (!_touchActive) return;
+    _touchActive = false;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final velocityDx = details.velocity.pixelsPerSecond.dx * (isRtl ? -1.0 : 1.0);
+
+    // If flung with positive velocity or pulled past 35% without opposite fling:
+    final bool commit =
+        velocityDx > 300 || (_dragFraction > 0.35 && velocityDx > -150);
+
+    if (!commit) {
+      // TransitionRoute.handleCancelBackGesture animates forward to 1.0 and
+      // calls didStopUserGesture once settled.
+      widget.route.handleCancelBackGesture();
+      return;
+    }
+
+    _commitTouchBackGesture();
+  }
+
+  void _commitTouchBackGesture() {
+    final route = widget.route;
+    final nav = route.navigator;
+    if (nav == null || !nav.mounted) return;
+
+    // Pop directly instead of TransitionRoute.handleCommitBackGesture(), which
+    // resets the route controller back to 1.0 and causes a snap-back flash.
+    if (route.isCurrent) {
+      nav.pop();
+    }
+
+    final anim = route.animation;
+    if (anim != null && anim.isAnimating) {
+      late final AnimationStatusListener statusListener;
+      statusListener = (AnimationStatus status) {
+        if (status == AnimationStatus.dismissed ||
+            status == AnimationStatus.completed) {
+          anim.removeStatusListener(statusListener);
+          _pendingCommitCleanup = null;
+          if (nav.mounted && nav.userGestureInProgress) {
+            nav.didStopUserGesture();
+          }
+        }
+      };
+      _pendingCommitCleanup = () {
+        anim.removeStatusListener(statusListener);
+        if (nav.mounted && nav.userGestureInProgress) {
+          nav.didStopUserGesture();
+        }
+      };
+      anim.addStatusListener(statusListener);
+    } else if (nav.userGestureInProgress) {
+      nav.didStopUserGesture();
+    }
+  }
+
+  void _handleDragCancel() {
+    if (!_touchActive) return;
+    _touchActive = false;
+    widget.route.handleCancelBackGesture();
+  }
+
+  // System predictive back handlers (Android 14+ platform events)
+
   @override
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
+    if (_touchActive) return false;
     final route = widget.route;
     if (backEvent.isButtonEvent ||
         !route.isCurrent ||
         !route.popGestureEnabled) {
       return false;
     }
-    _active = true;
+    _systemActive = true;
     route.handleStartBackGesture(progress: 1 - backEvent.progress);
     return true;
   }
 
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (!_active) return;
+    if (!_systemActive) return;
     widget.route.handleUpdateBackGestureProgress(
       progress: 1 - backEvent.progress,
     );
@@ -210,20 +336,45 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
 
   @override
   void handleCancelBackGesture() {
-    if (!_active) return;
-    _active = false;
+    if (!_systemActive) return;
+    _systemActive = false;
     widget.route.handleCancelBackGesture();
   }
 
   @override
   void handleCommitBackGesture() {
-    if (!_active) return;
-    _active = false;
+    if (!_systemActive) return;
+    _systemActive = false;
     widget.route.handleCommitBackGesture();
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    assert(debugCheckHasDirectionality(context));
+    final double dragAreaWidth = switch (Directionality.of(context)) {
+      TextDirection.rtl => MediaQuery.paddingOf(context).right,
+      TextDirection.ltr => MediaQuery.paddingOf(context).left,
+    };
+    final double edgeStripWidth = math.max(dragAreaWidth, _kBackGestureWidth);
+
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        if (!widget.route.isFirst)
+          PositionedDirectional(
+            start: 0.0,
+            width: edgeStripWidth,
+            top: 0.0,
+            bottom: 0.0,
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: _handlePointerDown,
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 /// Route for screens that behave like a raised layer (composer, editors,

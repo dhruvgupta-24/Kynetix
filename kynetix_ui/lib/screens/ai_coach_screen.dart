@@ -28,6 +28,7 @@ import '../services/kyno_notes_service.dart';
 import '../services/kyno_report_service.dart';
 import '../widgets/kyno_presence.dart';
 import '../widgets/k_typing_dots.dart';
+import 'app_shell.dart';
 import 'add_meal_screen.dart';
 import 'day_detail_screen.dart';
 import '../services/analytics_service.dart';
@@ -159,6 +160,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       });
     });
     _controller.addListener(_onTyping);
+    AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_invalidateBrief);
     _greetTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _greeting = false);
@@ -277,6 +279,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   void dispose() {
     _greetTimer?.cancel();
     PersistenceService.dayLogNotifier.removeListener(_invalidateBrief);
+    AppShell.tabReselected.removeListener(_onTabReselected);
     AiCoachService.instance.planFallbackReason.removeListener(_onPlanReason);
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
@@ -284,6 +287,12 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     _inputFocusNode.dispose();
     _streamingTextNotifier.dispose();
     super.dispose();
+  }
+
+  void _onTabReselected() {
+    if (AppShell.tabReselected.value == 2 && mounted) {
+      AppShell.scrollControllerToTop(context, _scrollCtrl);
+    }
   }
 
   /// Coalesces scroll requests: streaming calls this once per token, so a

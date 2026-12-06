@@ -689,6 +689,7 @@ class Pressable extends StatefulWidget {
   final Duration duration;
   final BorderRadius borderRadius;
   final bool haptic;
+  final bool downHaptic;
   final String? semanticLabel;
 
   const Pressable({
@@ -700,6 +701,7 @@ class Pressable extends StatefulWidget {
     this.duration = KMotion.press,
     this.borderRadius = const BorderRadius.all(Radius.circular(22)),
     this.haptic = false,
+    this.downHaptic = false,
     this.semanticLabel,
   });
 
@@ -725,8 +727,9 @@ class _PressableState extends State<Pressable>
   }
 
   void _down() {
-    if (_isDown) return;
+    if (!mounted || _isDown) return;
     _isDown = true;
+    if (widget.downHaptic) KHaptics.tap();
     if (KMotion.reduced(context)) return;
     _press.animateTo(1, duration: widget.duration, curve: KMotion.easeOut);
   }
@@ -734,6 +737,7 @@ class _PressableState extends State<Pressable>
   void _up() {
     if (!_isDown) return;
     _isDown = false;
+    if (!mounted) return;
     if (KMotion.reduced(context)) {
       _press.value = 0;
       return;

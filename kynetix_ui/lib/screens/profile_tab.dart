@@ -22,6 +22,7 @@ import 'insights_screen.dart';
 import 'nutrition_intelligence_screen.dart';
 import 'profile_screen.dart';
 import 'workout_history_screen.dart';
+import 'app_shell.dart';
 
 /// The Profile tab: who you are in Kynetix, your record so far, and the way
 /// into everything personal. Settings sit behind the gear, top right.
@@ -34,6 +35,26 @@ class ProfileTab extends StatefulWidget {
 
 class _ProfileTabState extends State<ProfileTab> {
   final _picker = ImagePicker();
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    AppShell.tabReselected.addListener(_onTabReselected);
+  }
+
+  @override
+  void dispose() {
+    AppShell.tabReselected.removeListener(_onTabReselected);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onTabReselected() {
+    if (AppShell.tabReselected.value == 3 && mounted) {
+      AppShell.scrollControllerToTop(context, _scrollController);
+    }
+  }
 
   Future<void> _push(Widget page) async {
     KHaptics.select();
@@ -118,6 +139,7 @@ class _ProfileTabState extends State<ProfileTab> {
       body: SafeArea(
         bottom: false,
         child: ListView(
+          controller: _scrollController,
           padding: EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, KSpacing.dockClearance + bottom),
           children: [
             Row(
