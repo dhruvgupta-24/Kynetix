@@ -8,6 +8,7 @@ URL = "https://dhruvgupta-24.github.io/Kynetix/"
 TODAY = "2026-12-06"
 EMAIL = "kynetix.app@gmail.com"
 REPO = "https://github.com/dhruvgupta-24/Kynetix"
+PLAY_URL = "https://play.google.com/store/apps/details?id=com.kynetix.app"
 KX = (HERE / "kx.svgfrag").read_text(encoding="utf-8")
 e = html.escape
 
@@ -48,7 +49,7 @@ WEBSITE = {"@type": "WebSite", "@id": URL + "#website", "url": URL, "name": "Kyn
 # UI strings for the shell, per language.
 SHELL = {
     "en": dict(skip="Skip to content", foods="Foods", exercises="Exercises", guides="Guides", tools="Tools", compare="Compare", app="The app",
-               home="Kynetix", about="About and press kit", privacy="Privacy policy", terms="Terms of use", langs="Read in",
+               home="Kynetix", download="Download", about="About and press kit", privacy="Privacy policy", terms="Terms of use", langs="Read in",
                talk="Got thoughts? Talk to us inside the app (Profile &gt; Talk to us) or email", made="Real food. Real lifts. Made in India by Dhruv Gupta.",
                crumbs="Breadcrumb", learn="Learn", note_en=""),
 }
@@ -141,7 +142,8 @@ def footer(lang, path):
         hubs[0] = ("foods", p + "foods/")
         if lang == "hi":
             hubs[3] = ("tools", p + "tools/")
-    nav = "".join(f'<li><a href="{h}">{e(s[k])}</a></li>' for k, h in hubs)
+    nav = f'<li><a href="{PLAY_URL}" rel="noopener">Google Play</a></li><li><a href="{BASE}download/">{e(s["download"])}</a></li>' + "".join(
+        f'<li><a href="{h}">{e(s[k])}</a></li>' for k, h in hubs)
     langs = "".join(f'<li><a href="{prefix(l)}" hreflang="{HREFLANG[l]}" lang="{HREFLANG[l]}">{NATIVE[l]}</a></li>' for l in LANGS)
     return (f'<footer class="foot"><div class="wrap">'
             f'<div class="foot-a"><a class="brand" href="{p}" aria-label="Kynetix">{WM}</a><p>{e(s["made"])} &copy; 2026</p></div>'

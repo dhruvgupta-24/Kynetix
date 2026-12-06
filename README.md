@@ -17,6 +17,7 @@
 <p align="center">
   <a href="https://play.google.com/store/apps/details?id=com.kynetix.app"><b>Google Play</b></a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/">Website</a> &nbsp;·&nbsp;
+  <a href="https://dhruvgupta-24.github.io/Kynetix/download/">Download</a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/privacy/">Privacy</a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/terms/">Terms</a> &nbsp;·&nbsp;
   <a href="https://dhruvgupta-24.github.io/Kynetix/delete-account/">Delete account</a>
@@ -239,7 +240,7 @@ Short version: we keep what's needed to run the app, nothing gets sold, and dele
 
 ## Roadmap
 
-- [x] Google Play launch (`com.kynetix.app`, Dec 2026).
+- [x] Google Play launch ([`com.kynetix.app`](https://play.google.com/store/apps/details?id=com.kynetix.app), Dec 2026).
 - [ ] iPhone. Later. It's on the list, not on the calendar.
 
 ---
