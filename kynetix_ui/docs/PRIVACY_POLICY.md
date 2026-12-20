@@ -1,6 +1,6 @@
 # Kynetix Privacy Policy
 
-**Effective date:** 8 November 2026
+**Effective date:** 20 December 2026
 
 Kynetix is a fitness and nutrition app for Android. It helps you log meals and workouts, estimate calories and protein, and get coaching from Kyno, the app's AI coach. This policy explains what we collect, why, who it goes to, how long we keep it, and the choices you have.
 
@@ -14,6 +14,7 @@ Kynetix is made and run by **Dhruv Gupta**, an individual developer based in Ind
 - Your data is stored with our hosting provider, Supabase, so it syncs and survives a new phone.
 - When you use an AI feature, the details needed to answer go to an AI provider. If you don't use the AI features, nothing goes to them.
 - AI answers are estimates, not medical advice.
+- A food you log that isn't on Kynetix's shared food list yet is added to it with the numbers you logged, so anyone who types that food gets them. Only the food and its numbers are shared, never your name or account. Once a food is on the list, changes you make to it stay yours, and your meals, history and suggestions are never shared. Only adult accounts add to the list, and you can switch this off at any time.
 - We do not sell your data. We do not show ads. We do not use third-party analytics, advertising or tracking tools.
 - You can delete your account and everything in it from inside the app, at any time. It happens straight away.
 - Kynetix is for people aged 13 and over. From 13 to 17 it runs in teen mode: a parent or guardian agrees first, AI runs only on teen-safe providers with extra safety rules, analytics stay off, and food targets never drop below what a growing body needs. We work your age out from the date of birth you give us; you never tick an age box.
@@ -99,7 +100,8 @@ We use your information only to:
 2. Run the AI features when you use them: meal estimates from text or photos, Kyno's replies and AI-written summaries.
 3. Keep the service secure, stop abuse, and find and fix bugs.
 4. Understand which features get used, from the usage events in Section 2.10, so we can improve the app.
-5. Meet our legal obligations.
+5. Give everyone better food estimates from the shared food list (Section 5), without your identity.
+6. Meet our legal obligations.
 
 We will not use your data for a new, unrelated purpose without telling you first and, where the law requires it, asking for your consent.
 
@@ -151,6 +153,8 @@ We share data only with the services that help run Kynetix, and only what each o
 | OpenAI | Only if you connect ChatGPT | AI requests as in Section 4 |
 | Open Food Facts | Barcode lookups | The barcode number and your IP address |
 | GitHub and jsDelivr | Deliver exercise images and videos | Your IP address |
+
+**Other Kynetix users, through the shared food list only.** Kynetix keeps one shared list of foods with their calories and macros per unit. When you log a single food in the meal editor that isn't on the list yet (say a serving of "goatlife oats" at 334 kcal and 20 g protein), it is added with the numbers you logged, and anyone who types that food gets those numbers. Other users see only each food's name and numbers: never your name, your account, when you ate it or anything else you logged. Inside our database each entry also records which account added it and when; we use that only to enforce the limits below, to remove your additions if you delete your account, and so our team can correct or remove an entry that looks wrong. Once a food is on the list its numbers don't change; if you edit them, your edit is saved only for you. Whole meals, your history, your saved meals and the suggestions you see while typing are never shared. Only accounts we know are 18 or older add to the list (teen accounts never do), at most 300 new foods a day, and never a rough guess the app made while offline or numbers adjusted to your personal eating style. You can stop adding foods at any time in Settings > Privacy > Add my new foods to the shared list (or, on an older app version, by emailing kynetix.app@gmail.com); foods already on the list stay there unless you delete your account.
 
 We may also disclose information if the law requires it or to protect someone's safety.
 
