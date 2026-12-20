@@ -50,7 +50,7 @@ Any feedback—positive or critical—on portion accuracy, UI speed, or lifting 
 
 ### Post Copy
 ```markdown
-**Title:** Kynetix – An offline-first, MIT-licensed calorie & workout tracker with zero ad-tech and local SQLite storage
+**Title:** Kynetix – An offline-first, MIT-licensed calorie & workout tracker with zero ad-tech and on-device storage
 
 **URL:** https://github.com/dhruvgupta-24/Kynetix
 
@@ -61,7 +61,7 @@ I built **Kynetix**, a fully open-source (MIT), offline-first Android applicatio
 Most commercial health and nutrition apps have become heavily monetized data-harvesting platforms: they lock basic barcode scanning behind subscriptions, bundle invasive analytics SDKs, require continuous internet connectivity, and monetize private biometric telemetry.
 
 ### Architectural Highlights:
-* **Offline-First Storage:** Local SQLite database with AES encryption; syncs with Supabase Row Level Security (RLS) only when online.
+* **Offline-First Storage:** Logs are saved on the phone first (app-private storage; the sign-in session sits in the Android Keystore) and sync to Supabase Postgres behind Row Level Security (RLS) when online.
 * **Zero Ad-Networks / Zero Trackers:** No third-party ad brokers or tracking pixels. All health telemetry stays on device.
 * **Native Health Connect Integration:** Read-only ingestion for steps, body weight, sleep stages, and HRV.
 * **Calibrated Nutrition Engine:** Calibrated to ICMR-NIN nutritional standards with natural-language text parsing and offline Open Food Facts barcode lookups.
@@ -96,13 +96,13 @@ Commercial nutrition trackers (MyFitnessPal, HealthifyMe) have three major flaws
 
 How Kynetix Solves This:
 - Calibrated to the Indian Food Composition Tables (ICMR-NIN IFCT 2017) with support for colloquial portion syntax ("2 roti, 1 katori dal").
-- Offline-first SQLite local persistence with optional cloud sync over Supabase RLS.
+- Offline-first on-device persistence (app-private storage) with cloud sync over Supabase RLS.
 - Free barcode scanning powered by Open Food Facts.
 - In-app AI coach (Kyno) that analyzes both lifting logs and nutrition logs together.
 - Native Android Health Connect read-only integration.
 - Zero advertising, zero third-party tracking pixels, and full JSON/CSV export.
 
-Stack: Flutter, Dart, SQLite, Supabase RLS.
+Stack: Flutter, Dart, on-device app storage, Supabase (Postgres + RLS, Edge Functions).
 
 Web & APK: https://dhruvgupta-24.github.io/Kynetix/
 Source: https://github.com/dhruvgupta-24/Kynetix

@@ -17,7 +17,7 @@ Each rule follows the same shape: **Rule**, **Why**, **How to apply**. Examples 
 - **How to apply:** Before committing a screen, ask "could this have come from a generic generator?" If yes, redesign it. Banned tropes are listed in 1.2.
 
 ### 1.2 Banned patterns
-- **Backgrounds and glows:** purple, violet or cyan-to-purple gradient backgrounds; multi-stop neon mesh glows; random floating blur blobs or orbs behind cards; particle canvases; floating geometric shapes. (See Section 18 for how this interacts with `KAurora` and `KGradient.train`.)
+- **Backgrounds and glows:** purple, violet or cyan-to-purple gradient backgrounds; multi-stop neon mesh glows; random floating blur blobs or orbs behind cards; particle canvases; floating geometric shapes. (Both resolved in code: the aurora paints nothing on Graphite and every `KGradient` fill is flat. See Section 18.)
 - **Containers:** frosted glass as the *default* card style; very large radii (24px+) on small data elements like a macro chip or a set row; pill shapes on every interactive element; repeated identical 3- or 4-card grids; decorative "bento" tiles packing unrelated features; tilted or skewed cards; cards floating over photos with fake shadows.
 - **Text:** gradient-filled headlines; glowing text or text-shadow halos; wide uppercase tracking on reading text.
 - **Imagery:** AI-generated people, glowing brains or robot faces for Kyno, holographic dumbbells, meaningless 3D shapes, fake screenshots of charts that do not exist in the app.
@@ -132,34 +132,35 @@ A container exists **only** when enclosing information improves comprehension or
 ## 4. Colour and theming
 
 ### 4.1 Theme choice
-- **Rule:** Three options: **Auto (follow phone)**, **Light**, **Dark**. Default is Auto. Set per user, stored locally, applied instantly.
+- **Rule:** Three options: **System (follow phone)**, **Light**, **Dark**. Kynetix is dark first: everyone starts in Dark (owner decision, 2026-10-18; `KThemeController`, pref `ui_theme_mode_v2`), and a choice made in Settings > Appearance sticks. Stored locally on the device, applied instantly.
 - **Why:** Users train at 6 am in a dark room and log lunch in daylight. They expect the phone setting to be respected.
 - **How to apply:** Restore the stored choice before the first frame so the app never flashes the wrong theme. A theme change is a local display preference (Section 9.1): it applies immediately and never waits on the network.
 
-### 4.2 Dark theme: true black
-- **Canvas is real black (`#000000`)**, no near-black substitute. It saves battery on OLED and gives the deepest contrast.
-- **Elevation is shown by surface steps and hairlines, never by shadows.** Shadows are invisible on black. Reference steps from the source system: surface `#161616` (cards, sheets), raised `#222222` (inputs, pressed rows, menus), border `#2E2E2E`.
-- **Text is warm off-white, not pure white,** to avoid glare on black. Reference: primary `#F2EFE9`, secondary `#B8B2A7`, tertiary `#8E887E`.
-- **Accents are lifted** (lighter, less saturated) so they read on black, and text placed on an accent fill is dark when the fill is light.
+### 4.2 Dark theme: Graphite
+Values below are `KPalette.dark` in `lib/config/app_theme.dart`, the source of truth.
+- **Canvas is Graphite (`#0B0B0C`)**, a neutral near-black rather than true black: it keeps most of the OLED saving and the deep contrast while letting surface steps and soft black shadows read.
+- **Elevation is shown by surface steps, hairlines and `KShade` depth:** surface `#111112` (sheets, bars), card `#161617`, raised `#1F1F20` (inputs, pressed rows), border `#2B2B2C`, divider `#202021`. Shadows are pure black and only add depth; there is never a glow.
+- **Text is bone, not pure white,** to avoid glare: primary `#F2F1EC`, secondary `#A6A5A0`, muted `#7B7A76`.
+- **Accents are lifted** so they read on Graphite: ember `#FF6A3D`, protein sage `#79D49B`, goal brass `#E0B65C`. Text on an ember fill is graphite (`KColor.onAccent`).
 
-### 4.3 Light theme: warm white
-- **Never pure white as the page background.** Use a warm white canvas (reference `#FAF7F1`), slightly lighter raised surfaces (reference `#FFFDF8`), a muted fill for input backgrounds and table headers (reference `#F1ECE2`) and a warm hairline (reference `#E2DACC`).
-- **Text is near-black warm charcoal** (reference primary `#1A1714`, secondary `#57514A`, tertiary `#6E675D`).
-- **Accents are deepened** so they meet contrast on warm white.
+### 4.3 Light theme: Paper
+Values below are `KPalette.light`.
+- **Never pure white as the page background.** The page is Paper `#F4F3EF`, with surface `#F9F8F5`, white cards `#FFFFFF` that lift off the page, raised `#EBEAE5`, border `#E0DFD9` and divider `#E8E7E1`.
+- **Text is near-black ink:** primary `#151515`, secondary `#55544F`, muted `#6B6A65`.
+- **Accents are deepened** so they meet contrast on paper: burnt ember `#B8401A`, protein fern `#1E7A4C`, goal deep brass `#8E6A12`. Text on an ember fill is white.
 
 ### 4.4 Light/dark parity
 - **Dark is not inverted light.** Each theme is tuned by hand: its own accent values, its own surface steps, its own elevation method.
-- **Every meaning exists in both themes.** Fuel (ember), protein (jade), training (violet) and Kyno colours each need a light-theme and a dark-theme value that pass contrast in that theme.
+- **Every meaning exists in both themes.** Calories (ember), protein (sage / fern) and a day that met its targets (brass / deep brass) each have a hand-tuned light and dark value that passes contrast in that theme. There are no per-tab world colours: training and Kyno use ink and the one accent.
 - **Brand assets have a variant per theme** (logo, splash background, app icon foreground if needed).
 - **Charts and images are checked in both themes before merge.** Chart colours come from tokens.
 - **System chrome follows the theme:** status bar and navigation bar icon brightness, splash screen, notifications and any home-screen widget. Hard-coding light status-bar icons breaks the light theme.
 - **Hard-coded colours fail review.** All colour comes from tokens.
 
 ### 4.5 Colour discipline
-- **No decorative colour.** Every accent has a functional meaning: calories are ember, protein is jade, training is violet. Do not use a meaning colour for something unrelated.
-- **Danger red is reserved** for failures, destructive actions and genuine alerts (a set that failed to save). It is never decoration.
-- **Success green is reserved** for confirmed outcomes (saved, completed).
-- **Warning amber** is for stale or pending states (showing data from earlier, waiting to upload).
+- **No decorative colour.** Every colour has a functional meaning: calories and the log action are ember, protein is sage / fern, a day that met its targets is brass. Do not use a meaning colour for something unrelated.
+- **Danger and warning use the accent, never a fourth hue** (`KColor.danger` and `KColor.warning` resolve to ember). Because ember also means calories, a failure, destructive action or stale state always carries an icon and words that say what happened (a set that failed to save, data from earlier, waiting to upload).
+- **Success is ink** (`KColor.success`), confirmed with a check mark and a word ("Saved", "Logged"), never colour alone.
 
 ### 4.6 Contrast targets
 - **Body text meets 7:1 (WCAG AAA) in both themes.** All other text meets at least 4.5:1; large text (24px, or bold 19px) at least 3:1.
@@ -513,17 +514,17 @@ If any answer reveals a generic pattern or an unverified claim, fix it before me
 
 ## 18. Open conflicts with `DESIGN_SYSTEM.md`
 
-These are places where the current design system ("Ember Night") contradicts the principles above. Each needs an explicit decision recorded in `DESIGN_SYSTEM.md`. Until then, apply the stricter rule.
+This table tracked where the design system contradicted the principles above. It was re-checked against the code ("Graphite Ember", `lib/config/app_theme.dart`) on 2026-12-20. Where a topic is still open, apply the stricter rule.
 
-| Topic | DESIGN_SYSTEM.md today | Principle here | Decision needed |
+| Topic | Code today | Principle here | Status |
 |---|---|---|---|
-| Training colour | `KGradient.train` is violet → cyan | 1.2 bans purple/violet and cyan-to-purple gradients as decoration | Keep violet as a meaning colour but use it as a solid, or justify the gradient as data encoding only |
-| Ambient aurora | `KAurora` living background on every tab | 1.2 bans ambient glows and blobs; 4.2 requires a real black canvas in dark | Limit or remove the aurora; at minimum the dark canvas must stay true black and text contrast must be measured over it |
-| Shadows and glow | `KShadow.card`, `KShadow.glow` | 4.2: dark elevation by surface steps and hairlines only | Drop shadows in dark theme; decide whether glow survives at all |
-| Glass | `KGlass`, glass dock | 1.2 bans glass as default styling | Keep only as a rare accent (already "sparingly") |
-| Gradient text | `KGradientText` | 3.3 bans gradient-filled text | Retire or restrict to non-reading decorative marks |
-| Touch targets | 44px minimum | 10.1: 48dp, primary 56dp | Raise to 48dp |
-| Motion durations | `standard 280`, `emphasized 460`, `slow 720` | 6.2: interaction feedback 150 to 200ms, panels 180 to 220ms | Restrict long durations to non-blocking moments (routes, ring fills, celebrations) |
-| Light theme | Not defined (dark only) | Section 4 requires hand-tuned light and dark | Add a full light token set for every meaning colour |
-| Fonts | `google_fonts` package | 3.3: fonts bundled, no runtime fetch | Bundle font files and disable runtime fetching |
-| System chrome | Status/nav bar icons fixed to light | 4.4: follows active theme | Drive from theme brightness |
+| Training colour | `violet` and `cyan` resolve to ember; `KGradient.train` is a flat fill; no per-tab accents | 1.2 bans purple/violet and cyan-to-purple gradients as decoration | Resolved |
+| Ambient aurora | `auroraStrength` is 0 in both palettes, so `KAurora` paints nothing; the dark canvas is Graphite `#0B0B0C` | 1.2 bans ambient glows and blobs | Resolved (near-black canvas by decision, see 4.2) |
+| Shadows and glow | `KShadow.glow` draws nothing; depth is `KShade` tones plus pure black `KShadow.card / lifted / float` | 4.2: elevation by surface steps, hairlines and black shadows, never a glow | Resolved |
+| Glass | `KGlass` is near-opaque; real blur only with `frosted: true` | 1.2 bans glass as default styling | Resolved |
+| Gradient text | `KGradientText` still exists in `lib/ui/k_widgets.dart`, used by no screen | 3.3 bans gradient-filled text | Open: delete it |
+| Touch targets | 48dp; the `IconButton` theme is 48x48 with a padded tap target (`main.dart`) | 10.1: 48dp, primary 56dp | Resolved (2026-12-20) |
+| Motion durations | `standard 280`, `emphasized 460` (dock morph, reveals), `slow 720` (rings) | 6.2: interaction feedback 150 to 200ms, panels 180 to 220ms | Open: keep long durations to non-blocking moments (routes, ring fills, celebrations) |
+| Light theme | Paper palette, hand-tuned for every meaning colour (4.3) | Section 4 requires hand-tuned light and dark | Resolved |
+| Fonts | Inter, Inter Tight and Bricolage Grotesque bundled in `assets/fonts`; no `google_fonts` | 3.3: fonts bundled, no runtime fetch | Resolved |
+| System chrome | `KThemeScope` sets status and navigation bar icon brightness from the active palette | 4.4: follows active theme | Resolved |

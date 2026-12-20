@@ -149,7 +149,7 @@ Questions or ideas? Profile > Talk to us, or kynetix.app@gmail.com
 2. **App access**: choose *All or some functionality is restricted*. Add instructions so the reviewer can log in:
    - Name: `Reviewer account`
    - Username and password: a dedicated reviewer account (sign up in the app with an email you control, finish onboarding, log a meal and a workout). Type the credentials only into this Play Console form, never into the repo (it's public). Reviewers sign in with email, so Google sign-in isn't needed.
-   - Notes: `Sign in with email. Onboarding is done; the account has meals and workouts logged. Users aged 13 to 17 run in teen mode, which needs a parent's OK by email link; this reviewer account is an adult account.`
+   - Notes: `Sign in with email. Onboarding is done; the account has meals and workouts logged. Users aged 13 to 17 run in teen mode, which needs a parent's OK: the app makes a one-time consent link that the teen sends to a parent (for example on WhatsApp), and the parent opens it in a browser and approves with their name, relation and date of birth. This reviewer account is an adult account.`
    - The reviewer login is in `Documents/Kynetix-private/reviewer-account.txt`.
 3. **Ads**: *No, my app does not contain ads*.
 4. **Content rating**: start the IARC questionnaire. Category **Utility, Productivity, Communication or Other** (or Health). Answer honestly: no violence, no sexual content, no gambling. Users can chat with AI (answer *Yes* to AI-generated content if asked; mention long-press > *Report this reply*). Users cannot message each other: answer *No* to user-to-user interaction and sharing location. Expect a rating like *Everyone* / *3+* (Google might set PEGI 3 or 12 depending on the AI chat answers; that's fine).
@@ -177,13 +177,15 @@ Data types to tick (for each: Collected = Yes, Shared = No, Processed ephemerall
 
 | Category > type | Why (purposes to tick) | Required? |
 |---|---|---|
-| Personal info > **Name** | App functionality, Account management | Required |
-| Personal info > **Email address** | App functionality, Account management, Developer communications (feedback replies). Also covers a parent's email for teen consent | Required |
-| Personal info > **Other info** (date of birth / age) | App functionality (age check, teen mode, targets) | Required |
+| Personal info > **Name** | App functionality, Account management. Also covers the parent's name recorded with teen consent | Required |
+| Personal info > **Email address** | App functionality, Account management, Developer communications (feedback replies). No parent email is collected: teen consent goes by a link the teen shares | Required |
+| Personal info > **Other info** (date of birth / age) | App functionality (age check, teen mode, targets). Also covers the parent's relation and birth year recorded with teen consent | Required |
 | Health and fitness > **Health info** (weight, sleep, HRV) | App functionality, Personalisation | Optional |
 | Health and fitness > **Fitness info** (workouts, steps) | App functionality, Personalisation | Optional |
 | Photos and videos > **Photos** (meal photos sent to Kyno; screenshots attached to feedback) | App functionality, Developer communications. **Processed ephemerally = No**: Kyno photos are not kept, but feedback photos are stored until the account is deleted | Optional |
 | App activity > **Other user-generated content** (meals you type, Kyno chat questions, feedback, reports) | App functionality, Analytics? **No**, just App functionality | Optional |
+
+**The shared food list (live since 2026-12-20).** A food a user logs first goes on a list other users read, with only its name and numbers per unit (`shared_foods`; who added it is kept on the server and never sent to other users). Leave **Shared = No**: other users receive anonymous data, which Play's guidance excludes from "sharing" (data that can't be associated with an individual user). Re-read Play's current *Data safety* help page before submitting, and keep the privacy policy's Section 5 wording in step with this answer.
 | App info and performance > **Crash logs** (in-house error reports) | Analytics, App functionality | Required (automatic) |
 | Device or other IDs | **Don't tick**: the app doesn't use advertising ID or device IDs |  |
 | Location, Contacts, Financial, Messages, Audio, Calendar | **Don't tick** |  |

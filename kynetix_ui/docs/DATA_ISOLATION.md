@@ -128,9 +128,11 @@ After `markComplete(userId)`, all cache lookups are unblocked for that specific 
   removes all three pref keys, then immediately restores bootstrap defaults.
 
 ### `PersonalNutritionMemory`
-- **Scope:** User-added personal food overrides and templates.
-- **Guard check:** `lookupExact()` and `lookupTemplate()` gate on guard for user overrides only.
-  - Built-in `_defaultTemplates` (compiled-in, identical for all users) are always served.
+- **Scope:** User-added personal food overrides and templates. Nothing is compiled in: the
+  old `_defaultTemplates` (one person's meals served to every account) were removed on
+  2026-12-20.
+- **Guard check:** `lookupExact()` and `lookupTemplate()` FAIL CLOSED (guard ready and owner
+  matches), like every other per-user store.
 - **`clearAll()`:** Clears `_userOverrides`, sets `_initialized = false`, removes `personal_nutrition_memory_v1` pref.
 
 ---
@@ -141,8 +143,8 @@ The following are **intentionally shared** across users and are safe to serve be
 
 | Data | Reason |
 |------|--------|
-| `_defaultTemplates` in `PersonalNutritionMemory` | Compiled-in constants, identical for all users. |
-| Bootstrap `_defaultKnownFoods` in `MealMemory` | Compiled-in constants, identical for all users. |
+| Bootstrap `_defaultKnownFoods` in `MealMemory` | Generic compiled-in foods (whey, tofu, peanut butter, toned milk), identical for all users. They price foods but are never suggested as "your" foods. |
+| The global food list (`shared_foods`, read by `SharedFoodService` through `shared_food_numbers`) | Macros only: each single food's numbers per unit, set by the first ADULT account to log it and never changed afterwards (an edit stays in the editor's own memory). No identities are ever returned; served only for names the caller asks for. Whole meals, history and suggestions are never shared. Device cache cleared at sign-out. |
 | `UserProfile` / `currentUserProfile` | Wiped by `PersistenceService.reset()` at logout. |
 | Day logs | Wiped by `PersistenceService.reset()` at logout. |
 
@@ -163,6 +165,49 @@ The isolation guarantees are verified by `test/user_isolation_test.dart`, which 
 9. `clearAll()` on each service wipes in-memory + SharedPreferences data.
 10. Bootstrap defaults are served even when guard is `NotReady` (known foods only).
 11. User overrides in `PersonalNutritionMemory` are blocked when guard not ready.
-12. Built-in templates in `PersonalNutritionMemory` are served even when guard not ready.
+12. `PersonalNutritionMemory` has no compiled-in templates for anyone
+    (`test/remembered_suggestions_isolation_test.dart`).
 13. `MealMemory.lookupExactKnownFood()` serves bootstrap defaults before guard is ready.
 14. `UserNutritionMemory.lookup()` returns `null` when guard is `NotReady`.
+
+## Macros are shared, suggestions and edits are not
+
+- **Suggestions** ("Remembered" under the composer, `SavedMealService`) are built from the
+  signed-in account's own logs, saved foods and scanned packs only, and fail closed before
+  hydration. Another account's meal never appears, even when the text matches. Only what is
+  still in the log is offered: a meal deleted from every day (here or on another device),
+  and a saved food no logged meal has any more, are not suggested. The memories are kept,
+  so Undo, or logging it again, brings the suggestion back.
+- **The phone's meal memory prices the same way** (`MealMemory.loggedKeys`, wired by
+  `UserSessionCoordinator` to `SavedMealService.loggedMemoryKeys`): numbers from a meal
+  that is no longer in the log stop pricing that food. Removing a food from "Your foods"
+  (`UserNutritionMemory.deleteOverride`) also forgets the phone's copy of its numbers
+  (`MealMemory.forgetFoods`), so the list or Kyno prices it again.
+- **The global food list** (`public.shared_foods`): one row per single food and unit, filled
+  by a trigger on `day_logs` (migration v4, `20261220200000_shared_foods_rules_v4.sql`).
+  The first proven adult (confirmed 18+, an age of 18 or more, or an 18+ birthday) to log a
+  food defines it. Only items the app marks `"share": true` are offered: the meal editor sets
+  it when the person logs a food with sharing on, unless the numbers are an untouched
+  offline guess or were resized to the person's eating style (both stay personal). Older app
+  versions never write the mark, so their logs never add. On an edited day only the items
+  new to that day are offered. Never added: teen or unknown-age accounts, accounts with
+  `profiles.share_foods = false` (Settings > Privacy & legal, or by email), whole meals,
+  names with a meal word or starting with an amount, numbers that disagree with their
+  macros (4/4/9 kcal per g more than 1.3x or, with carbs and fat known, under 0.6x the
+  calories) or exceed 9.5 kcal per g, and more than 300 new foods per account per day
+  (serialised per account). `created_by` is never returned to other users; curators
+  (`app_curators`) can search, correct and remove entries (`curator_*_shared_food` RPCs,
+  Settings > Shared food list).
+- **Macros** for a food nobody on the phone knows come, after the person's own memory and
+  the curated tables and before AI, from `SharedFoodService` (`shared_food_numbers`).
+- **Edits stay personal.** A food on the list never changes. Someone who edits it keeps the
+  edit in their own `user_nutrition_memory`, which beats the list for them only.
+- The owner's foods (their saved foods, then foods only in their logged days, latest first)
+  were put on the list once on 2026-12-20 at their request. Other accounts' past logs were
+  not added retroactively; their foods join as they log them.
+- Verified by `test/shared_food_numbers_test.dart`, `test/edits_stay_personal_widget_test.dart`,
+  `test/remembered_suggestions_isolation_test.dart`, `test/food_sharing_preference_test.dart`
+  and rolled-back dry runs on the live database of v3 (trigger, first-wins, edits, teens,
+  filters, daily cap, grants, malformed days never failing) and v4 (17 checks: the share
+  mark, offline guesses, eating-style scaling, meal words, macro consistency, units with
+  odd spaces, opt-out, adult proof, new-items-only trigger, curator access).

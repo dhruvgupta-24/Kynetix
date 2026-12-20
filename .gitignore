@@ -3,6 +3,7 @@
 # ── Secrets & environment files (NEVER commit) ────────────────────────────────
 .env
 .env.*
+!.env.example
 supabase/.env
 supabase/functions/.env
 *.secret
@@ -41,6 +42,7 @@ __pycache__/
 supabase/.branches
 supabase/.temp
 
+# Old QA write-boundary sandbox (deleted; never published)
 qa
 # ── Local tooling (AI assistants, editors) ───────────────────────────────────
 .claude/
@@ -50,9 +52,16 @@ supabase/**/.temp/
 
 # ── Binaries & release artifacts (uploaded to GitHub Releases) ───────────────
 *.apk
+*.aab
 SHA256SUMS.txt
 
+# ── Signing keys (also ignored under kynetix_ui/android; belt and braces) ────
+*.jks
+*.keystore
+key.properties
+
 # ── Local notes and scratch work (kept on disk, not published) ───────────────
+README_LOCAL.md
 docs/interview/
 kynetix_ui/scratch/
 interview_prep_crash_course.md
@@ -66,3 +75,7 @@ docs/Dev_Rules.md
 docs/api.md
 docs/system_design.md
 tools/ops/backups/
+
+# A real meal history (names removed) used by real_system_verification_test:
+# local only, never published. The suite skips when it is missing.
+kynetix_ui/test/fixtures/real_history_anonymized.json

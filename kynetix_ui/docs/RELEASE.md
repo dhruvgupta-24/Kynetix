@@ -6,45 +6,28 @@
 - **Copy both files to a password manager or another safe place now.** If you lose them, Play App Signing can reset the upload key, but that takes a support request and days.
 - Never commit them, and never share them.
 
-## 2. Two kinds of release build
+## 2. Build for Play
 
-| Purpose | Command | Signed with |
-|---|---|---|
-| Test on your phone (fast, keeps data) | `flutter run --release -d <device>` | debug key, same as your existing install |
-| Upload to Play | see below | upload key |
-
-Store build. Obfuscation keeps your Dart code hard to reverse; keep the symbols folder for reading crash stack traces.
+On this PC every release build (bundle or APK) is signed with the upload key, because `android/key.properties` exists (see `android/app/build.gradle.kts`; there is no flag to switch this). A Play install is signed by Google's app signing key, so nothing built here installs over it: test on the phone with the side-by-side QA copy (`flutter build apk --release --split-per-abi --target-platform android-arm64 --android-project-arg=kynetixQa=true`, package `com.kynetix.app.qa`). Never uninstall the Play app to make room: that wipes the meals kept on the phone.
 
 ```powershell
-$env:ORG_GRADLE_PROJECT_kynetixStoreRelease="true"
-flutter build appbundle --release --obfuscate --split-debug-info=build/symbols
-Remove-Item Env:ORG_GRADLE_PROJECT_kynetixStoreRelease
+# 1. Bump version in pubspec.yaml: name+code, the code above the last upload (1.1.0+16 after 1.0.0+15).
+# 2. Build (obfuscated; keep the symbols per version code to read crash stack traces):
+flutter build appbundle --release --obfuscate --split-debug-info=build/symbols/<versionCode>
+# 3. Check it carries the upload key (SHA-1 0C:ED:B7:D7:9F:FF:19:FC:52:7E:24:0C:97:D8:51:F9:B2:B3:B7:46):
+keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab
+# 4. Stop Gradle's Java daemons (they hold about 3 GB):
+Get-Process java,javaw,kotlin-daemon -EA 0 | Stop-Process -Force
 ```
 
-Upload `build/app/outputs/bundle/release/app-release.aab`.
+Copy `build/symbols/<versionCode>` somewhere safe (it is git-ignored). Play gets the Java/Kotlin mapping inside the bundle.
 
-**Warning:** don't install a store-signed build over a debug-signed one on your phone. Android refuses, and "fixing" that by uninstalling erases all the meal data stored locally on the phone.
+## 3. Release on Play
 
-Bump `version:` in `pubspec.yaml` (e.g. `1.0.1+2`) before each upload.
+**Test and release > Production > Create new release**: upload `build/app/outputs/bundle/release/app-release.aab`, keep the release name Play suggests (`<versionCode> (<versionName>)`), write release notes (under 500 characters, plain words, no dashes), **Next**, read every error and warning, **Save**, then send it for review / start the rollout. Watch **Quality > Android vitals** for the first days.
 
-## 3. Play Console checklist
-- **Account deletion:**
-  - In-app: Settings → Delete account.
-  - Web: the public page is https://dhruvgupta-24.github.io/Kynetix/delete-account/ (from `site/delete-account/`); paste that URL into the Data safety form's "Delete account URL".
-- **Privacy policy URL:** publish `docs/PRIVACY_POLICY.md` as a web page after filling in the `[placeholders]`.
-- **Health Connect:** fill in the Health apps declaration (steps, weight, sleep, HRV, all read-only, to set calorie targets).
-- **Data safety:** draft answers are below. Check them against your final setup.
-- **Target audience:** 18+.
+Backend changes ship separately: a push to `main` applies new `supabase/migrations` and redeploys the edge functions (see `supabase/`), so push and check those before the app that needs them.
 
-## 4. Data safety: draft answers
+## 4. Play Console answers
 
-| Data type | Collected | Shared | Purpose | Optional |
-|---|---|---|---|---|
-| Name, email, phone (sign-in) | Yes | No | Account management | No (one of email/phone/Google) |
-| Health & fitness (meals, workouts, steps, weight, sleep, HRV) | Yes | Yes, with AI processors (OpenRouter / OpenAI) to answer the user's own questions | App functionality, personalisation | Health Connect is optional |
-| Photos (meal photos) | Yes, only when the user attaches them | Yes, with the AI processor for estimation | App functionality | Yes |
-| App info & performance (crash logs) | Yes (in-house, no PII) | No | Analytics / diagnostics | No |
-
-- **Encrypted in transit:** yes.
-- **Users can request deletion:** yes, in-app and on the web.
-- **Data used for advertising:** no.
+The store listing, App content, Data safety and Health apps answers live in [`docs/PLAY_LAUNCH_GUIDE.md`](../../docs/PLAY_LAUNCH_GUIDE.md) (Parts 5 to 8). Keep them in step with [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md). Account deletion: in the app (Settings > Delete account) and on the web at https://dhruvgupta-24.github.io/Kynetix/delete-account/. Audience: 13+ (teens get teen mode with a parent's OK).

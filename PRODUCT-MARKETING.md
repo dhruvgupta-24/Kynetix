@@ -28,7 +28,7 @@ The canonical source of truth for Kynetix product marketing, positioning, custom
 ### Persona 2: The Privacy & Open-Source Advocate ("Karthik")
 * **Profile:** 29, systems engineer, self-hoster, uses F-Droid / GitHub.
 * **Core Pain:** Refuses to upload his biometric health telemetry, daily weight fluctuations, and heart rate data to corporate cloud brokers or ad networks.
-* **What Convinces Him:** MIT license, open repository on GitHub (`dhruvgupta-24/Kynetix`), offline-first on-device storage with cloud backup, full JSON/CSV data export, zero analytics trackers, and single-tap complete account and data erasure.
+* **What Convinces Him:** MIT license, open repository on GitHub (`dhruvgupta-24/Kynetix`), offline-first on-device storage with cloud backup, full JSON/CSV data export, no third-party analytics or ad SDKs (only first-party usage counts, off for teens), and single-tap complete account and data erasure.
 
 ### Persona 3: The Dedicated Strength Athlete ("Vikram")
 * **Profile:** 27, powerlifting and hypertrophy practitioner.
