@@ -7,8 +7,9 @@
 //   4. Return { session_id, user_code, verification_url, interval_seconds, expires_at }
 //      to the Flutter client — NEVER tokens, NEVER device_auth_id
 //
-// Security: this function has verify_jwt=false because we manually verify
-// the Supabase JWT using getUser(), which supports ES256 tokens correctly.
+// Security: verify_jwt = true (supabase/config.toml), so the gateway rejects
+// requests without a valid JWT; the Supabase JWT is verified again here with
+// getUser(), which supports ES256 tokens correctly.
 
 // @ts-ignore
 import { createClient } from "npm:@supabase/supabase-js@2";

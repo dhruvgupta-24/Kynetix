@@ -3,6 +3,8 @@
 export const MAX_COACH_MESSAGE_CHARS = 4_000;
 export const MAX_COACH_HISTORY = 10;
 export const MAX_COACH_HISTORY_ITEM_CHARS = 4_000;
+/** All replayed history turns together; the oldest pairs are dropped first. */
+export const MAX_COACH_HISTORY_TOTAL_CHARS = 16_000;
 export const MAX_COACH_IMAGES = 6;
 /** Raw base64 length per image (~2 MB binary). The app sends <=1024px q75 JPEGs. */
 export const MAX_COACH_IMAGE_B64 = 2_700_000;

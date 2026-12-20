@@ -11,8 +11,10 @@
 //                      (OPENROUTER_API_KEY). Paid OpenRouter models only
 //                      with OPENROUTER_ALLOW_PAID=true.
 //
-// Kynetix's own OPENAI_API_KEY is NOT in the provider chain.
-// Users never silently consume Kynetix OpenAI credits.
+// Kynetix's own OPENAI_API_KEY is not in the adult chain. It is used for
+// teens only (shared/minor_guard.ts): as the last provider in the teen chain
+// (after Groq, buildTeenChain) and for OpenAI moderation of teen coach
+// messages. Adults never consume Kynetix OpenAI credits.
 //
 // The access_token is read ONLY from Supabase DB (server-side).
 // It is NEVER returned in any response, logged in full, or exposed to the client.
@@ -54,7 +56,15 @@ import {
   type QuotaResult,
 } from "../shared/ai_guard.ts";
 import { keywordRisk, lastUserText, moderationFlagsRisk, resolveAiAudience, sseOf, TEEN_CRISIS_REPLY, TEEN_MEAL_ESTIMATE_RULES, teenAiOffError, withSystemNote, withTeenSafety } from "../shared/minor_guard.ts";
-import { timedFetch } from "../shared/timed_fetch.ts";
+import { timedFetch, UPSTREAM_HEADERS_TIMEOUT_MS } from "../shared/timed_fetch.ts";
+import { attemptTimeout, failureKind, ProviderBreaker } from "../shared/provider_breaker.ts";
+
+// Kept across requests while this isolate lives (see provider_breaker.ts).
+const breaker = new ProviderBreaker();
+// Whole-chain deadlines: the app stops waiting for a stream to start after
+// 60 s and for a full answer after 90 s (ai-meal-coach after 100 s).
+const STREAM_CHAIN_BUDGET_MS = 52_000;
+const CHAT_CHAIN_BUDGET_MS = 80_000;
 import { BodyTooLargeError, readJsonLimited } from "../shared/body_limit.ts";
 import { buildFallbackChain, buildTeenChain, chatBody, type ProviderAttempt } from "../shared/free_providers.ts";
 
@@ -460,6 +470,7 @@ async function callChat(
   messages:  any[],
   maxTokens: number = 1500,
   jsonMode:  boolean = false,
+  headersTimeoutMs: number = UPSTREAM_HEADERS_TIMEOUT_MS,
 ): Promise<{ text: string; usage: any }> {
   console.log(`[AI ROUTER] → ${a.provider} model=${a.model} msgs=${messages.length} max_tokens=${maxTokens} json=${jsonMode}`);
 
@@ -471,7 +482,7 @@ async function callChat(
       ...a.headers,
     },
     body: JSON.stringify(chatBody(a, messages, maxTokens, false, jsonMode)),
-  });
+  }, headersTimeoutMs);
 
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} ${await upstreamErrorCode(res)}`);
@@ -492,6 +503,7 @@ async function callChatStream(
   a:         ProviderAttempt,
   messages:  any[],
   maxTokens: number = 1500,
+  headersTimeoutMs: number = UPSTREAM_HEADERS_TIMEOUT_MS,
 ): Promise<Response> {
   console.log(`[AI ROUTER] stream → ${a.provider} model=${a.model} max_tokens=${maxTokens}`);
 
@@ -503,7 +515,7 @@ async function callChatStream(
       ...a.headers,
     },
     body: JSON.stringify(chatBody(a, messages, maxTokens, true)),
-  });
+  }, headersTimeoutMs);
 
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} ${await upstreamErrorCode(res)}`);
@@ -769,7 +781,7 @@ Deno.serve(async (req: Request) => {
     const ownPlanFirst = isSiwc || useCodexForThisRequest;
     // Fallback chain after the user's plan: Gemini → Groq → OpenRouter free,
     // each present only when its key is set.
-    // Teens: OpenAI then Groq only; Gemini and OpenRouter are 18+.
+    // Teens: Groq then OpenAI only; Gemini and OpenRouter are 18+.
     const fallbackChain = audience === 'teen'
       ? buildTeenChain((k: string) => Deno.env.get(k), imageRequest)
       : buildFallbackChain((k: string) => Deno.env.get(k), imageRequest);
@@ -899,10 +911,20 @@ Deno.serve(async (req: Request) => {
       // ── Attempt 2: free fallback chain (Gemini → Groq → OpenRouter free) ──
       const blockedS = await fallbackBlocked();
       if (blockedS) return blockedS;
+      const streamDeadline = Date.now() + STREAM_CHAIN_BUDGET_MS;
+      const skipS = new Set<string>();
       for (const a of fallbackChain) {
+        const key = `${a.provider}:${a.model}`;
+        if (skipS.has(a.provider) || breaker.isOpen(key)) continue;
+        const budget = attemptTimeout(streamDeadline, UPSTREAM_HEADERS_TIMEOUT_MS, Date.now());
+        if (budget === 0) {
+          console.warn('[AI ROUTER] stream chain out of time');
+          break;
+        }
         try {
           console.log(`[AI ROUTER] trying ${a.provider} model=${a.model} stream=true`);
-          const sRes = await callChatStream(a, messages, maxTok);
+          const sRes = await callChatStream(a, messages, maxTok, budget);
+          breaker.recordSuccess(key);
           console.log(`[AI ROUTER] streaming via ${a.provider} model=${a.model}`);
           return new Response(sRes.body, {
             headers: {
@@ -915,8 +937,13 @@ Deno.serve(async (req: Request) => {
             },
           });
         } catch (err: any) {
-          console.error(`[AI ROUTER] ${a.provider} stream failed model=${a.model}: ${String(err?.message ?? '').slice(0, 120)}`);
-          // 402 no credits, 429 rate limited / quota, 5xx: try the next one
+          const msg = String(err?.message ?? err);
+          console.error(`[AI ROUTER] ${a.provider} stream failed model=${a.model}: ${msg.slice(0, 120)}`);
+          // 401/402/403: this provider's key or credits, skip all its models.
+          // 429/5xx/timeout: try the next; three in a minute open the breaker.
+          const kind = failureKind(msg);
+          if (kind === 'auth') skipS.add(a.provider);
+          if (kind === 'transient') breaker.recordFailure(key);
         }
       }
 
@@ -1003,10 +1030,20 @@ Deno.serve(async (req: Request) => {
     }
 
     let lastErr = '';
+    const chatDeadline = Date.now() + CHAT_CHAIN_BUDGET_MS;
+    const skip = new Set<string>();
     for (const a of fallbackChain) {
+      const key = `${a.provider}:${a.model}`;
+      if (skip.has(a.provider) || breaker.isOpen(key)) continue;
+      const budget = attemptTimeout(chatDeadline, UPSTREAM_HEADERS_TIMEOUT_MS, Date.now());
+      if (budget === 0) {
+        console.warn('[AI ROUTER] chain out of time');
+        break;
+      }
       try {
         console.log(`[AI ROUTER] trying ${a.provider} model=${a.model} stream=false`);
-        const { text, usage } = await callChat(a, messages, maxTok, jsonMode);
+        const { text, usage } = await callChat(a, messages, maxTok, jsonMode, budget);
+        breaker.recordSuccess(key);
         console.log(`[AI ROUTER] provider=${a.provider} model=${a.model} success`);
         const out = finalizeOrError(text);
         if (out instanceof Response) return out;
@@ -1022,7 +1059,9 @@ Deno.serve(async (req: Request) => {
       } catch (err: any) {
         lastErr = String(err?.message ?? err);
         console.error(`[AI ROUTER] ${a.provider} model=${a.model} failed: ${lastErr.slice(0, 120)}`);
-        // 402/429/5xx → try next
+        const kind = failureKind(lastErr);
+        if (kind === 'auth') skip.add(a.provider);
+        if (kind === 'transient') breaker.recordFailure(key);
       }
     }
     console.error(`[AI ROUTER] all providers failed. lastErr=${lastErr.slice(0, 120)}`);

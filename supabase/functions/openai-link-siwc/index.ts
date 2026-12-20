@@ -13,7 +13,8 @@
 //   6. Returns only non-secret fields. Tokens never go back to the client.
 //
 // Never logs tokens or upstream bodies.
-// Requires migration 20261016000000_siwc_plan_usage.sql.
+// Needs user_openai_links.auth_method / oauth_client_id (now part of
+// migrations/20261019120000_remote_schema_baseline.sql).
 
 // @ts-ignore
 import { createClient } from "npm:@supabase/supabase-js@2";

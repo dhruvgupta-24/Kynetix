@@ -137,10 +137,24 @@ Deno.test('consumeQuota: before the migration, legacy path (photo read + ai_usag
     assert(e instanceof AiGuardError && e.status === 429, 'legacy cap');
   }
 
-  // Neither function: fail open (deploy window), as before.
+  // Neither function: fail closed (503), never unmetered.
   const none = fakeRpc({});
-  const r = await consumeQuota(none.admin, 'u1', { perMinute: 10, perDay: 60 }, 0, 0);
-  assert(r.allowed && !r.enforced, 'fail open when nothing is migrated');
+  try {
+    await consumeQuota(none.admin, 'u1', { perMinute: 10, perDay: 60 }, 0, 0);
+    throw new Error('expected throw');
+  } catch (e) {
+    assert(e instanceof AiGuardError && e.status === 503 && e.code === 'rate_limit_unavailable', 'fail closed when nothing is migrated');
+  }
+  assert(none.calls.map((c) => c.fn).join(',') === 'ai_usage_consume_v2,ai_usage_consume', 'tried both before refusing');
+
+  // Legacy function present but erroring: also 503.
+  const legacyDown = fakeRpc({ ai_usage_consume_v2: NO_FN, ai_usage_consume: { data: null, error: { code: '57014' } } });
+  try {
+    await consumeQuota(legacyDown.admin, 'u1', { perMinute: 10, perDay: 60 }, 0, 0);
+    throw new Error('expected throw');
+  } catch (e) {
+    assert(e instanceof AiGuardError && e.status === 503, 'legacy error fails closed');
+  }
 });
 
 Deno.test('consumeGlobalBudget: allowed, refused, missing, error', async () => {
@@ -153,8 +167,12 @@ Deno.test('consumeGlobalBudget: allowed, refused, missing, error', async () => {
   assert(!r.allowed && r.scope === 'global_day', 'refused');
 
   const missing = fakeRpc({});
-  const m = await consumeGlobalBudget(missing.admin, 0, GLOBAL_BUDGET_DEFAULT);
-  assert(m.allowed && !m.enforced, 'missing fails open');
+  try {
+    await consumeGlobalBudget(missing.admin, 0, GLOBAL_BUDGET_DEFAULT);
+    throw new Error('expected throw');
+  } catch (e) {
+    assert(e instanceof AiGuardError && e.status === 503, 'missing fails closed');
+  }
 
   const bad = fakeRpc({ ai_global_consume: { data: null, error: { code: '57014' } } });
   try {

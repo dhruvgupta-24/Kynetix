@@ -458,7 +458,7 @@ export interface QuotaResult {
   retryAfter?: number;
   dayRequests: number;
   minuteRequests: number;
-  enforced: boolean; // false when the ai_usage migration is not applied yet
+  enforced: boolean; // true for every RPC result (a missing quota function now throws instead)
 }
 
 export interface QuotaOptions {
@@ -474,7 +474,9 @@ function isMissingFunction(error: any): boolean {
   return code === 'PGRST202' || code === '42883';
 }
 
-function busyError(): AiGuardError {
+/** 503 when a safety check (quota, audience lookup) cannot run: the request
+ *  is refused rather than let through unchecked. */
+export function busyError(): AiGuardError {
   return new AiGuardError(503, 'rate_limit_unavailable', 'Kyno is busy right now. Try again in a minute.', { retry_after: 30 });
 }
 
@@ -495,8 +497,9 @@ export function parseQuotaResult(data: unknown): QuotaResult {
 /** Atomically checks + records one request via public.ai_usage_consume_v2:
  *  kill switch, per-user minute/day limits, the daily photo cap and (when
  *  [opts.countGlobal]) the global free-tier budget, all in one transaction.
- *  Before that migration is applied it falls back to the legacy path
- *  (separate photo-cap read + ai_usage_consume). */
+ *  If v2 is missing it falls back to the legacy path (separate photo-cap
+ *  read + ai_usage_consume). If neither exists the request is refused (503):
+ *  AI never runs unmetered. */
 export async function consumeQuota(
   admin: any, userId: string, tier: RateTier, chars: number, images: number,
   opts: QuotaOptions = { imageCap: null, countGlobal: false, global: GLOBAL_BUDGET_DEFAULT },
@@ -530,11 +533,10 @@ export async function consumeQuota(
     p_per_day: tier.perDay,
   });
   if (legacy.error) {
-    // Function missing = migration not applied yet. Fail open so AI keeps
-    // working during the deploy window; caps above still apply.
+    // Both quota functions missing (or the legacy one failing): fail closed.
+    // Unmetered AI would spend the shared keys with no per-user limit.
     if (isMissingFunction(legacy.error)) {
-      console.warn('[ai_guard] ai_usage_consume missing; rate limit not enforced');
-      return { allowed: true, dayRequests: 0, minuteRequests: 0, enforced: false };
+      console.error('[ai_guard] ai_usage_consume_v2 and ai_usage_consume both missing; refusing AI request');
     }
     throw busyError();
   }
@@ -542,8 +544,8 @@ export async function consumeQuota(
 }
 
 /** Charges the global free-tier budget alone, for a plan-tier request (already
- *  counted per user) that falls back to the shared chain. Fails open only
- *  when the function does not exist yet. */
+ *  counted per user) that falls back to the shared chain. Any error, a
+ *  missing function included, refuses the fallback (503). */
 export async function consumeGlobalBudget(admin: any, images: number, global: RateTier): Promise<QuotaResult> {
   const { data, error } = await admin.rpc('ai_global_consume', {
     p_images: Math.max(0, Math.floor(images)),
@@ -552,7 +554,7 @@ export async function consumeGlobalBudget(admin: any, images: number, global: Ra
   });
   if (error) {
     if (isMissingFunction(error)) {
-      return { allowed: true, dayRequests: 0, minuteRequests: 0, enforced: false };
+      console.error('[ai_guard] ai_global_consume missing; refusing shared-chain fallback');
     }
     throw busyError();
   }

@@ -1,6 +1,64 @@
-import { assert, assertEquals } from 'jsr:@std/assert@1';
-import { keywordRisk, lastUserText, sseOf, TEEN_CRISIS_REPLY, TEEN_FLAGGED_NOTE, TEEN_MEAL_ESTIMATE_RULES, TEEN_SAFETY_RULES, withSystemNote, withTeenSafety } from './minor_guard.ts';
+import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
+import { keywordRisk, lastUserText, resolveAiAudience, sseOf, TEEN_CRISIS_REPLY, TEEN_FLAGGED_NOTE, TEEN_MEAL_ESTIMATE_RULES, TEEN_SAFETY_RULES, withSystemNote, withTeenSafety } from './minor_guard.ts';
+import { AiGuardError } from './ai_guard.ts';
 import { buildTeenChain, chatBody } from './free_providers.ts';
+
+// 7 Nov 2026, 10:00 IST
+const NOW = new Date('2026-11-07T04:30:00Z');
+
+type Row = { data: unknown; error: unknown };
+/** Fake admin client. [replies] is one entry per lookup attempt, each giving
+ *  the guardian_consents and profiles results (or 'throw' for a network error). */
+function fakeAdmin(replies: Array<{ consent: Row; profile: Row } | 'throw'>) {
+  let attempt = -1;
+  let calls = 0;
+  const admin = {
+    from: (table: string) => {
+      if (table === 'guardian_consents') attempt++;
+      calls++;
+      const reply = replies[Math.min(attempt, replies.length - 1)];
+      const q: any = { select: () => q, eq: () => q };
+      q.maybeSingle = () => reply === 'throw'
+        ? Promise.reject(new Error('network'))
+        : Promise.resolve(table === 'guardian_consents' ? reply.consent : reply.profile);
+      return q;
+    },
+  };
+  return { admin, attempts: () => attempt + 1, calls: () => calls };
+}
+const ok = (data: unknown): Row => ({ data, error: null });
+const dbErr: Row = { data: null, error: { code: '57014' } };
+const adultReply = { consent: ok(null), profile: ok({ age: 27, dob: '1999-01-01' }) };
+
+Deno.test('audience: adults pass, approved teens are teens, unapproved teens get 403', async () => {
+  assertEquals(await resolveAiAudience(fakeAdmin([adultReply]).admin, 'u1', NOW, 0), 'adult');
+  const teen = { consent: ok({ child_dob: '2011-05-05', status: 'approved' }), profile: ok({ age: 15, dob: '2011-05-05' }) };
+  assertEquals(await resolveAiAudience(fakeAdmin([teen]).admin, 'u1', NOW, 0), 'teen');
+  const pending = { consent: ok({ child_dob: '2011-05-05', status: 'pending' }), profile: ok({ age: 15, dob: '2011-05-05' }) };
+  const e = await assertRejects(() => resolveAiAudience(fakeAdmin([pending]).admin, 'u1', NOW, 0), AiGuardError);
+  assertEquals([e.status, e.code], [403, 'parent_consent_required']);
+});
+
+Deno.test('audience: one failed lookup is retried', async () => {
+  const f = fakeAdmin([{ consent: dbErr, profile: ok(null) }, adultReply]);
+  assertEquals(await resolveAiAudience(f.admin, 'u1', NOW, 0), 'adult');
+  assertEquals(f.attempts(), 2);
+  const g = fakeAdmin(['throw', adultReply]);
+  assertEquals(await resolveAiAudience(g.admin, 'u1', NOW, 0), 'adult');
+});
+
+Deno.test('audience: two failed lookups fail closed with a 503, never "teen" or "adult"', async () => {
+  for (const replies of [
+    [{ consent: dbErr, profile: ok(null) }, { consent: ok(null), profile: dbErr }],
+    ['throw', 'throw'] as const,
+  ]) {
+    const f = fakeAdmin(replies as any);
+    const e = await assertRejects(() => resolveAiAudience(f.admin, 'u1', NOW, 0), AiGuardError);
+    assertEquals([e.status, e.code], [503, 'rate_limit_unavailable']);
+    assertEquals(typeof e.extra['retry_after'], 'number');
+    assertEquals(f.attempts(), 2);
+  }
+});
 
 Deno.test('teen rules fold into the first system message (the Codex path reads only that one)', () => {
   const out = withTeenSafety([{ role: 'system', content: 'You are Kyno.' }, { role: 'user', content: 'hi' }], false);

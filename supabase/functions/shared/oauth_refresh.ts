@@ -29,7 +29,7 @@ export async function refreshAccessTokenIfNeeded(
     refresh_token: string | null;
     expires_at: string | null;
     is_connected: boolean;
-    // Present once migration 20261016000000_siwc_plan_usage.sql is applied.
+    // Columns from migrations/20261019120000_remote_schema_baseline.sql.
     auth_method?: string | null;
     oauth_client_id?: string | null;
     updated_at?: string | null;

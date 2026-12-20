@@ -12,8 +12,9 @@
 // - A Sign in with ChatGPT link is revoked at OpenAI first (best effort; see
 //   shared/siwc.ts). Deletion goes ahead whether or not that succeeds.
 //
-// verify_jwt = false (like the other functions): the JWT is verified here
-// with auth.getUser(), which supports the project's ES256 tokens.
+// verify_jwt = true (supabase/config.toml): the gateway rejects requests
+// without a valid JWT, and the JWT is verified again here with
+// auth.getUser(), which supports the project's ES256 tokens.
 
 // @ts-ignore
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -41,13 +42,23 @@ const corsHeaders = {
 /** Removes every object under `prefix/` in one bucket, sub-folders included
  *  (folders come back from list() with a null id). Best effort: failures are
  *  logged and the account deletion continues. Returns how many were removed. */
+/** A storage purge that did not finish: the account must not be deleted yet
+ *  (its files would be left with no owner to delete them). */
+class PurgeError extends Error {}
+
+function isMissingBucket(error: any): boolean {
+  const status = Number(error?.statusCode ?? error?.status ?? 0);
+  return status === 404 || /not.?found/i.test(String(error?.message ?? ''));
+}
+
 async function purgeFolder(bucket: any, prefix: string, label: string, depth = 0): Promise<number> {
   let removed = 0;
   for (let round = 0; round < 20; round++) {
     const { data, error } = await bucket.list(prefix, { limit: 100 });
     if (error) {
-      console.error(`[delete-account] ${label} list failed (continuing)`);
-      return removed;
+      if (isMissingBucket(error)) return removed;
+      console.error(`[delete-account] ${label} list failed`);
+      throw new PurgeError(label);
     }
     const entries: any[] = data ?? [];
     const files = entries.filter((e) => e.id != null).map((e) => `${prefix}/${e.name}`);
@@ -58,8 +69,8 @@ async function purgeFolder(bucket: any, prefix: string, label: string, depth = 0
     if (files.length === 0) return removed;
     const { error: rmErr } = await bucket.remove(files);
     if (rmErr) {
-      console.error(`[delete-account] ${label} remove failed (continuing)`);
-      return removed;
+      console.error(`[delete-account] ${label} remove failed`);
+      throw new PurgeError(label);
     }
     removed += files.length;
   }
@@ -159,8 +170,15 @@ Deno.serve(async (req: Request) => {
 
     // Storage: everything under the user's folder in every user bucket,
     // nested paths included (profile picture, feedback photos).
+    // A failed purge stops here, before the sign-in is deleted: the rows are
+    // already gone, so asking again finishes the job (nothing is orphaned).
     for (const [bucketId, key] of [['avatars', 'avatar_files_removed'], ['feedback-photos', 'feedback_photos_removed']] as const) {
-      counts[key] = await purgeFolder(admin.storage.from(bucketId), userId, bucketId);
+      try {
+        counts[key] = await purgeFolder(admin.storage.from(bucketId), userId, bucketId);
+      } catch (e) {
+        if (!(e instanceof PurgeError)) throw e;
+        return json({ error: 'delete_failed', message: 'Could not delete your photos. Try again.' }, 500);
+      }
     }
 
     const { error: delErr } = await admin.auth.admin.deleteUser(userId);

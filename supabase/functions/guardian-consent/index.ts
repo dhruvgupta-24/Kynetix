@@ -8,6 +8,19 @@
 // Flow: the app calls `request` and shares the returned link (WhatsApp or any
 // app). The parent's page calls `view`, then `decide` (approve or decline).
 // The same link later lets the parent `revoke`, which locks the teen's app.
+//
+// What this proves, and what it does not: the link is the only credential,
+// and it is returned to the teen's app to forward, so whoever holds it can
+// answer. Approving needs a name, a relation, a plausible birth date
+// (validateDecision: 21 or older, a mother or father at least 14 years older
+// than the child) and the consent box. That is a self-declared record, not a
+// verified parent identity (no email OTP or DigiLocker check yet).
+//
+// Bounds: a token is checked for shape before any database read and only its
+// SHA-256 is looked up; a link can be answered once (pending to approved or
+// declined, guarded by status = 'pending'), expires after LINK_DAYS, and
+// bodies are capped at 8 KB. Each decision logs how long after the request
+// it came (after_s), so instant self-approvals can be spotted in an audit.
 
 // @ts-ignore
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -29,7 +42,9 @@ import { BodyTooLargeError, readJsonLimited } from '../shared/body_limit.ts';
 declare const Deno: any;
 
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
+  // Only the parent page on the website calls this from a browser (the app
+  // is not a browser and needs no CORS).
+  'Access-Control-Allow-Origin': Deno.env.get('PARENT_PAGE_ORIGIN') ?? 'https://dhruvgupta-24.github.io',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
@@ -84,7 +99,9 @@ async function handle(req: Request, body: any): Promise<Response> {
   if (action === 'request') {
     const user = await teenUser(req);
     const { dob, firstName } = validateRequest(body);
-    const { data: existing } = await db.from('guardian_consents').select(COLS).eq('user_id', user.id).maybeSingle();
+    const { data: existing, error: existingErr } = await db.from('guardian_consents').select(COLS).eq('user_id', user.id).maybeSingle();
+    // Unread is not "none": a failed read must never reset a parent's "no".
+    if (existingErr) throw new GuardianError(503, 'busy', 'Could not check this right now. Try again in a minute.');
     if (existing?.status === 'approved' && ageOn(parseDate(existing.child_dob)!) < 18) {
       return json({ ...teenView(existing), link: null });
     }
@@ -150,7 +167,8 @@ async function handle(req: Request, body: any): Promise<Response> {
       .eq('user_id', row.user_id).eq('status', 'pending').select('status').maybeSingle();
     if (error) throw new GuardianError(503, 'busy', 'Could not save that. Try again in a minute.');
     if (!data) throw new GuardianError(409, 'already_decided', 'This request has already been answered.');
-    console.log(`[guardian] ${data.status} user=${row.user_id}`);
+    const afterS = Math.max(0, Math.round((Date.now() - Date.parse(row.requested_at)) / 1000));
+    console.log(`[guardian] ${data.status} user=${row.user_id} relation=${d.relation ?? '-'} after_s=${Number.isFinite(afterS) ? afterS : '-'}`);
     return json({ status: data.status });
   }
 

@@ -2,20 +2,23 @@
 //
 // Teens get AI, on providers whose terms allow apps used by minors: their own
 // ChatGPT if connected (OpenAI allows 13+ with a parent's permission), then
-// OpenAI's API with Kynetix's key, then Groq (buildTeenChain). Gemini and
-// OpenRouter require users to be 18, so a teen request never reaches them.
+// Groq with Kynetix's key, then OpenAI's API with Kynetix's key
+// (buildTeenChain). Gemini and OpenRouter require users to be 18, so a teen
+// request never reaches them.
 //
 // On top of that: a parent's OK is required (no OK, no AI), teen safety
-// rules are added to the system prompt, and free-text coach messages pass
-// OpenAI's moderation first so a flagged message gets a careful answer.
+// rules are added to the system prompt, and free-text coach messages pass a
+// keyword check and OpenAI's moderation (when OPENAI_API_KEY works) first so
+// a flagged message gets a careful answer.
 //
 // The audience comes from the locked birthday on guardian_consents first,
 // then the profile's birthday and age, so editing the birthday in the app
-// does not change it. If the lookup fails, the request is treated as a
-// teen's (stricter, never looser).
+// does not change it. If the lookup fails twice, the request is refused with
+// a 503 (fail closed): a teen without a parent's OK must never get through
+// because the database blinked.
 
 import { aiAudience, type AiAudience } from './guardian.ts';
-import { AiGuardError } from './ai_guard.ts';
+import { AiGuardError, busyError } from './ai_guard.ts';
 import { timedFetch } from './timed_fetch.ts';
 
 export function parentConsentError(): AiGuardError {
@@ -28,19 +31,33 @@ export function teenAiOffError(): AiGuardError {
     "Kyno can't answer right now. Try again in a bit; you can still log meals yourself.", { retry_after: 300 });
 }
 
-/** 'adult' or 'teen'; throws [parentConsentError] for a teen without one. */
-export async function resolveAiAudience(admin: any, userId: string, now: Date = new Date()): Promise<'adult' | 'teen'> {
-  let audience: AiAudience;
-  try {
-    const [consent, profile] = await Promise.all([
-      admin.from('guardian_consents').select('child_dob, status').eq('user_id', userId).maybeSingle(),
-      admin.from('profiles').select('age, dob:profile_json->>dateOfBirth').eq('id', userId).maybeSingle(),
-    ]);
-    if (consent.error || profile.error) throw new Error('lookup failed');
-    audience = aiAudience(consent.data, profile.data?.dob, profile.data?.age, now);
-  } catch (_) {
-    console.warn('[minor_guard] audience lookup failed; treating as teen');
-    return 'teen';
+async function lookupAudience(admin: any, userId: string, now: Date): Promise<AiAudience> {
+  const [consent, profile] = await Promise.all([
+    admin.from('guardian_consents').select('child_dob, status').eq('user_id', userId).maybeSingle(),
+    admin.from('profiles').select('age, dob:profile_json->>dateOfBirth').eq('id', userId).maybeSingle(),
+  ]);
+  if (consent.error || profile.error) throw new Error('lookup failed');
+  return aiAudience(consent.data, profile.data?.dob, profile.data?.age, now);
+}
+
+/** 'adult' or 'teen'; throws [parentConsentError] for a teen without one.
+ *  The lookup is tried twice; if both fail it throws the 503 [busyError]
+ *  (fail closed: never a guess that could skip the parent's OK). */
+export async function resolveAiAudience(
+  admin: any, userId: string, now: Date = new Date(), retryDelayMs = 200,
+): Promise<'adult' | 'teen'> {
+  let audience: AiAudience | null = null;
+  for (let attempt = 1; attempt <= 2 && audience === null; attempt++) {
+    try {
+      audience = await lookupAudience(admin, userId, now);
+    } catch (_) {
+      console.warn(`[minor_guard] audience lookup failed (attempt ${attempt} of 2)`);
+      if (attempt === 1 && retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
+    }
+  }
+  if (audience === null) {
+    console.error('[minor_guard] audience unknown after retry; refusing AI request');
+    throw busyError();
   }
   if (audience === 'teen_no_consent') throw parentConsentError();
   return audience;

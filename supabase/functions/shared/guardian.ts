@@ -4,6 +4,11 @@
 export const MIN_AGE = 13;
 export const ADULT_AGE = 18;
 export const LINK_DAYS = 7;
+/** Plausibility floor for whoever approves (legal adulthood is 18; a parent
+ *  or legal guardian of a 13 to 17 year old is in practice older). */
+export const MIN_APPROVER_AGE = 21;
+/** A mother or father is at least this many years older than the child. */
+export const MIN_PARENT_CHILD_GAP = 14;
 export const RELATIONS = ['mother', 'father', 'guardian'] as const;
 export type Relation = typeof RELATIONS[number];
 
@@ -78,8 +83,11 @@ export function validateRequest(body: any, now: Date = new Date()): { dob: strin
   return { dob: body.dob, firstName };
 }
 
-/** The parent's answer. Approving needs their name, relation, a birthday that
- *  makes them an adult and the consent box; declining needs nothing else. */
+/** The parent's answer. Approving needs their name, relation, a plausible
+ *  birthday (MIN_APPROVER_AGE or older; a mother or father at least
+ *  MIN_PARENT_CHILD_GAP years older than the child) and the consent box;
+ *  declining needs nothing else. These are plausibility checks on
+ *  self-declared details, not identity verification. */
 export function validateDecision(body: any, childDob: string, now: Date = new Date()):
   { decision: 'approve' | 'decline'; parentName?: string; parentBirthYear?: number; relation?: Relation } {
   const decision = body?.decision;
@@ -93,11 +101,11 @@ export function validateDecision(body: any, childDob: string, now: Date = new Da
   const pdob = parseDate(body?.parent_dob);
   if (!pdob) throw new GuardianError(400, 'bad_parent_dob', 'That birthday does not look right.');
   const parentAge = ageOn(pdob, now);
-  if (parentAge < ADULT_AGE || parentAge > 110) {
-    throw new GuardianError(403, 'parent_not_adult', 'Consent has to come from a parent or guardian who is 18 or older.');
+  if (parentAge < MIN_APPROVER_AGE || parentAge > 110) {
+    throw new GuardianError(403, 'parent_not_adult', `Consent has to come from a parent or legal guardian aged ${MIN_APPROVER_AGE} or over. Check the year.`);
   }
   const child = parseDate(childDob)!;
-  if ((relation === 'mother' || relation === 'father') && parentAge - ageOn(child, now) < 12) {
+  if ((relation === 'mother' || relation === 'father') && parentAge - ageOn(child, now) < MIN_PARENT_CHILD_GAP) {
     throw new GuardianError(400, 'parent_age_mismatch', 'Those ages do not add up for a parent. Check the year, or pick guardian.');
   }
   return { decision, parentName, parentBirthYear: pdob.y, relation };

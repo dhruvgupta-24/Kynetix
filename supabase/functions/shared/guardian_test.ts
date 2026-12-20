@@ -67,9 +67,28 @@ Deno.test('decision: approving needs an adult parent, a relation and the box', (
   assertEquals(code({ ...ok, parent_dob: '2010-01-01' }), 'parent_not_adult');
   assertEquals(code({ ...ok, parent_dob: '2005-01-01' }), 'parent_age_mismatch');
   assertEquals(code({ ...ok, parent_dob: '2005-01-01', relation: 'guardian' }), 'ok');
+  assertEquals(code({ ...ok, parent_dob: '1915-01-01' }), 'parent_not_adult');
   assertEquals(code({ ...ok, relation: 'uncle' }), 'bad_relation');
   assertEquals(code({ ...ok, parent_name: 'x' }), 'bad_parent_name');
   assertEquals(code({ decision: 'maybe' }), 'bad_decision');
+});
+
+Deno.test('decision: approver plausibility (21 or older; a parent at least 14 years older than the child)', () => {
+  // Child born 2011-01-01 is 15 on NOW.
+  const ok = { decision: 'approve', agree: true, parent_name: 'Priya Gupta', relation: 'mother' };
+  const code = (b: unknown) => {
+    try { validateDecision(b, '2011-01-01', NOW); return 'ok'; } catch (e) { return (e as GuardianError).code; }
+  };
+  // 18 to 20: adult, but too young to plausibly be the approver.
+  assertEquals(code({ ...ok, relation: 'guardian', parent_dob: '2006-01-01' }), 'parent_not_adult');
+  assertEquals(code({ ...ok, relation: 'guardian', parent_dob: '2008-06-01' }), 'parent_not_adult');
+  // The teen's own birthday never passes.
+  assertEquals(code({ ...ok, relation: 'father', parent_dob: '2011-01-01' }), 'parent_not_adult');
+  // Parent 28 vs child 15 (gap 13): refused; 29 (gap 14): fine.
+  assertEquals(code({ ...ok, parent_dob: '1998-01-01' }), 'parent_age_mismatch');
+  assertEquals(code({ ...ok, parent_dob: '1997-01-01' }), 'ok');
+  // Typical parents pass.
+  assertEquals(code({ ...ok, relation: 'father', parent_dob: '1975-08-15' }), 'ok');
 });
 
 Deno.test('names are single-line plain text', () => {

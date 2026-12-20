@@ -42,6 +42,7 @@ Deno.serve(async (req: Request) => {
 
   const logs: string[] = [];
   let currentSessionId = '';
+  let currentUserId = '';
   let supabaseAdmin: any = null;
 
   /** Only pass safe text: steps, statuses, short codes. */
@@ -52,7 +53,7 @@ Deno.serve(async (req: Request) => {
   };
 
   const flushLogs = async (statusOverride?: string) => {
-    if (!supabaseAdmin || !currentSessionId) return;
+    if (!supabaseAdmin || !currentSessionId || !currentUserId) return;
     try {
       const updateData: any = { debug_logs: { logs } };
       if (statusOverride) {
@@ -61,7 +62,8 @@ Deno.serve(async (req: Request) => {
       const { error } = await supabaseAdmin
         .from('openai_device_auth_sessions')
         .update(updateData)
-        .eq('id', currentSessionId);
+        .eq('id', currentSessionId)
+        .eq('user_id', currentUserId);
       if (error) {
         console.error(`[openai-link-poll] Failed to save debug_logs: ${error.code ?? ''}`);
       }
@@ -91,6 +93,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: 'Unauthorized' }, 401);
     }
     log(`Auth success: user_id=${user.id}`);
+    currentUserId = user.id;
 
     // ── 2. Parse request: need session_id ────────────────────────────────────
     let body: any;
@@ -255,7 +258,8 @@ Deno.serve(async (req: Request) => {
     await supabaseAdmin
       .from('openai_device_auth_sessions')
       .update({ status: 'claimed', claimed_at: new Date().toISOString() })
-      .eq('id', session_id);
+      .eq('id', session_id)
+      .eq('user_id', user.id);
 
     log('Successfully completed connection flow');
     await flushLogs();
