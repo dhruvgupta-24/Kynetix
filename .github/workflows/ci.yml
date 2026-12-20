@@ -11,6 +11,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege for GITHUB_TOKEN: every job only reads the repo unless it
+# says otherwise below.
+permissions:
+  contents: read
+
+# Actions are pinned to commit SHAs (a moved tag can't change what runs);
+# the comment names the tag each SHA came from.
+
 jobs:
   app:
     runs-on: ubuntu-latest
@@ -19,8 +27,8 @@ jobs:
       run:
         working-directory: kynetix_ui
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: 3.41.6
           channel: stable
@@ -32,7 +40,9 @@ jobs:
           cp lib/config/secrets.example.dart lib/config/secrets.dart
           cp lib/config/supabase_secrets.example.dart lib/config/supabase_secrets.dart
       - run: flutter pub get
-      - run: flutter analyze lib --no-fatal-infos
+      # The whole package (lib, test, integration_test): errors and warnings
+      # fail the build, infos don't.
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
 
   functions:
@@ -42,18 +52,29 @@ jobs:
       run:
         working-directory: supabase/functions
     steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
-          deno-version: v2.x
-      - run: deno test --allow-env --allow-net --allow-read
+          deno-version: v2.9.x
+      # Type-check every function entry point (tests only reach shared code).
+      - name: Type-check functions
+        run: deno check */index.ts
+      # --frozen: a dependency change must come with its deno.lock update.
+      - run: deno test --frozen --allow-env --allow-net --allow-read
 
   secrets:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # gitleaks-action lists a pull request's commits and comments with
+    # GITHUB_TOKEN; without write access its leak comment becomes a warning,
+    # and the job still fails on a leak.
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
