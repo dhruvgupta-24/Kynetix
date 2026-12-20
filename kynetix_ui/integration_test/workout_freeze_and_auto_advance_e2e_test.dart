@@ -6,18 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:kynetix/models/workout_split.dart';
-import 'package:kynetix/models/workout_session.dart';
-import 'package:kynetix/models/exercise_definition.dart';
 import 'package:kynetix/models/nutrition_result.dart';
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/services/exercise_media_service.dart';
 import 'package:kynetix/services/exercise_library_service.dart';
 import 'package:kynetix/services/saved_meal_service.dart';
-import 'package:kynetix/services/persistence_service.dart';
 import 'package:kynetix/widgets/kyno_stage_slot.dart';
 import 'package:kynetix/widgets/exercise_execution_input_view.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
-import 'package:kynetix/screens/add_meal_screen.dart';
 
 /// Instant, hermetic HTTP mock for Android integration tests.
 class TestHttpOverrides extends HttpOverrides {
@@ -110,6 +106,8 @@ class _MockHttpClientResponse extends Stream<List<int>> implements HttpClientRes
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  // Debug helper: call it from a step to capture that screen on a device run.
+  // ignore: unused_element
   Future<void> saveScreenshot(String name) async {
     try {
       final bytes = await binding.takeScreenshot(name);

@@ -7,11 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/models/workout_session.dart';
-import 'package:kynetix/models/exercise_definition.dart';
 import 'package:kynetix/services/workout_service.dart';
-import 'package:kynetix/services/exercise_media_service.dart';
 import 'package:kynetix/services/exercise_library_service.dart';
-import 'package:kynetix/services/kyno_progression_engine.dart';
 import 'package:kynetix/widgets/kyno_stage_slot.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
 

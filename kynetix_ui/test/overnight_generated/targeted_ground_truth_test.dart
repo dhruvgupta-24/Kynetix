@@ -12,7 +12,6 @@ import 'package:kynetix/services/kyno_historical_analysis_service.dart';
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/services/nutrition_target_engine.dart';
 import 'package:kynetix/services/coach_service.dart';
-import 'package:kynetix/services/profile_service.dart';
 import 'package:kynetix/services/user_nutrition_memory.dart';
 import 'package:kynetix/services/saved_meal_service.dart';
 
@@ -328,7 +327,7 @@ void main() {
         isGymDay: false,
         date: today,
       );
-      expect(restTarget.calories, equals(2482.5), reason: 'REST BEFORE calorie target must equal calculated rest baseline');
+      expect(restTarget.calories, equals(2425.3), reason: 'REST BEFORE calorie target must equal calculated rest baseline');
       expect(restTarget.protein, equals(127.5), reason: 'REST BEFORE protein target must equal 75kg * 1.70 rest baseline');
       print('[NUTRITION_EVIDENCE] REST BEFORE: calorie target = ${restTarget.calories} kcal, protein target = ${restTarget.protein} g');
 
@@ -339,7 +338,7 @@ void main() {
         workoutTypeName: 'Leg Day',
         date: today,
       );
-      expect(trainingTarget.calories, equals(2682.5), reason: 'GYM calorie target must equal training target (200 kcal spread, weighted for 4 training days)');
+      expect(trainingTarget.calories, equals(2625.3), reason: 'GYM calorie target must equal training target (200 kcal spread, weighted for the 6 training days of the weekly split)');
       expect(trainingTarget.protein, equals(142.5), reason: 'GYM protein target must equal 75kg * 1.90 training target');
       print('[NUTRITION_EVIDENCE] GYM: calorie target = ${trainingTarget.calories} kcal, protein target = ${trainingTarget.protein} g');
 
@@ -356,7 +355,7 @@ void main() {
         isGymDay: false,
         date: today,
       );
-      expect(revertedTarget.calories, equals(2482.5), reason: 'REST AFTER calorie target must revert immediately');
+      expect(revertedTarget.calories, equals(2425.3), reason: 'REST AFTER calorie target must revert immediately');
       expect(revertedTarget.protein, equals(127.5), reason: 'REST AFTER protein target must revert immediately');
       print('[NUTRITION_EVIDENCE] REST AFTER: calorie target = ${revertedTarget.calories} kcal, protein target = ${revertedTarget.protein} g');
       expect(revertedTarget.calories, equals(restTarget.calories),

@@ -1914,7 +1914,7 @@ class _NoteSheetState extends State<_NoteSheet> {
                 style: KText.body.copyWith(fontSize: 16),
                 decoration: InputDecoration(
                   hintText: 'e.g. mutton, not chicken. I ate half the rice.',
-                  hintStyle: KText.body.copyWith(color: KColor.textDisabled),
+                  hintStyle: KText.body.copyWith(color: KColor.textMuted),
                 ),
               ),
             ),

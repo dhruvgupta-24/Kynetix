@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'internal/scoped_prefs.dart';
+import 'internal/net_timeouts.dart';
 
 /// The person's profile picture.
 ///
@@ -70,7 +71,7 @@ class AvatarService {
             '$uid/avatar.jpg',
             jpeg,
             fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
-          );
+          ).within(NetTimeouts.sync, 'avatar upload');
     } catch (e) {
       debugPrint('[AvatarService] upload failed (kept on this phone): $e');
     }

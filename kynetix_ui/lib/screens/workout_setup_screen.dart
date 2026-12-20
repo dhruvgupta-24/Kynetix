@@ -769,8 +769,7 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
               label:
                   '${_shortDays[wd]!}, ${isTraining ? 'training day' : 'rest day'}',
               excludeSemantics: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
+              child: Pressable(
                 onTap: () {
                   if (_activeCustomizingWeekday == wd) return;
                   KHaptics.select();
@@ -1498,153 +1497,11 @@ class _AddExerciseButton extends StatelessWidget {
   }
 }
 
-// ─── _ExercisePickerSheet ────────────────────────────────────────────────────
-
-class _ExercisePickerSheet extends StatefulWidget {
-  final List<Exercise> exercises;
-
-  const _ExercisePickerSheet({required this.exercises});
-
-  @override
-  State<_ExercisePickerSheet> createState() => _ExercisePickerSheetState();
-}
-
-class _ExercisePickerSheetState extends State<_ExercisePickerSheet> {
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final filtered = widget.exercises
-        .where(
-          (e) =>
-              e.name.toLowerCase().contains(_query.toLowerCase()) ||
-              e.muscleGroup.toLowerCase().contains(_query.toLowerCase()),
-        )
-        .toList();
-
-    return DraggableScrollableSheet(
-      initialChildSize: 0.92,
-      maxChildSize: 0.97,
-      minChildSize: 0.5,
-      expand: false,
-      builder: (_, controller) => Column(
-        children: [
-          const KDragHandle(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              KSpacing.lg,
-              KSpacing.xs,
-              KSpacing.lg,
-              KSpacing.sm,
-            ),
-            child: TextField(
-              autofocus: true,
-              style: KText.body,
-              onChanged: (v) => setState(() => _query = v),
-              decoration: _fieldDecoration(hint: 'Search exercises…')
-                  .copyWith(
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      color: KColor.textMuted,
-                    ),
-                  ),
-            ),
-          ),
-          _CreateCustomTile(onCreated: (ex) => Navigator.of(context).pop(ex)),
-          Divider(height: 1, color: KColor.divider),
-          Expanded(
-            child: ListView.builder(
-              controller: controller,
-              itemCount: filtered.length,
-              itemBuilder: (_, i) {
-                final ex = filtered[i];
-                final isCustom = ex.id.startsWith('custom_');
-                return ListTile(
-                  title: Text(
-                    ex.name,
-                    style: KText.bodyMedium.copyWith(fontSize: 14),
-                  ),
-                  subtitle: Text(
-                    '${ex.muscleGroup}${isCustom ? ' (custom)' : ''}',
-                    style: KText.caption.copyWith(fontSize: 13),
-                  ),
-                  trailing: Icon(Icons.add_rounded, color: KColor.textSecondary),
-                  onTap: () => Navigator.of(context).pop(ex),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 Future<Exercise?> showCreateCustomExerciseSheet(BuildContext context) {
   return showKSheet<Exercise>(
     context: context,
     isScrollControlled: true,
     builder: (_) => const _CreateCustomExerciseSheet(),
-  );
-}
-
-class _CreateCustomTile extends StatelessWidget {
-  final ValueChanged<Exercise> onCreated;
-
-  const _CreateCustomTile({required this.onCreated});
-
-  @override
-  Widget build(BuildContext context) => Pressable(
-    scale: 0.98,
-    borderRadius: KRadius.md,
-    semanticLabel: 'Add custom exercise',
-    onTap: () async {
-      final ex = await showCreateCustomExerciseSheet(context);
-      if (ex != null) {
-        onCreated(ex);
-      }
-    },
-    child: Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: KSpacing.lg,
-        vertical: KSpacing.lg,
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: KColor.fg.withValues(alpha: KColor.isDark ? 0.07 : 0.05),
-              borderRadius: KRadius.sm,
-            ),
-            child: Icon(
-              Icons.add_rounded,
-              color: KColor.textPrimary,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: KSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Add custom exercise',
-                  style: KText.bodyMedium.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                Text(
-                  'Save your own exercise and use it everywhere',
-                  style: KText.caption.copyWith(fontSize: 13),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
   );
 }
 
@@ -1835,8 +1692,7 @@ class _CreateCustomExerciseSheetState
                         label: g,
                         excludeSemantics: true,
                         // 48dp hit area around a 40dp ink-selectable chip.
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
+                        child: Pressable(
                           onTap: () {
                             if (!selected) KHaptics.select();
                             setState(() => _muscleGroup = g);

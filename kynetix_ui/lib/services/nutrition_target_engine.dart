@@ -242,9 +242,20 @@ class NutritionTargetEngine {
     // Training days sit [spread] kcal above rest days, weighted by how many of
     // each the week has, so the weekly average lands exactly on the goal
     // (5 training days pull rest days down more than they lift training days).
-    final trainDays = _trainingDaysPerWeek(profile);
-    final trainCal = _r((rawAvg + spread * (7 - trainDays) / 7).clamp(floor, double.infinity));
+    // Counted the way each day is labelled (the weekly split), not from the
+    // days the person said they train: with the 6-day default split and a
+    // "3 days" answer, the old count put a cut ~540 kcal a week over goal.
+    final trainDays = _scheduledTrainingDays(profile);
+    var   trainCal = _r((rawAvg + spread * (7 - trainDays) / 7).clamp(floor, double.infinity));
     final restCal  = _r((rawAvg - spread * trainDays / 7).clamp(floor, double.infinity));
+    // A rest day held up at the floor would put the week over the goal: the
+    // training days give that back, so the week still averages the goal.
+    if (trainDays > 0 && trainDays < 7) {
+      final over = trainCal * trainDays + restCal * (7 - trainDays) - avgCal * 7;
+      if (over > 0.5) {
+        trainCal = _r(((avgCal * 7 - restCal * (7 - trainDays)) / trainDays).clamp(floor, double.infinity));
+      }
+    }
 
     if (profile.useCustomTargets) {
       final maintenance = profile.customMaintenanceCalories ?? tdee;
@@ -605,6 +616,25 @@ class NutritionTargetEngine {
     if (g.contains('bulk') || g.contains('gain')) return kBulk;
     if (g.contains('recomp')) return kRecomposition;
     return goal;
+  }
+
+  /// Training days a week as the day planner labels them (the weekly split;
+  /// see [WorkoutService.planFor]). Falls back to the days the person said
+  /// they train when no split is loaded or it schedules none.
+  double _scheduledTrainingDays(UserProfile p) {
+    try {
+      final split = WorkoutService.instance.split;
+      var n = 0;
+      for (var w = DateTime.monday; w <= DateTime.sunday; w++) {
+        final d = split.dayFor(w);
+        if (d != null && !d.isRestDay) n++;
+      }
+      // A split with no training days labels them only by logged sessions and
+      // day picks: count the days the person said they train.
+      return n == 0 ? _trainingDaysPerWeek(p) : n.toDouble();
+    } catch (_) {
+      return _trainingDaysPerWeek(p);
+    }
   }
 
   double _trainingDaysPerWeek(UserProfile p) =>

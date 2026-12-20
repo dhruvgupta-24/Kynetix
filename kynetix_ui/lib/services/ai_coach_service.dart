@@ -267,8 +267,13 @@ class AiCoachService {
         stopwatch.elapsedMilliseconds.toDouble(),
       ).ignore();
 
-      // Parse SSE stream line by line
+      // Parse SSE stream line by line. A reply that stops arriving mid-way
+      // fails after a quiet minute instead of "Answering…" forever.
       await for (final line in streamedRes.stream
+          .timeout(NetTimeouts.aiFirstByte, onTimeout: (sink) {
+            sink.addError(TimeoutException('Kyno reply stalled', NetTimeouts.aiFirstByte));
+            sink.close();
+          })
           .transform(utf8.decoder)
           .transform(const LineSplitter())) {
         if (!line.startsWith('data: ')) continue;

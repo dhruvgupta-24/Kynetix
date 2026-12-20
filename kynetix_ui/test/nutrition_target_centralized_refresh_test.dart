@@ -5,7 +5,6 @@ import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/user_profile.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/models/workout_session.dart';
-import 'package:kynetix/services/persistence_service.dart';
 import 'package:kynetix/services/profile_service.dart';
 import 'package:kynetix/services/nutrition_target_engine.dart';
 import 'package:kynetix/services/workout_service.dart';
@@ -24,7 +23,7 @@ void main() {
       weight: 80,
       workoutDaysMin: 5,
       workoutDaysMax: 6,
-      goal: 'Fat Loss', // older goal wording: still the fat-loss numbers (train 2042.1, rest = floor 2005)
+      goal: 'Fat Loss', // older goal wording: still the fat-loss numbers (the average is at the floor 2005, so every day is 2005)
     );
     ProfileService.instance.currentUserProfile = profile;
   });
@@ -50,7 +49,7 @@ void main() {
     print('stored targetCalories: ${log.targetCalories}');
     print('stored targetProtein: ${log.targetProtein}');
     print('effectiveTargetForDate: ${s1EffBefore.calories} kcal / ${s1EffBefore.protein} g');
-    expect(s1EffBefore.calories, equals(2042.1));
+    expect(s1EffBefore.calories, equals(2005.0));
     expect(s1EffBefore.protein, equals(176.0));
 
     // Toggle Gym -> No Gym
@@ -78,7 +77,7 @@ void main() {
     print('stored targetCalories: ${log.targetCalories}');
     print('stored targetProtein: ${log.targetProtein}');
     print('effectiveTargetForDate: ${s2Eff.calories} kcal / ${s2Eff.protein} g');
-    expect(s2Eff.calories, equals(2042.1));
+    expect(s2Eff.calories, equals(2005.0));
     expect(s2Eff.protein, equals(176.0));
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -117,7 +116,7 @@ void main() {
     print('--- SCENARIO 3: Changing Today\'s Split to Push Heavy (Training) ---');
     print('stored targetCalories: ${log.targetCalories}');
     print('effectiveTargetForDate: ${s3EffTrain.calories} kcal / ${s3EffTrain.protein} g');
-    expect(s3EffTrain.calories, equals(2042.1));
+    expect(s3EffTrain.calories, equals(2005.0));
 
     // ─────────────────────────────────────────────────────────────────────────
     // SCENARIO 4: Removing Today's Split
@@ -154,7 +153,7 @@ void main() {
     print('\n--- SCENARIO 5: Finishing a Workout ---');
     print('stored targetCalories: ${log.targetCalories}');
     print('effectiveTargetForDate: ${s5Eff.calories} kcal / ${s5Eff.protein} g');
-    expect(s5Eff.calories, equals(2042.1));
+    expect(s5Eff.calories, equals(2005.0));
 
     // ─────────────────────────────────────────────────────────────────────────
     // SCENARIO 6: Discarding a Workout

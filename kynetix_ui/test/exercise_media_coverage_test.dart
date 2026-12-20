@@ -11,7 +11,7 @@ import 'package:kynetix/services/exercise_media_service.dart';
 ///
 /// test/fixtures/exercise_media_verified_ids.json is the dataset's media
 /// index (file stem to dataset exercise name). Each stem was checked to
-/// return HTTP 200 for both videos/<stem>.gif and images/<stem>.jpg on
+/// return HTTP 200 for both `videos/<stem>.gif` and `images/<stem>.jpg` on
 /// jsDelivr, so this test catches broken or invented ids without network.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

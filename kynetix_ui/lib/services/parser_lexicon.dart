@@ -67,6 +67,7 @@ class ParserLexicon {
     'slice', 'slices',
     'piece', 'pieces', 'pc', 'pcs',
     'bowl', 'bowls',
+    'katori', 'katoris',
     'ladle', 'ladles',
     'cup', 'cups',
     'tbsp', 'tablespoon', 'tablespoons',

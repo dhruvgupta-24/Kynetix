@@ -176,7 +176,7 @@ void main() {
       expect(dayLogStore['2026-03-05']?.entriesFor(MealSection.breakfast).first.rawInput, equals('oatmeal and berries'));
     });
 
-    test('4-Tier Food Precedence: User Override > Global Default > Library > AI', () async {
+    test('4-Tier Food Precedence: User Override > Global Default > Library > AI; suggestions own only', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
 
@@ -184,13 +184,11 @@ void main() {
       // Global food service has canonical "roti" at 100 kcal / 3g protein.
       await UserSessionCoordinator.instance.initializeForUser(userB, prefsOverride: prefs);
 
+      // Suggestions are the person's own history only: a new account that
+      // never logged roti gets no "remembered" roti (the global default still
+      // gives the macros below).
       final searchResultsB = SavedMealService.instance.search('roti');
-      expect(searchResultsB.isNotEmpty, isTrue);
-      final rotiMatchB = searchResultsB.first;
-      expect(rotiMatchB.title, equals('roti'));
-      expect(rotiMatchB.calories, equals(100.0));
-      expect(rotiMatchB.protein, equals(3.0));
-      expect(rotiMatchB.mealType, equals(SavedMealType.globalDefault));
+      expect(searchResultsB, isEmpty);
 
       // Pipeline estimation for User B: should resolve to Global Default (100 kcal)
       final estB = await NutritionPipeline.instance.estimateMeal('1 roti');
@@ -203,6 +201,18 @@ void main() {
       // Case 2: User A has a custom override for "roti" (e.g. Grandma's small roti: 120 kcal / 4g protein).
       await UserSessionCoordinator.instance.initializeForUser(userA, prefsOverride: prefs);
 
+      // A logs their roti and keeps their own numbers for it (what the meal
+      // editor does): suggestions come from what A logged.
+      final loggedAt = DateTime(2026, 12, 19, 13);
+      logFor(loggedAt).add(MealSection.lunch, MealEntry(
+        rawInput: 'roti',
+        result: NutritionResult.createCustom(canonicalMeal: 'roti', calories: 120, protein: 4, source: 'test'),
+        addedAt: loggedAt,
+        section: MealSection.lunch,
+        dayOfWeek: loggedAt.weekday,
+        parsedFoods: const [],
+        finalSavedInput: 'roti',
+      ));
       await UserNutritionMemory.instance.saveOverride(
         'roti',
         120.0,
@@ -235,14 +245,14 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
 
-      const curatorId = 'ff27ad41-1c6d-4f22-aa27-84ceb9a2a344'; // Dhruv
+      const curatorId = '00000000-0000-4000-8000-00000000a11c'; // curator account
       const regularUserId = 'regular-user-3333-uuid';
 
       // Curator logs in and creates personal private day logs and workout
       await UserSessionCoordinator.instance.initializeForUser(curatorId, prefsOverride: prefs);
 
       ProfileService.instance.currentUserProfile = const UserProfile(
-        name: 'Dhruv (Curator)',
+        name: 'Curator',
         age: 24,
         gender: 'male',
         height: 175.0,
@@ -290,10 +300,10 @@ void main() {
       final searchResults = SavedMealService.instance.search('Curator Steak');
       expect(searchResults.isEmpty, isTrue, reason: 'Curators private meals must never appear in search for other users');
 
-      // Regular user CAN see curated global defaults (e.g. roti)
+      // Nor anything that is not their own (global defaults are macros for
+      // the estimator, never "remembered" suggestions).
       final globalSearch = SavedMealService.instance.search('roti');
-      expect(globalSearch.isNotEmpty, isTrue);
-      expect(globalSearch.first.mealType, equals(SavedMealType.globalDefault));
+      expect(globalSearch, isEmpty);
     });
   });
 }

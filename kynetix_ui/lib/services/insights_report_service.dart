@@ -218,9 +218,13 @@ class InsightsReportService extends ChangeNotifier {
     _debugLog('  - dayLogHydrationCompletedAt: ${PersistenceService.lastDayLogsHydratedAt}');
     _debugLog('  - historicalRepairCompletedAt: ${PersistenceService.lastHistoricalRepairCompletedAt}');
 
+    // "Not after" rather than "before": the clock can return the same
+    // instant for a save and a compute that ran just before it (Windows and
+    // some phones tick in milliseconds), and that compute did not see the
+    // save. Equal stamps therefore count as stale.
     if (_lastComputed == null ||
-        _lastComputed!.isBefore(workoutsChanged) ||
-        _lastComputed!.isBefore(logsChanged) ||
+        !_lastComputed!.isAfter(workoutsChanged) ||
+        !_lastComputed!.isAfter(logsChanged) ||
         now.difference(_lastComputed!).inMinutes > 60) {
       _debugLog('[InsightsReportService] Condition met. Starting recomputation...');
       await _recompute(profile);

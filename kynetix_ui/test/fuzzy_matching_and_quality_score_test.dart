@@ -205,8 +205,10 @@ void main() {
       expect(tofuResult.mealQualityScore, greaterThan(0));
     });
 
-    test('Quality score is set for items returned from PersonalNutritionMemory templates', () {
-      final result = PersonalNutritionMemory.instance.lookupExact('1 scoop whey');
+    test('Quality score is set for items returned from a person\'s own saved food', () async {
+      await PersonalNutritionMemory.instance.saveOverride(
+          rawInput: 'my whey', label: 'my whey', kcal: 115, protein: 22);
+      final result = PersonalNutritionMemory.instance.lookupExact('my whey');
       expect(result, isNotNull);
       expect(result!.mealQualityScore, isNotNull);
       expect(result.mealQualityScore, greaterThan(0));
@@ -219,10 +221,19 @@ void main() {
       expect(pbResult.source, equals('memory_exact'));
       expect(pbResult.estimationAudit?.memoryPriorityLevel, equals('User Memory'));
 
-      // 2. personal template should set source to personal_template
+      // 2. No compiled-in personal template answers for everyone any more:
+      // whey is priced locally from the food library, labelled as such.
       final wheyResult = await pipeline.estimateMeal('1 scoop whey');
-      expect(wheyResult.source, equals('personal_template'));
-      expect(wheyResult.estimationAudit?.memoryPriorityLevel, equals('Saved Meal'));
+      expect(wheyResult.source, isNot(equals('personal_template')));
+      expect(wheyResult.source, isNot(equals('user_override')));
+      expect(wheyResult.protein.mid, greaterThan(15));
+
+      // 3. A person's own saved food is still theirs.
+      await PersonalNutritionMemory.instance.saveOverride(
+          rawInput: 'protein bar x', label: 'protein bar x', kcal: 210, protein: 20);
+      final barResult = await pipeline.estimateMeal('protein bar x');
+      expect(barResult.source, equals('personal_exact'));
+      expect(barResult.calories.mid, closeTo(210, 0.5));
     });
 
     test('Low calorie food (e.g. 60 kcal) gets a quality score above the 50 kcal threshold', () {

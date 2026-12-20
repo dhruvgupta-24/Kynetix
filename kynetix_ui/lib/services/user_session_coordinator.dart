@@ -16,6 +16,7 @@ import 'persistence_service.dart';
 import 'personal_nutrition_memory.dart';
 import 'profile_service.dart';
 import 'quick_add_service.dart';
+import 'saved_meal_service.dart';
 import 'user_nutrition_memory.dart';
 import 'workout_service.dart';
 import 'barcode_food_service.dart';
@@ -27,6 +28,11 @@ import 'fasting_service.dart';
 import 'food_link_service.dart';
 import 'kyno_notes_service.dart';
 import 'wakelock_service.dart';
+import 'user_exercise_preferences_service.dart';
+import 'widget_service.dart';
+import 'error_reporter.dart';
+import 'curry_portion_learner.dart';
+import 'shared_food_service.dart';
 
 class DataPreservationException implements Exception {
   final String message;
@@ -215,6 +221,15 @@ class UserSessionCoordinator {
     // gate) share one load instead of racing two loads of the same stores.
     final pending = _inFlightInit;
     if (pending != null && _inFlightUserId == userId) return pending;
+    if (pending != null) {
+      // A load for ANOTHER account is still running. Starting now would let
+      // its remaining steps write that account's data into this session, so
+      // wait for it to land (or fail) and then switch cleanly.
+      try {
+        await pending;
+      } catch (_) {}
+      return initializeForUser(userId, prefsOverride: prefsOverride);
+    }
     final run = _initializeForUser(userId, prefsOverride: prefsOverride);
     _inFlightInit = run;
     _inFlightUserId = userId;
@@ -256,8 +271,17 @@ class UserSessionCoordinator {
     // detect and cleanly roll it back without any hardcoded user IDs.
     await _rollbackInvalidLegacyAdoptionIfNeeded(userId, prefs);
 
-    // 1. Perform safe, non-destructive migration if not yet done for this user
-    await migrateUnscopedDataForUser(userId, prefs);
+    // 1. Perform safe, non-destructive migration if not yet done for this user.
+    // It only copies (the device-wide originals and backups stay put), so a
+    // failed verification must not lock the person out of their account:
+    // their own data still loads, the copy is re-verified on the next start,
+    // and the failure is reported instead of showing a dead-end screen.
+    try {
+      await migrateUnscopedDataForUser(userId, prefs);
+    } catch (e, st) {
+      debugPrint('[UserSessionCoordinator] ⚠️ Legacy migration not verified, continuing without it: $e');
+      ErrorReporter.instance.report(e, st, type: 'legacy_migration');
+    }
 
     // 2. Set authoritative owner ID across persistence guards
     await PersistenceService.setCachedOwnerId(userId);
@@ -268,6 +292,8 @@ class UserSessionCoordinator {
     await WorkoutService.instance.initForUser(userId, prefsOverride: prefs);
     await UserNutritionMemory.instance.initForUser(userId, prefsOverride: prefs);
     await MealMemory.instance.initForUser(userId, prefsOverride: prefs);
+    // Phone memory counts only meals still in the log (deleted on any device).
+    MealMemory.instance.loggedKeys = SavedMealService.instance.loggedMemoryKeys;
     await PersonalNutritionMemory.instance.initForUser(userId, prefsOverride: prefs);
     await EatingPatternService.instance.loadForUser(userId, prefsOverride: prefs);
     await QuickAddService.instance.initForUser(userId, prefsOverride: prefs);
@@ -278,6 +304,9 @@ class UserSessionCoordinator {
     await FoodLinkService.instance.initForUser(userId, prefsOverride: prefs);
     await AvatarService.instance.initForUser(userId, prefsOverride: prefs);
     await AdaptiveExpenditureService.instance.initForUser(userId, prefsOverride: prefs);
+    await UserExercisePreferencesService.instance.initForUser(userId, prefsOverride: prefs);
+    await CurryPortionLearner.instance.initForUser(userId, prefsOverride: prefs);
+    await FoodSharingPreference.instance.loadForUser(userId, prefsOverride: prefs);
     BodyMetricsService.instance.hydrateFromCloud().ignore();
     _refreshAdaptiveTargets();
 
@@ -339,15 +368,26 @@ class UserSessionCoordinator {
     KynoContextService.instance.reset();
     KynoHistoricalAnalysisService.instance.clearMemory();
     KynoCoachingInsightService.instance.clearMemory();
+    // Exercise favourites / recent picks and the last Health Connect read
+    // are this person's: the next account must start without them.
+    UserExercisePreferencesService.instance.clearMemory();
+    CurryPortionLearner.instance.clearMemory();
+    HealthService().clearMemory();
     WakelockService.instance.disable().ignore();
     // Scanned-product cache is device-wide: clear it so the next account
     // can't see which products this one scanned.
     BarcodeFoodService.instance.clearCache().ignore();
+    // Same for shared food numbers: the cache lists foods this phone looked up.
+    SharedFoodService.instance.clearCache().ignore();
+    FoodSharingPreference.instance.clear();
 
     // Service resets above can read today's log via logFor(), which
     // re-creates an empty entry; clear again so logout is a true clean slate.
     dayLogStore.clear();
     ProfileService.instance.currentUserProfile = null;
+    // The home screen widget must stop showing the signed-out person's
+    // calories and protein (no profile: its data is cleared).
+    WidgetService.updateWidgetData().ignore();
 
     await PersistenceService.clearCachedOwnerId();
     _currentUserId = null;

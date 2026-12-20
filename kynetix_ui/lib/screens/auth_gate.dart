@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ import '../services/teen_mode.dart';
 import 'parent_check_screen.dart';
 import '../services/insights_report_service.dart';
 import '../services/user_session_coordinator.dart';
+import '../services/error_reporter.dart';
 
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
@@ -227,11 +229,16 @@ class _GateError extends StatelessWidget {
     required this.message,
     required this.onRetry,
     required this.onSignOut,
+    this.offline = true,
   });
 
   final String message;
   final VoidCallback onRetry;
   final VoidCallback onSignOut;
+
+  /// True for a network problem (cloud icon); false for a problem with the
+  /// data on this phone, which the network cannot fix.
+  final bool offline;
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +263,8 @@ class _GateError extends StatelessWidget {
                       shape: BoxShape.circle,
                       border: Border.all(color: KColor.danger.withValues(alpha: KColor.isDark ? 0.35 : 0.30)),
                     ),
-                    child: Icon(Icons.cloud_off_rounded, color: KColor.danger, size: 28, semanticLabel: 'Offline'),
+                    child: Icon(offline ? Icons.cloud_off_rounded : Icons.phonelink_erase_rounded,
+                        color: KColor.danger, size: 28, semanticLabel: offline ? 'Offline' : 'Problem on this phone'),
                   ),
                   const SizedBox(height: KSpacing.lg),
                   Semantics(
@@ -381,6 +389,20 @@ class _LoggedInGateState extends State<_LoggedInGate> {
   static const _connectionError =
       "Couldn't reach Kynetix. Check your connection and try again.";
 
+  /// Loading the data stored on this phone failed. That has nothing to do
+  /// with the network, so the screen must not say it does.
+  static const _localDataError =
+      "Couldn't open your saved data on this phone. Nothing was deleted. "
+      'Try again, and if it keeps happening, sign out and back in to reload it from your account.';
+
+  /// Moving older data on this phone into your account stopped because a
+  /// check failed. Nothing was changed, so the old data is still there.
+  static const _migrationError =
+      "Couldn't safely move the older data on this phone into your account, so nothing was changed. "
+      'Try again; your synced data is safe in your account either way.';
+
+  bool _errorIsOffline = true;
+
   /// Onboarding finished (questions saved, optional ChatGPT step done or
   /// skipped, welcome moment played): cross-fade into the app.
   void _onOnboardingFinished() {
@@ -425,9 +447,17 @@ class _LoggedInGateState extends State<_LoggedInGate> {
       debugPrint('[_LoggedInGate] Initializing user session for: $currentUserId');
       try {
         await UserSessionCoordinator.instance.initializeForUser(currentUserId);
-      } catch (e) {
+      } catch (e, st) {
+        // Loading the account is local work (no network), so this is never
+        // a connection problem: say what actually failed and report it.
         debugPrint('[_LoggedInGate] Session initialization failed: $e');
-        if (mounted) setState(() => _fatalError = _connectionError);
+        ErrorReporter.instance.report(e, st, type: 'session_init');
+        if (mounted) {
+          setState(() {
+            _errorIsOffline = false;
+            _fatalError = e is DataPreservationException ? _migrationError : _localDataError;
+          });
+        }
         return;
       }
     }
@@ -481,7 +511,11 @@ class _LoggedInGateState extends State<_LoggedInGate> {
         final resolvedAnchor = mergedProfile.portionAnchor;
         // Saved through the one path that also backs it up (this
         // backfills profile_json for rows written by older versions).
-        final savedProfile = await ProfileService.instance.save(mergedProfile);
+        // Uploaded only when the merge changed something: the same profile
+        // used to be re-sent on every launch.
+        final unchanged = remoteProfile.isFullBackup &&
+            jsonEncode(mergedProfile.toJson()) == jsonEncode(remoteProfile.profile.toJson());
+        final savedProfile = await ProfileService.instance.save(mergedProfile, upload: !unchanged);
         if (!_stillOwns(uid, epoch)) return;
         currentUserProfile = savedProfile;
         // Seed eating pattern scalars from the declared style.
@@ -529,7 +563,11 @@ class _LoggedInGateState extends State<_LoggedInGate> {
         // Hydrate local cache
         // Saved through the one path that also backs it up (this
         // backfills profile_json for rows written by older versions).
-        final savedProfile = await ProfileService.instance.save(mergedProfile);
+        // Uploaded only when the merge changed something: the same profile
+        // used to be re-sent on every launch.
+        final unchanged = remoteProfile.isFullBackup &&
+            jsonEncode(mergedProfile.toJson()) == jsonEncode(remoteProfile.profile.toJson());
+        final savedProfile = await ProfileService.instance.save(mergedProfile, upload: !unchanged);
         if (!_stillOwns(uid, epoch)) return;
         await PersistenceService.setOnboardingDone();
         if (!_stillOwns(uid, epoch)) return;
@@ -564,6 +602,7 @@ class _LoggedInGateState extends State<_LoggedInGate> {
       // If we reach here, we have a network/internal error AND no local profile to fall back to.
       if (mounted) {
         setState(() {
+          _errorIsOffline = true;
           _fatalError = _connectionError;
         });
       }
@@ -583,6 +622,7 @@ class _LoggedInGateState extends State<_LoggedInGate> {
       child = _GateError(
         key: const ValueKey('gate-error'),
         message: _fatalError!,
+        offline: _errorIsOffline,
         onRetry: () {
           setState(() {
             _fatalError = null;

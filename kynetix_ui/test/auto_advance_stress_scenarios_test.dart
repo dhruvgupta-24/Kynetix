@@ -5,7 +5,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
-import 'package:kynetix/services/exercise_media_service.dart';
 import 'package:kynetix/widgets/exercise_media_widget.dart';
 
 void main() {

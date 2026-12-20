@@ -7,6 +7,7 @@ import '../services/cloud_sync_service.dart';
 import '../services/unit_normalizer.dart';
 import '../services/nutrition_hydration_guard.dart';
 import 'internal/scoped_prefs.dart';
+import 'meal_memory.dart';
 
 // Logging in this file is debug-only: release builds skip the console I/O.
 void _debugLog(String? message, {int? wrapWidth}) {
@@ -361,6 +362,8 @@ class UserNutritionMemory {
     await _persist();
     await _persistTombstones();
     _pushCloudDeletes();
+    // Removed means forgotten: the phone's copy of these numbers goes too.
+    await MealMemory.instance.forgetFoods([normName]);
   }
 
   /// Removes several overrides with a single write. Same end state as calling
@@ -373,6 +376,7 @@ class UserNutritionMemory {
     await _persist();
     await _persistTombstones();
     _pushCloudDeletes();
+    await MealMemory.instance.forgetFoods(norms);
   }
 
   bool _isTombstoned(String canonicalMeal) =>
@@ -493,57 +497,8 @@ class UserNutritionMemory {
   ///   - not ready
   ///   - no match with F1 ≥ 0.98
   NutritionResult? lookup(String rawInput) {
-    // FAIL CLOSED: user-specific correction store
-    if (!NutritionHydrationGuard.instance.isReadyForCurrentUser) {
-      _debugLog('[UserNutritionMemory] 🔒 guard not ready, skipping override lookup for "$rawInput"');
-      return null;
-    }
-
-    // DEFENSE-IN-DEPTH: cache-level ownership verification
-    final currentUserId = NutritionHydrationGuard.instance.currentUserId;
-    if (_ownerUserId == null || _ownerUserId != currentUserId) {
-      _debugLog('[UserNutritionMemory] ⛔ OWNERSHIP MISMATCH at cache layer: '
-          'cache owned by $_ownerUserId, current user is $currentUserId');
-      return null;
-    }
-
-    if (!_ready || _overrides.isEmpty) return null;
-
-    final normInput   = FoodNameNormalizer.normalize(rawInput);
-    final inputTokens = UserMealOverride._tokenize(normInput);
-    if (inputTokens.isEmpty) return null;
-
-    UserMealOverride? bestMatch;
-    double bestScore = 0.0;
-
-    for (final override in _overrides) {
-      if (override.originalTokens.isEmpty) continue;
-
-      int matchCount = 0;
-      for (final t in override.originalTokens) {
-        if (inputTokens.contains(t)) matchCount++;
-      }
-
-      final recall    = matchCount / override.originalTokens.length;
-      final precision = matchCount / inputTokens.length;
-      double f1 = 0;
-      if (precision + recall > 0) {
-        f1 = 2 * (precision * recall) / (precision + recall);
-      }
-
-      if (f1 > bestScore) {
-        bestScore = f1;
-        bestMatch = override;
-      }
-    }
-
-    // Strict threshold = 0.98 to prevent greedy matching.
-    // "milkshake" (2 tokens: 'milkshake') vs "milk" (1 token: 'milk'):
-    //   matchCount = 0 because 'milkshake' ≠ 'milk' → F1 = 0 → correctly rejected.
-    if (bestMatch != null && bestScore >= 0.98) {
-      _debugLog('[UserNutritionMemory] ✅ MATCH '
-          '"${bestMatch.canonicalMeal}" f1=$bestScore '
-          '| ${bestMatch.caloriesPerUnit.toStringAsFixed(3)} kcal/${bestMatch.referenceUnit}');
+    final bestMatch = overrideFor(rawInput);
+    if (bestMatch != null) {
       final score = NutritionResult.calculateLocalQualityScore(
         bestMatch.caloriesPerUnit,
         bestMatch.proteinPerUnit,
@@ -596,7 +551,66 @@ class UserNutritionMemory {
         mealQualityImprovement: NutritionResult.getLocalQualityImprovement(score, bestMatch.canonicalMeal),
       );
     }
+    return null;
+  }
 
+  /// The stored override that [rawInput] (food name only) matches, or null.
+  /// Same matching and the same FAIL CLOSED guards as [lookup]; used where
+  /// the per-unit numbers and their unit are needed (a curry's own recipe).
+  UserMealOverride? overrideFor(String rawInput) {
+    // FAIL CLOSED: user-specific correction store
+    if (!NutritionHydrationGuard.instance.isReadyForCurrentUser) {
+      _debugLog('[UserNutritionMemory] 🔒 guard not ready, skipping override lookup for "$rawInput"');
+      return null;
+    }
+
+    // DEFENSE-IN-DEPTH: cache-level ownership verification
+    final currentUserId = NutritionHydrationGuard.instance.currentUserId;
+    if (_ownerUserId == null || _ownerUserId != currentUserId) {
+      _debugLog('[UserNutritionMemory] ⛔ OWNERSHIP MISMATCH at cache layer: '
+          'cache owned by $_ownerUserId, current user is $currentUserId');
+      return null;
+    }
+
+    if (!_ready || _overrides.isEmpty) return null;
+
+    final normInput   = FoodNameNormalizer.normalize(rawInput);
+    final inputTokens = UserMealOverride._tokenize(normInput);
+    if (inputTokens.isEmpty) return null;
+
+    UserMealOverride? bestMatch;
+    double bestScore = 0.0;
+
+    for (final override in _overrides) {
+      if (override.originalTokens.isEmpty) continue;
+
+      int matchCount = 0;
+      for (final t in override.originalTokens) {
+        if (inputTokens.contains(t)) matchCount++;
+      }
+
+      final recall    = matchCount / override.originalTokens.length;
+      final precision = matchCount / inputTokens.length;
+      double f1 = 0;
+      if (precision + recall > 0) {
+        f1 = 2 * (precision * recall) / (precision + recall);
+      }
+
+      if (f1 > bestScore) {
+        bestScore = f1;
+        bestMatch = override;
+      }
+    }
+
+    // Strict threshold = 0.98 to prevent greedy matching.
+    // "milkshake" (2 tokens: 'milkshake') vs "milk" (1 token: 'milk'):
+    //   matchCount = 0 because 'milkshake' ≠ 'milk' → F1 = 0 → correctly rejected.
+    if (bestMatch != null && bestScore >= 0.98) {
+      _debugLog('[UserNutritionMemory] ✅ MATCH '
+          '"${bestMatch.canonicalMeal}" f1=$bestScore '
+          '| ${bestMatch.caloriesPerUnit.toStringAsFixed(3)} kcal/${bestMatch.referenceUnit}');
+      return bestMatch;
+    }
     if (bestMatch != null) {
       _debugLog('[UserNutritionMemory] ❌ rejected '
           '"${bestMatch.canonicalMeal}" f1=$bestScore');
@@ -607,6 +621,10 @@ class UserNutritionMemory {
   /// Returns the canonical unit stored for [rawFoodName], or null if unknown.
   /// Used by the pipeline to validate unit category compatibility before scaling.
   String? storedUnit(String rawFoodName) {
+    // The override [lookup] actually matched (token match, not only an exact
+    // name), so the unit checked is the unit of the numbers being used.
+    final matched = overrideFor(rawFoodName);
+    if (matched != null) return matched.referenceUnit;
     final normName = FoodNameNormalizer.normalize(rawFoodName);
     for (final o in _overrides) {
       if (o.canonicalMeal == normName) return o.referenceUnit;

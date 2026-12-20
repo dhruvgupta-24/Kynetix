@@ -6,10 +6,13 @@ import 'package:image_picker/image_picker.dart';
 import '../config/app_theme.dart';
 import '../ui/k_toast.dart';
 import '../models/day_log.dart';
+import '../models/user_profile.dart';
+import '../services/adaptive_expenditure_service.dart';
 import '../services/avatar_service.dart';
 import '../services/body_metrics_service.dart';
 import '../services/insights_report_service.dart';
 import '../services/nutrition_target_engine.dart';
+import '../services/persistence_service.dart';
 import '../services/profile_service.dart';
 import '../services/workout_service.dart';
 import '../ui/k_rolling.dart';
@@ -23,6 +26,50 @@ import 'nutrition_intelligence_screen.dart';
 import 'profile_screen.dart';
 import 'workout_history_screen.dart';
 import 'app_shell.dart';
+
+/// The Profile tab's record numbers: the daily targets line, days logged and
+/// meals. The tab rebuilds every time it comes into view and these walk every
+/// logged day, so they are worked out again only when an input changes: the
+/// profile (immutable; a save swaps the object), the adaptive expenditure in
+/// use, today's date (teen rules follow the birthday), and the day logs'
+/// change counter, last cloud hydration, session and size.
+class ProfileRecordStats {
+  const ProfileRecordStats._(this.plan, this.daysLogged, this.meals);
+  final WeeklyTargetPlan plan;
+  final int daysLogged;
+  final int meals;
+
+  static Object? _key;
+  static ProfileRecordStats? _last;
+
+  /// How many times the numbers were worked out (for tests).
+  @visibleForTesting
+  static int computeCount = 0;
+
+  static ProfileRecordStats of(UserProfile profile) {
+    final key = (
+      profile,
+      AdaptiveExpenditureService.instance.appliedKcal,
+      DateUtils.dateOnly(DateTime.now()),
+      PersistenceService.dayLogNotifier.value,
+      PersistenceService.lastDayLogsHydratedAt,
+      PersistenceService.sessionEpoch,
+      dayLogStore.length,
+    );
+    final last = _last;
+    if (last != null && key == _key) return last;
+    computeCount++;
+    final logs = dayLogStore.values;
+    final stats = ProfileRecordStats._(
+      NutritionTargetEngine().weeklyPlan(profile),
+      logs.where((d) => !d.isEmpty).length,
+      logs.fold<int>(0, (s, d) => s + d.allEntries.length),
+    );
+    _key = key;
+    _last = stats;
+    return stats;
+  }
+}
 
 /// The Profile tab: who you are in Kynetix, your record so far, and the way
 /// into everything personal. Settings sit behind the gear, top right.
@@ -128,9 +175,10 @@ class _ProfileTabState extends State<ProfileTab> {
     final profile = ProfileService.instance.currentUserProfile;
     final bottom = MediaQuery.paddingOf(context).bottom;
     if (profile == null) return const SizedBox.shrink();
-    final plan = NutritionTargetEngine().weeklyPlan(profile);
-    final daysLogged = dayLogStore.values.where((d) => !d.isEmpty).length;
-    final meals = dayLogStore.values.fold<int>(0, (s, d) => s + d.allEntries.length);
+    final record = ProfileRecordStats.of(profile);
+    final plan = record.plan;
+    final daysLogged = record.daysLogged;
+    final meals = record.meals;
     final workouts = WorkoutService.instance.sessions.length;
     final weight = BodyMetricsService.instance.trend().latest?.trendKg ?? profile.weight;
 

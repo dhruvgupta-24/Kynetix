@@ -4,6 +4,11 @@ import '../services/strength_standards_service.dart';
 
 /// A card displaying a lifter's strength tier, bodyweight ratio, and progress
 /// towards the next milestone according to aggregate strength standards.
+///
+/// Palette: the tier you are at wears ember, the one accent; tiers behind
+/// you are ink, tiers ahead are an empty track. Tiers are told apart by
+/// more than colour too: the name in the badge, a filled or empty step, and
+/// the current step drawn taller with a bold initial.
 class StrengthStandardCard extends StatelessWidget {
   final StrengthStandardResult result;
 
@@ -12,17 +17,9 @@ class StrengthStandardCard extends StatelessWidget {
     required this.result,
   });
 
-  Color _tierColor(StrengthTier tier) => switch (tier) {
-    StrengthTier.beginner     => const Color(0xFF94A3B8), // Slate 400
-    StrengthTier.novice       => const Color(0xFF38BDF8), // Sky 400
-    StrengthTier.intermediate => const Color(0xFFA855F7), // Purple 500
-    StrengthTier.advanced     => KColor.ember,            // Ember Flame
-    StrengthTier.elite        => const Color(0xFFFBBF24), // Amber Gold
-  };
-
   @override
   Widget build(BuildContext context) {
-    final activeColor = _tierColor(result.tier);
+    final activeColor = KColor.ember;
     final isDark = KColor.isDark;
 
     return Container(
@@ -41,15 +38,17 @@ class StrengthStandardCard extends StatelessWidget {
           // ── Header: Title & Tier Badge
           Row(
             children: [
-              Icon(
-                Icons.military_tech_rounded,
-                size: 20,
-                color: activeColor,
+              ExcludeSemantics(
+                child: Icon(
+                  Icons.military_tech_rounded,
+                  size: 20,
+                  color: KColor.textSecondary,
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Strength Standard',
+                  'Strength standard',
                   style: KText.caption.copyWith(
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.2,
@@ -62,7 +61,7 @@ class StrengthStandardCard extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
                   color: activeColor.withValues(alpha: isDark ? 0.16 : 0.12),
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: KRadius.pill,
                   border: Border.all(
                     color: activeColor.withValues(alpha: isDark ? 0.35 : 0.25),
                     width: 1,
@@ -70,9 +69,7 @@ class StrengthStandardCard extends StatelessWidget {
                 ),
                 child: Text(
                   result.tier.displayName,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 11.5,
+                  style: KText.label.copyWith(
                     fontWeight: FontWeight.w700,
                     color: activeColor,
                   ),
@@ -91,7 +88,7 @@ class StrengthStandardCard extends StatelessWidget {
                 '${result.ratio.toStringAsFixed(2)}×',
                 style: KText.display.copyWith(
                   fontSize: 26,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   letterSpacing: -0.8,
                   color: KColor.textPrimary,
                 ),
@@ -117,21 +114,27 @@ class StrengthStandardCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // ── Stepped Tier Roadmap
-          Row(
-            children: [
-              for (final tier in StrengthTier.values) ...[
-                Expanded(
-                  child: _TierStepSegment(
-                    tier: tier,
-                    isCompleted: tier.index < result.tier.index,
-                    isCurrent: tier == result.tier,
-                    color: _tierColor(tier),
-                  ),
-                ),
-                if (tier != StrengthTier.elite) const SizedBox(width: 4),
-              ],
-            ],
+          // ── Stepped Tier Roadmap (one spoken line, not five initials)
+          Semantics(
+            label: '${result.tier.displayName}, tier ${result.tier.index + 1} of ${StrengthTier.values.length}',
+            child: ExcludeSemantics(
+              child: Row(
+                // Initials share one line; the current step rises above.
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final tier in StrengthTier.values) ...[
+                    Expanded(
+                      child: _TierStepSegment(
+                        tier: tier,
+                        isCompleted: tier.index < result.tier.index,
+                        isCurrent: tier == result.tier,
+                      ),
+                    ),
+                    if (tier != StrengthTier.elite) const SizedBox(width: 4),
+                  ],
+                ],
+              ),
+            ),
           ),
           const SizedBox(height: 10),
 
@@ -142,7 +145,7 @@ class StrengthStandardCard extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: result.progressFraction,
                 minHeight: 5,
-                backgroundColor: KColor.fg.withValues(alpha: isDark ? 0.08 : 0.06),
+                backgroundColor: KColor.track,
                 valueColor: AlwaysStoppedAnimation<Color>(activeColor),
               ),
             ),
@@ -174,7 +177,7 @@ class StrengthStandardCard extends StatelessWidget {
           ] else ...[
             Row(
               children: [
-                Icon(Icons.stars_rounded, size: 16, color: activeColor),
+                ExcludeSemantics(child: Icon(Icons.stars_rounded, size: 16, color: activeColor)),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -199,52 +202,44 @@ class _TierStepSegment extends StatelessWidget {
   final StrengthTier tier;
   final bool isCompleted;
   final bool isCurrent;
-  final Color color;
 
   const _TierStepSegment({
     required this.tier,
     required this.isCompleted,
     required this.isCurrent,
-    required this.color,
   });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = KColor.isDark;
-    final bg = isCurrent
-        ? color.withValues(alpha: isDark ? 0.28 : 0.20)
+    // Reached: ember, taller, bold initial. Passed: ink, filled. Ahead: an
+    // empty track with a muted initial.
+    final fill = isCurrent
+        ? KColor.ember
         : isCompleted
-            ? color.withValues(alpha: isDark ? 0.16 : 0.10)
-            : KColor.fg.withValues(alpha: isDark ? 0.05 : 0.03);
-
-    final borderColor = isCurrent
-        ? color
+            ? KColor.textSecondary
+            : KColor.track;
+    final initial = isCurrent
+        ? KColor.ember
         : isCompleted
-            ? color.withValues(alpha: 0.40)
-            : KColor.fg.withValues(alpha: 0.08);
+            ? KColor.textSecondary
+            : KColor.textMuted;
 
     return Column(
       children: [
         Container(
-          height: 6,
+          height: isCurrent ? 8 : 6,
           decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(3),
-            border: Border.all(color: borderColor, width: isCurrent ? 1.5 : 1),
+            color: fill,
+            borderRadius: KRadius.pill,
           ),
         ),
         const SizedBox(height: 4),
         Text(
           tier.displayName[0],
-          style: TextStyle(
-            fontFamily: 'Inter',
+          style: KText.label.copyWith(
             fontSize: 10,
-            fontWeight: isCurrent ? FontWeight.w800 : FontWeight.w600,
-            color: isCurrent
-                ? color
-                : isCompleted
-                    ? color.withValues(alpha: 0.70)
-                    : KColor.textSecondary.withValues(alpha: 0.50),
+            fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+            color: initial,
           ),
         ),
       ],

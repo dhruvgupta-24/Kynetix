@@ -1002,8 +1002,9 @@ class _Footer extends StatelessWidget {
   Widget build(BuildContext context) {
     // The optional ChatGPT chapter brings its own actions (connect, and
     // "Skip for now" in every resting state), so the footer steps aside.
-    if (currentStep == _aiChapter)
+    if (currentStep == _aiChapter) {
       return const SizedBox(width: double.infinity);
+    }
     final isSave = currentStep == _OnboardingScreenState._questionSteps - 1;
     final child = Row(
       key: const ValueKey('footer-questions'),
@@ -1216,8 +1217,9 @@ class _StepBody extends StatelessWidget {
               ),
               validator: (v) {
                 final n = double.tryParse(v ?? '');
-                if (n == null || n < 20 || n > 300)
+                if (n == null || n < 20 || n > 300) {
                   return 'Enter a weight from 20 to 300 kg.';
+                }
                 return null;
               },
             ),
@@ -1247,8 +1249,9 @@ class _CmHeightField extends StatelessWidget {
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
       validator: (v) {
         final n = double.tryParse(v ?? '');
-        if (n == null || n < 100 || n > 250)
+        if (n == null || n < 100 || n > 250) {
           return 'Enter a height from 100 to 250 cm.';
+        }
         return null;
       },
     );
@@ -1389,7 +1392,7 @@ class _OnboardingTextFieldState extends State<OnboardingTextField> {
         cursorColor: KColor.ink,
         decoration: InputDecoration(
           hintText: widget.hint,
-          hintStyle: inputStyle.copyWith(color: KColor.textDisabled),
+          hintStyle: inputStyle.copyWith(color: KColor.textMuted),
           suffixText: widget.suffix,
           suffixStyle: KText.bodyMedium.copyWith(
             color: KColor.textMuted,

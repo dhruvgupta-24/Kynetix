@@ -523,7 +523,7 @@ class _Field extends StatelessWidget {
           decoration: InputDecoration(
             isDense: true,
             hintText: hint,
-            hintStyle: KText.body.copyWith(color: KColor.textDisabled),
+            hintStyle: KText.body.copyWith(color: KColor.textMuted),
             suffixText: suffix,
             suffixStyle: KText.caption,
             filled: true,

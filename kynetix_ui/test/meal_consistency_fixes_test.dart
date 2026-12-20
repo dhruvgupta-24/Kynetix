@@ -5,7 +5,6 @@ import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/nutrition_result.dart';
 import 'package:kynetix/services/persistence_service.dart';
 import 'package:kynetix/services/insights_report_service.dart';
-import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange, FoodItem, EstimationResult;
 import 'package:kynetix/screens/onboarding_screen.dart' show UserProfile, currentUserProfile;
 import 'package:kynetix/services/nutrition_hydration_guard.dart';
 import 'package:kynetix/services/meal_memory.dart';
@@ -403,7 +402,7 @@ void main() {
       // Setup June 3 and June 4 logs (400 kcal each) to satisfy the 3-day weekly report requirement
       for (int i = 3; i <= 4; i++) {
         final date = DateTime(2026, 6, i);
-        final dateStr = '2026-06-0${i}';
+        final dateStr = '2026-06-0$i';
         final l = DayLog();
         l.add(
           MealSection.breakfast,

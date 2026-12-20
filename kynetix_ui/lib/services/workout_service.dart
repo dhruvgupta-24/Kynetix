@@ -940,6 +940,42 @@ class WorkoutService extends ChangeNotifier {
   bool isPersonalRecord(SetEntry set, String exerciseId, DateTime date) =>
       beatsPreviousBest(set, bestSetBefore(exerciseId, date));
 
+  /// How many logged sets were personal records: [isPersonalRecord] for the
+  /// top set of every exercise entry of every session, in one date-ordered
+  /// pass (O(n log n)) instead of a history scan per entry (O(n²)). Sessions
+  /// at the same moment don't count as earlier than each other, as there.
+  int countPersonalRecords() {
+    final ordered = _sessions.toList()..sort((a, b) => a.date.compareTo(b.date));
+    final best = <String, double>{};
+    var count = 0;
+    var i = 0;
+    while (i < ordered.length) {
+      var j = i;
+      while (j < ordered.length && ordered[j].date.isAtSameMomentAs(ordered[i].date)) {
+        j++;
+      }
+      final atThisMoment = <String, double>{};
+      for (var k = i; k < j; k++) {
+        for (final e in ordered[k].entries) {
+          final top = e.topProgressionSet ?? e.topWorkingSet ?? e.topSet;
+          if (top == null) continue;
+          final id = e.exercise.id;
+          final orm = top.estimatedOneRepMax;
+          final before = best[id];
+          if (before != null && orm > before + 0.01) count++;
+          final here = atThisMoment[id];
+          if (here == null || orm > here) atThisMoment[id] = orm;
+        }
+      }
+      atThisMoment.forEach((id, orm) {
+        final before = best[id];
+        if (before == null || orm > before) best[id] = orm;
+      });
+      i = j;
+    }
+    return count;
+  }
+
   SetEntry? bestSetBefore(String exerciseId, DateTime beforeDate) {
     SetEntry? best;
     for (final s in _sessions) {

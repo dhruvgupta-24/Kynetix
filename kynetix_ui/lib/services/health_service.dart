@@ -492,6 +492,12 @@ class HealthService {
 
   HealthSyncResult? lastSyncResult;
 
+  /// Forgets the last Health Connect read (steps, weight, sleep) at sign out,
+  /// so the next account's targets never use this person's numbers.
+  void clearMemory() {
+    lastSyncResult = null;
+  }
+
   static const _stepTypes       = [HealthDataType.STEPS];
   static const _stepPermissions = [HealthDataAccess.READ];
   static const _weightTypes       = [HealthDataType.WEIGHT];

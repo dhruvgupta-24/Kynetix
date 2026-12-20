@@ -35,7 +35,7 @@ import '../widgets/workout_session_sheets.dart';
 import '../widgets/k_success_check.dart';
 import '../widgets/k_ticking_text.dart';
 import '../ui/k_rolling.dart';
-import 'package:flutter/services.dart' show HapticFeedback, SystemSound, SystemSoundType;
+import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import '../services/analytics_service.dart';
 import '../services/session_score.dart';
 import '../services/set_progression_trend.dart';
@@ -324,12 +324,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _restEndsAt = null;
     if (_appInForeground) {
       _cancelRestOverPulses();
-      KHaptics.milestone();
-      if (KHaptics.enabled) {
-        _restOverPulses
-          ..add(Timer(const Duration(milliseconds: 170), HapticFeedback.heavyImpact))
-          ..add(Timer(const Duration(milliseconds: 340), HapticFeedback.heavyImpact));
-      }
+      _restOverPulses.addAll(KHaptics.restOver());
       SystemSound.play(SystemSoundType.alert);
       SystemSound.play(SystemSoundType.click);
       unawaited(RestTimerNotifications.instance.cancelPending());
@@ -1602,12 +1597,29 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   }
 
   void _removeSet(String exId, int index) {
-    setState(() {
-      _sets[exId]!.removeAt(index);
-    });
-    KHaptics.select();
+    final sets = _sets[exId];
+    if (sets == null || index < 0 || index >= sets.length) return;
+    final removed = sets[index];
+    setState(() => sets.removeAt(index));
+    KHaptics.commit();
     _updateLiveScore();
     _saveRecoveryState();
+    // A logged set is real data and the remove button sits right beside it:
+    // one tap removes, Undo puts the same set back where it was.
+    showKToast(
+      context,
+      'Set removed',
+      actionLabel: 'Undo',
+      onAction: () {
+        if (!mounted) return;
+        final now = _sets[exId];
+        if (now == null) return;
+        setState(() => now.insert(index.clamp(0, now.length), removed));
+        KHaptics.commit();
+        _updateLiveScore();
+        _saveRecoveryState();
+      },
+    ).ignore();
   }
 
   void _duplicateLastSet() {
@@ -3224,7 +3236,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                                       child: Text(
                                         '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
                                         style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
-                                        overflow: TextOverflow.ellipsis,
+                                        // Wraps at large text: the reps must never be cut off.
                                       ),
                                     ),
                                     if (trend != null) ...[
@@ -3333,7 +3345,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                                               child: Text(
                                                 '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
                                                 style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
-                                                overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
                                             if (dropTrend != null) ...[
@@ -4215,8 +4226,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                               selected: isSel,
                               label: 'RPE ${val.toString().replaceAll('.0', '')}',
                               excludeSemantics: true,
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
+                              child: Pressable(
                                 onTap: () {
                                   KHaptics.select();
                                   setState(() {
@@ -4422,8 +4432,7 @@ class _SetTypeSelectorState extends State<_SetTypeSelector> {
             key: _chipKeys[type],
             button: true,
             selected: isSelected,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: Pressable(
               onTap: () {
                 KHaptics.select();
                 widget.onChanged(type);
@@ -4802,7 +4811,7 @@ class _ExerciseChipStripState extends State<_ExerciseChipStrip> {
   Widget build(BuildContext context) {
     final exercises = widget.exercises;
     return SizedBox(
-      height: 48,
+      height: MediaQuery.textScalerOf(context).scale(48).clamp(48.0, 96.0),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
@@ -4835,8 +4844,7 @@ class _ExerciseChipStripState extends State<_ExerciseChipStrip> {
       selected: isSelected,
       label: '${ex.name}${isSkippedEx ? ', skipped' : (isCompleted ? ', complete' : '')}',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: Pressable(
         onTap: () {
           KHaptics.select();
           widget.onSelectExercise(idx);
@@ -5803,7 +5811,12 @@ class _FloatingTextWidgetState extends State<_FloatingTextWidget>
   Widget build(BuildContext context) {
     // Transitions drive opacity/offset at the render layer: the pill itself is
     // built once, not once per frame.
-    return Align(
+    // Spoken too: "Set added", "Swapped in" are otherwise eye-only.
+    return Semantics(
+      liveRegion: true,
+      label: widget.text.replaceAll('\n', ', '),
+      excludeSemantics: true,
+      child: Align(
       alignment: Alignment.bottomCenter,
       child: FadeTransition(
         opacity: _opacity,
@@ -5829,6 +5842,7 @@ class _FloatingTextWidgetState extends State<_FloatingTextWidget>
             ),
           ),
         ),
+      ),
       ),
     );
   }

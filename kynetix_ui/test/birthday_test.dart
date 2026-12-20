@@ -85,7 +85,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: BirthdayScreen(profile: p, now: DateTime(2026, 11, 6, 9))));
     await tester.pump(const Duration(seconds: 3));
     expect(find.byWidgetPredicate((w) => w is KShearText && w.text == 'HAPPY BIRTHDAY, DHRUV'), findsOneWidget);
-    expect(find.text('UNLOCKED'), findsOneWidget);
+    expect(find.text('Unlocked'), findsOneWidget);
+    // Sentence-case labels; the shear headline stays in capitals by design.
+    expect(find.text("Today's rules"), findsOneWidget);
     expect(find.text("Let's get it"), findsOneWidget);
     expect(tester.takeException(), isNull);
     // The confetti stops: nothing keeps ticking once it has fallen.

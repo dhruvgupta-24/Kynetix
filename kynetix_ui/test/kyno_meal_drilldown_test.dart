@@ -12,7 +12,6 @@ import 'package:kynetix/services/user_session_coordinator.dart';
 import 'package:kynetix/services/kyno_context_service.dart';
 import 'package:kynetix/services/kyno_historical_analysis_service.dart';
 import 'package:kynetix/services/kyno_assistant_service.dart';
-import 'package:kynetix/services/kyno_meal_drilldown_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -25,13 +25,13 @@ void main() {
   testWidgets('KSegmented selects on tap, speaks selection, and goes idle', (tester) async {
     final semantics = tester.ensureSemantics();
     await tester.pumpWidget(_app(const _Host()));
-    expect(tester.getSemantics(find.bySemanticsLabel('Week')), containsSemantics(isSelected: true, isButton: true, isInMutuallyExclusiveGroup: true));
+    expect(tester.getSemantics(find.bySemanticsLabel('Week')), isSemantics(isSelected: true, isButton: true, isInMutuallyExclusiveGroup: true));
 
     await tester.tap(find.text('Year'));
     await tester.pumpAndSettle();
     expect(tester.state<_HostState>(find.byType(_Host)).value, 2);
-    expect(tester.getSemantics(find.bySemanticsLabel('Year')), containsSemantics(isSelected: true, isButton: true, isInMutuallyExclusiveGroup: true));
-    expect(tester.getSemantics(find.bySemanticsLabel('Week')), containsSemantics(isSelected: false));
+    expect(tester.getSemantics(find.bySemanticsLabel('Year')), isSemantics(isSelected: true, isButton: true, isInMutuallyExclusiveGroup: true));
+    expect(tester.getSemantics(find.bySemanticsLabel('Week')), isSemantics(isSelected: false));
     // No ticker left running once the thumb has landed.
     expect(tester.binding.hasScheduledFrame, isFalse);
     semantics.dispose();

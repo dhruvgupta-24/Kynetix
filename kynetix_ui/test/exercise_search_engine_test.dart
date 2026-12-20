@@ -3,9 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/exercise_definition.dart';
 import 'package:kynetix/models/workout_split.dart';
-import 'package:kynetix/services/exercise_library_service.dart';
 import 'package:kynetix/services/exercise_search_engine.dart';
-import 'package:kynetix/services/exercise_query_normalizer.dart';
 import 'package:kynetix/services/exercise_display_enhancer.dart';
 import 'package:kynetix/services/user_exercise_preferences_service.dart';
 

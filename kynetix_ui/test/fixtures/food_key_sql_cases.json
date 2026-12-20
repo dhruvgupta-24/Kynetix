@@ -1,0 +1,165 @@
+{
+ "source": "public.food_key on the live database (migration 20261220120000 sent as a UTF-8 file, rolled back), 2026-12-20",
+ "cases": [
+  {
+   "key": "goatlifeoat",
+   "name": "goatlife oats"
+  },
+  {
+   "key": "goatlifeoat",
+   "name": "Goat Life Oats"
+  },
+  {
+   "key": "goatlifeoat",
+   "name": "GOATLIFE   OATS!!"
+  },
+  {
+   "key": "layclassicsalted",
+   "name": "Lay's Classics Salted"
+  },
+  {
+   "key": "layclassicsalted",
+   "name": "lays classic salted"
+  },
+  {
+   "key": "egg",
+   "name": "Boiled Eggs"
+  },
+  {
+   "key": "egg",
+   "name": "eggs"
+  },
+  {
+   "key": "glass",
+   "name": "glass"
+  },
+  {
+   "key": "glasse",
+   "name": "glasses"
+  },
+  {
+   "key": "frie",
+   "name": "fries"
+  },
+  {
+   "key": "hummu",
+   "name": "hummus"
+  },
+  {
+   "key": "rice",
+   "name": "the plain rice"
+  },
+  {
+   "key": "paneertikka",
+   "name": "homemade paneer tikka"
+  },
+  {
+   "key": "dalmakhani",
+   "name": "dal makhani"
+  },
+  {
+   "key": "dalmakhani",
+   "name": "Dal-Makhani"
+  },
+  {
+   "key": "2boiledegg",
+   "name": "2boiled egg"
+  },
+  {
+   "key": "99darkchocolatecube",
+   "name": "99% dark chocolate cube"
+  },
+  {
+   "key": "amulchocolatebrownieicecream",
+   "name": "amul chocolate brownie ice cream"
+  },
+  {
+   "key": "ritebitechococlassicproteinbar",
+   "name": "ritebite choco classic protein bar"
+  },
+  {
+   "key": "chappathi",
+   "name": "chappathis"
+  },
+  {
+   "key": "its",
+   "name": "it's"
+  },
+  {
+   "key": "bus",
+   "name": "bus"
+  },
+  {
+   "key": "gas",
+   "name": "gas"
+  },
+  {
+   "key": "oat",
+   "name": "oats"
+  },
+  {
+   "key": "pea",
+   "name": "peas"
+  },
+  {
+   "key": "chip",
+   "name": "chips"
+  },
+  {
+   "key": "cookiecream",
+   "name": "cookies & cream"
+  },
+  {
+   "key": "sproutchaat",
+   "name": "sprouts chaat"
+  },
+  {
+   "key": "kurkurechaap",
+   "name": "kurkure chaap"
+  },
+  {
+   "key": "paneerbhurji",
+   "name": "paneer   bhurji"
+  },
+  {
+   "key": "dahicurd",
+   "name": "dahi (curd)"
+  },
+  {
+   "key": "cocacolazero",
+   "name": "coca-cola zero"
+  },
+  {
+   "key": "haldirambhujia",
+   "name": "haldiram’s bhujia"
+  },
+  {
+   "key": "macncheese",
+   "name": "mac `n` cheese"
+  },
+  {
+   "key": "",
+   "name": "a"
+  },
+  {
+   "key": "apple",
+   "name": "an apple"
+  },
+  {
+   "key": "",
+   "name": "of"
+  },
+  {
+   "key": "mthithepla",
+   "name": "méthi thepla"
+  },
+  {
+   "key": "5star",
+   "name": "5 star"
+  },
+  {
+   "key": "x",
+   "name": "x"
+  }
+ ]
+}

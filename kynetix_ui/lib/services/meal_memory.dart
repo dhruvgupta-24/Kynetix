@@ -161,6 +161,24 @@ class MealMemory {
   /// Tracks which _knownFoods keys came from the compiled-in bootstrap.
   /// These are safe to serve before hydration completes (identical for all users).
   final _bootstrapKeys = <String>{};
+
+  /// Keys (see [normalize]) of every meal still in the log. Phone memory is
+  /// the person's history only while a logged meal still uses those words:
+  /// a meal deleted from every day (here or on another device) stops pricing
+  /// foods and stops counting as a usual meal. The entry itself is kept, so
+  /// Undo or logging it again brings it all back. Unset (before sign-in
+  /// wiring, unit tests of this class alone): every entry counts.
+  Set<String> Function()? loggedKeys;
+
+  /// The recurring store, less meals no longer in the log.
+  Map<String, MealMemoryEntry> _loggedStore() {
+    final logged = loggedKeys?.call();
+    if (logged == null) return _store;
+    return {
+      for (final e in _store.entries)
+        if (logged.contains(e.value.normalizedInput)) e.key: e.value,
+    };
+  }
   bool _initialized = false;
   String? _ownerUserId;
 
@@ -265,6 +283,8 @@ class MealMemory {
     final key   = normalize(rawInput);
     final entry = _store[key];
     if (entry == null) return null;
+    final logged = loggedKeys?.call();
+    if (logged != null && !logged.contains(entry.normalizedInput)) return null;
     entry.timesUsed++;
     entry.updatedAt = DateTime.now();
     // Persist async (fire-and-forget)
@@ -343,7 +363,7 @@ class MealMemory {
     }
 
     final key = normalize(rawInput);
-    final aliasEntry = _lookupEntryByTokenSubset(_store, key);
+    final aliasEntry = _lookupEntryByTokenSubset(_loggedStore(), key);
     if (aliasEntry == null) return null;
     aliasEntry.timesUsed++;
     aliasEntry.updatedAt = DateTime.now();
@@ -424,8 +444,29 @@ class MealMemory {
     await _persist();
   }
 
+  /// Forgets this phone's numbers for these foods (the person removed them
+  /// from their saved foods): entries filed under exactly the food, or whose
+  /// only item is that food ("2 goatlife oats"). Meals that merely contain it
+  /// stay, so they are still the person's own suggestions.
+  Future<void> forgetFoods(Iterable<String> names) async {
+    final keys = names.map(normalize).where((k) => k.isNotEmpty).toSet();
+    if (keys.isEmpty) return;
+    bool soleFood(NutritionResult r) =>
+        r.items.length == 1 && keys.contains(normalize(r.items.single.name));
+    final before = _store.length + _candidates.length;
+    _store.removeWhere((k, e) => keys.contains(k) || soleFood(e.result));
+    _candidates.removeWhere((k, c) => keys.contains(k) || soleFood(c.latestResult));
+    if (_store.length + _candidates.length == before) return;
+    await _persist();
+    await _persistCandidates();
+  }
+
   Future<void> storeKnownFood(String rawInput, NutritionResult result) async {
-    _knownFoods[normalize(rawInput)] = result.normalizedUncertainty();
+    final key = normalize(rawInput);
+    _knownFoods[key] = result.normalizedUncertainty();
+    // The person's own numbers replace a compiled-in default of the same
+    // name: from now on it is theirs (owner-checked, never shared).
+    _bootstrapKeys.remove(key);
     _ownerUserId = NutritionHydrationGuard.instance.currentUserId;
     await _persistKnownFoods();
   }
@@ -443,9 +484,21 @@ class MealMemory {
   /// Older names linked to a scanned pack are left out (hidden, not deleted).
   List<MealMemoryEntry> get recurringMeals {
     if (!NutritionHydrationGuard.instance.isReadyForCurrentUser) return const [];
-    return _store.values
+    return _loggedStore().values
         .where((e) => e.timesUsed >= 2 && !FoodLinkService.instance.isHidden(e.rawInput))
         .toList();
+  }
+
+  /// Only the foods this person taught the app (never the compiled-in
+  /// defaults, which are the same for everyone). FAIL CLOSED: empty until
+  /// this account's data is loaded and owned by the current user.
+  Map<String, NutritionResult> get userKnownFoods {
+    if (!NutritionHydrationGuard.instance.isReadyForCurrentUser) return const {};
+    final currentUserId = NutritionHydrationGuard.instance.currentUserId;
+    if (_ownerUserId == null || _ownerUserId != currentUserId) return const {};
+    return Map.unmodifiable(
+      Map.fromEntries(_knownFoods.entries.where((e) => !_bootstrapKeys.contains(e.key))),
+    );
   }
 
   /// All known foods defaults/learned templates.
@@ -485,8 +538,10 @@ class MealMemory {
   Future<void> _persistKnownFoods() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      // Only the person's own foods are saved; the defaults ship with the app.
       final data = <String, dynamic>{
-        for (final e in _knownFoods.entries) e.key: e.value.toJson(),
+        for (final e in _knownFoods.entries)
+          if (!_bootstrapKeys.contains(e.key)) e.key: e.value.toJson(),
       };
       await prefs.setString(_currentKnownFoodPrefKey, jsonEncode(data));
       if (_ownerUserId == null) {
@@ -548,14 +603,27 @@ class MealMemory {
     return calDelta <= _stableCaloriesDelta && proDelta <= _stableProteinDelta;
   }
 
+  /// Adds the compiled-in defaults and marks which keys are defaults.
+  ///
+  /// Always runs (not only on an empty store): older versions persisted the
+  /// defaults into each person's store, and those copies must still count as
+  /// shared defaults, never as foods the person taught the app. A key whose
+  /// stored numbers differ from the default is the person's own.
   void _bootstrapDefaultKnownFoods() {
-    if (_knownFoods.isNotEmpty) return;
-
     for (final entry in _defaultKnownFoods.entries) {
-      _knownFoods[entry.key] = entry.value;
-      _bootstrapKeys.add(entry.key); // mark as safe compiled-in default
+      final stored = _knownFoods[entry.key];
+      if (stored == null || _sameNumbers(stored, entry.value)) {
+        _knownFoods[entry.key] = entry.value;
+        _bootstrapKeys.add(entry.key); // mark as safe compiled-in default
+      } else {
+        _bootstrapKeys.remove(entry.key);
+      }
     }
   }
+
+  static bool _sameNumbers(NutritionResult a, NutritionResult b) =>
+      (a.calories.mid - b.calories.mid).abs() < 0.5 &&
+      (a.protein.mid - b.protein.mid).abs() < 0.5;
 
   /// Conservative token-subset lookup for a map of [NutritionResult] values.
   ///

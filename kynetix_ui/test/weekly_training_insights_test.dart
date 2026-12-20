@@ -278,6 +278,9 @@ void main() {
         // Let's pass the prior week sessions inside the sessions list, but filtered correctly by date in computeWeek!
         // Yes, computeWeek filters sessions using weekStart. Here we pass both sessions!
       );
+      // With only this week's session there is no earlier lift to compare, but
+      // the week still computes.
+      expect(report, isNotNull);
 
       final reportWithPriorSessions = InsightsEngine.computeWeek(
         weekKey: '2026-W23',

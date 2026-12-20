@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:kynetix/models/user_profile.dart';
-import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/services/persistence_service.dart';

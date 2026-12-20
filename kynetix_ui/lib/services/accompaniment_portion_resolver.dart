@@ -28,10 +28,15 @@ import 'mock_estimation_service.dart' show NutrientRange;
 //   • A curry with no roti or rice is one katori (150 g) per serving.
 //   • Items the person pinned (their own saved values, a scanned pack) are
 //     left alone.
+//   • A curry the person saved their own numbers for keeps THEIR recipe
+//     (macros per gram, see [dishFromPerUnit]) but is still sized by the
+//     carbs and eater type, so "2 roti + dal" and "2 roti + 1 ladle rice +
+//     dal" log different amounts of the same dal.
 //   • The stated roti and rice counts are never changed.
 //
-// Each sized curry is rewritten as "<grams> g" with macros from
-// [IndianCurryTable], so the meal shows exactly what was counted.
+// Each sized curry is rewritten as "<grams> g" with macros from the person's
+// own recipe when they saved one, else from [IndianCurryTable], so the meal
+// shows exactly what was counted.
 
 class AccompanimentPortionResolver {
   const AccompanimentPortionResolver._();
@@ -44,11 +49,23 @@ class AccompanimentPortionResolver {
   static const double extraCurryShare = 0.3;
 
   /// Resolves [items]. [pinned] holds lower case names whose values came
-  /// from the person and must not change.
+  /// from the person and must not change. [userDishes] maps lower case
+  /// names to the person's own recipe for that curry (macros per 100 g):
+  /// it replaces the table values, the amount is still sized as usual.
+  /// [userExact] holds the curries whose item already carries the person's
+  /// own saved numbers for the amount they named ("butter chicken" = their
+  /// 815 kcal serving): with no roti or rice on the plate those are kept
+  /// exactly, with carbs they are sized like any other curry.
+  /// [familyScale] is how much more or less of each curry family this person
+  /// really eats than their eater type suggests, learned from their own
+  /// corrections ([CurryPortionLearner]); it only touches carb-sized amounts.
   static List<NutritionItem> resolve(
     List<NutritionItem> items, {
     required PortionAnchor anchor,
     Set<String> pinned = const {},
+    Map<String, CurryDish> userDishes = const {},
+    Set<String> userExact = const {},
+    Map<CurryFamily, double> familyScale = const {},
   }) {
     if (items.isEmpty) return items;
 
@@ -87,8 +104,9 @@ class AccompanimentPortionResolver {
     for (var i = 0; i < items.length; i++) {
       if (carbIdx.contains(i)) continue;
       final it = items[i];
-      if (pinned.contains(it.name.toLowerCase().trim())) continue;
-      var dish = IndianCurryTable.match(it.name);
+      final key = it.name.toLowerCase().trim();
+      if (pinned.contains(key)) continue;
+      var dish = userDishes[key] ?? IndianCurryTable.match(it.name);
       if (dish == null) {
         final role = FoodRoleClassifier.classify(it.name);
         if (role == FoodRole.accompaniment) {
@@ -98,7 +116,12 @@ class AccompanimentPortionResolver {
       if (dish == null) continue;
       dishes[i] = dish;
       final g = explicitGramsOf(it);
-      if (g != null) explicitGrams[i] = g;
+      if (g != null) {
+        explicitGrams[i] = g;
+      } else if (!hasCarbs && userExact.contains(key)) {
+        // Eaten on its own: the person's own number for it, untouched.
+        dishes.remove(i);
+      }
     }
     if (dishes.isEmpty) return _lockCarbs(items, carbIdx);
 
@@ -116,8 +139,9 @@ class AccompanimentPortionResolver {
       if (explicitGrams.containsKey(i)) {
         grams = explicitGrams[i]!;
       } else if (hasCarbs) {
-        grams = rotiUnits * dish.family.gramsPer(anchor, perRoti: true) +
-            riceLadles * dish.family.gramsPer(anchor, perRoti: false);
+        grams = (rotiUnits * dish.family.gramsPer(anchor, perRoti: true) +
+                riceLadles * dish.family.gramsPer(anchor, perRoti: false)) *
+            (familyScale[dish.family] ?? 1.0);
         if (dish.family != CurryFamily.raita) grams *= share;
         // An implicit "2 dal" still means two helpings' worth.
         final q = it.mode == EstimationMode.contextualIntake ? 1.0 : math.max(1.0, it.quantity);
@@ -128,12 +152,14 @@ class AccompanimentPortionResolver {
       }
       grams = (grams / 5).round() * 5.0;
       if (grams < 5) grams = 5;
-      // A typed amount keeps its own words ("2 katori"); a sized one reads
-      // in grams.
+      // A typed amount keeps its own words ("2 katori") and stays a typed
+      // amount (direct quantity), so a later pass never re-sizes it; a sized
+      // one reads in grams.
       final typed = explicitGrams.containsKey(i);
       out[i] = itemFor(dish, grams,
           name: it.name,
-          mode: it.mode,
+          mode: typed ? EstimationMode.directQuantity : it.mode,
+          keepMode: typed,
           micros: it.micros,
           oldKcal: it.calories.mid,
           quantity: typed ? it.quantity : null,
@@ -143,11 +169,16 @@ class AccompanimentPortionResolver {
   }
 
   /// [dish] at [grams], with a ±10% range around the table value.
+  ///
+  /// The item is marked as eaten in context (sized by the meal) unless
+  /// [keepMode] is set: an amount the person typed keeps
+  /// [EstimationMode.directQuantity] so it is never re-sized.
   static NutritionItem itemFor(
     CurryDish dish,
     double grams, {
     required String name,
     EstimationMode mode = EstimationMode.contextualIntake,
+    bool keepMode = false,
     Micronutrients? micros,
     double? oldKcal,
     double? quantity,
@@ -164,7 +195,7 @@ class AccompanimentPortionResolver {
       quantity: quantity ?? grams,
       unit: unit ?? 'g',
       estimated: true,
-      mode: mode == EstimationMode.directQuantity ? EstimationMode.contextualIntake : mode,
+      mode: !keepMode && mode == EstimationMode.directQuantity ? EstimationMode.contextualIntake : mode,
       calories: r(dish.kcal),
       protein: r(dish.protein),
       carbohydrates: r(dish.carbs),
@@ -333,34 +364,115 @@ class AccompanimentPortionResolver {
     r'\b(dry|sukhi|sookhi|fry|bharta|bhujia|jeera|bhindi|karela|tindora|shimla mirch|gobi|gobhi|cabbage|patta|bandh|poriyal|thoran|bhaja)\b',
   );
 
+  /// How [name] is eaten with roti or rice: the table's family when the dish
+  /// is known, else read from the words in its name (any dal, kadhi, sabzi,
+  /// gravy or raita, listed or not).
+  static CurryFamily familyOf(String name) {
+    final table = IndianCurryTable.match(name);
+    if (table != null) return table.family;
+    final lc = name.toLowerCase().trim();
+    if (_liquidRe.hasMatch(lc)) return CurryFamily.liquid;
+    if (_raitaRe.hasMatch(lc)) return CurryFamily.raita;
+    if (_legumeRe.hasMatch(lc)) return CurryFamily.legume;
+    if (_richRe.hasMatch(lc)) return CurryFamily.rich;
+    if (_dryRe.hasMatch(lc)) return CurryFamily.dry;
+    return CurryFamily.vegGravy;
+  }
+
+  /// Typical macros per 100 g for a curry of [family] (kcal, protein, carbs,
+  /// fat, fibre), used when nothing better is known.
+  static (double, double, double, double, double) familyBase(CurryFamily family) => switch (family) {
+    CurryFamily.liquid   => (75.0, 3.8, 9.0, 2.2, 1.8),
+    CurryFamily.rasam    => (30.0, 1.0, 4.0, 1.1, 0.6),
+    CurryFamily.legume   => (130.0, 5.5, 14.0, 5.0, 5.0),
+    CurryFamily.rich     => (160.0, 8.0, 7.0, 12.0, 1.5),
+    CurryFamily.vegGravy => (80.0, 2.0, 8.0, 4.5, 2.5),
+    CurryFamily.dry      => (90.0, 2.0, 9.0, 5.0, 3.0),
+    CurryFamily.raita    => (55.0, 2.8, 5.0, 2.5, 0.3),
+  };
+
+  /// Grams in one [unit] of a curry, or null when [unit] does not measure a
+  /// curry (a piece, a slice, a scoop of powder...). A bare "serving" of a
+  /// curry is one katori, the same rule [resolve] uses for a curry eaten
+  /// with no roti or rice.
+  static double? gramsPerUnit(String unit) {
+    switch (unit.toLowerCase().trim()) {
+      case 'g' || 'gm' || 'gms' || 'gram' || 'grams' || 'ml':
+        return 1;
+      case 'kg' || 'l' || 'litre' || 'liter':
+        return 1000;
+      case 'katori' || 'katoris' || 'bowl' || 'bowls' || 'serving' || 'servings':
+        return katoriGrams;
+      case 'ladle' || 'ladles':
+        return 100;
+      case 'cup' || 'cups':
+        return 200;
+      case 'plate' || 'plates':
+        return 250;
+      case 'tbsp' || 'tablespoon' || 'tablespoons':
+        return 15;
+    }
+    return null;
+  }
+
+  /// The person's own recipe for the curry [name], from the numbers they
+  /// saved per one [unit]. Returns a dish with macros per 100 g, or null when
+  /// [unit] is not a curry measure or the numbers are empty.
+  ///
+  /// Energy density is kept between a quarter and four times the dish's
+  /// usual value (table dish, else its family) and never above 450 kcal per
+  /// 100 g (no real curry is denser), with every macro scaled by the same
+  /// factor so the recipe's proportions stay the person's. That only stops
+  /// an implausible number from being multiplied by the carbs; a light home
+  /// dal and a buttery dal makhani both stay exactly as the person saved.
+  static CurryDish? dishFromPerUnit({
+    required String name,
+    required String unit,
+    required double kcalPerUnit,
+    required double proteinPerUnit,
+    double? carbsPerUnit,
+    double? fatPerUnit,
+    double? fiberPerUnit,
+  }) {
+    final g = gramsPerUnit(unit);
+    if (g == null || g <= 0 || !kcalPerUnit.isFinite || kcalPerUnit <= 0) return null;
+    final family = familyOf(name);
+    final table = IndianCurryTable.match(name);
+    final (fk, fp, fc, ff, fb) = familyBase(family);
+    final refKcal = table?.kcal ?? fk;
+
+    double per100(double? v) => v == null || !v.isFinite || v < 0 ? -1 : v * 100 / g;
+    var kcal = per100(kcalPerUnit);
+    var pro = per100(proteinPerUnit);
+    var carb = per100(carbsPerUnit);
+    var fat = per100(fatPerUnit);
+    var fib = per100(fiberPerUnit);
+
+    // Missing macros follow the usual dish's proportions at this energy.
+    final fill = kcal / refKcal;
+    if (pro < 0) pro = (table?.protein ?? fp) * fill;
+    if (carb < 0) carb = (table?.carbs ?? fc) * fill;
+    if (fat < 0) fat = (table?.fat ?? ff) * fill;
+    if (fib < 0) fib = (table?.fiber ?? fb) * fill;
+
+    final double clamped = kcal.clamp(refKcal * 0.25, math.min(refKcal * 4.0, 450.0)).toDouble();
+    if (clamped != kcal) {
+      final f = clamped / kcal;
+      kcal = clamped;
+      pro *= f;
+      carb *= f;
+      fat *= f;
+      fib *= f;
+    }
+    return CurryDish(name, family, kcal, pro, carb, fat, fib, aliases: [name.toLowerCase().trim()]);
+  }
+
   /// Builds a dynamic [CurryDish] for any accompaniment not in the static
   /// [IndianCurryTable], using its estimated macros per 100g.
   static CurryDish _syntheticDishFor(NutritionItem it) {
     final lc = it.name.toLowerCase().trim();
-    final CurryFamily family;
-    if (_liquidRe.hasMatch(lc)) {
-      family = CurryFamily.liquid;
-    } else if (_raitaRe.hasMatch(lc)) {
-      family = CurryFamily.raita;
-    } else if (_legumeRe.hasMatch(lc)) {
-      family = CurryFamily.legume;
-    } else if (_richRe.hasMatch(lc)) {
-      family = CurryFamily.rich;
-    } else if (_dryRe.hasMatch(lc)) {
-      family = CurryFamily.dry;
-    } else {
-      family = CurryFamily.vegGravy;
-    }
-
-    final (baseKcal100, basePro100, baseCarb100, baseFat100, baseFib100) = switch (family) {
-      CurryFamily.liquid   => (75.0, 3.8, 9.0, 2.2, 1.8),
-      CurryFamily.rasam    => (30.0, 1.0, 4.0, 1.1, 0.6),
-      CurryFamily.legume   => (130.0, 5.5, 14.0, 5.0, 5.0),
-      CurryFamily.rich     => (160.0, 8.0, 7.0, 12.0, 1.5),
-      CurryFamily.vegGravy => (80.0, 2.0, 8.0, 4.5, 2.5),
-      CurryFamily.dry      => (90.0, 2.0, 9.0, 5.0, 3.0),
-      CurryFamily.raita    => (55.0, 2.8, 5.0, 2.5, 0.3),
-    };
+    final family = familyOf(lc);
+    final (baseKcal100, basePro100, baseCarb100, baseFat100, baseFib100) = familyBase(family);
 
     final kcalMid = it.calories.mid;
     final double kcal100, pro100, carb100, fat100, fib100;

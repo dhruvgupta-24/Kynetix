@@ -21,7 +21,7 @@ void main() {
   });
 
   final widths = [320.0, 360.0, 411.0];
-  final textScales = [1.0, 1.3, 1.5];
+  final textScales = [1.0, 1.3, 1.5, 2.0];
 
   for (final width in widths) {
     for (final scale in textScales) {

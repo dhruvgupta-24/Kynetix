@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'internal/scoped_prefs.dart';
 
 /// Represents a local user's historical interaction with a specific exercise.
 class ExerciseUsageRecord {
@@ -37,6 +38,11 @@ class ExerciseUsageRecord {
 
 /// Offline-first service managing user exercise history and favorites locally.
 /// Strictly decoupled from the master exercise catalog. Never mutates built-in definitions.
+///
+/// Stored per account (`<key>_<userId>`, legacy-owner rule via [ScopedPrefs]):
+/// one person's favourites and recent picks never show for another account
+/// on the same phone. [UserSessionCoordinator] loads it for the signed-in
+/// person and clears it at sign out.
 class UserExercisePreferencesService extends ChangeNotifier {
   UserExercisePreferencesService._();
   static final UserExercisePreferencesService instance =
@@ -46,6 +52,7 @@ class UserExercisePreferencesService extends ChangeNotifier {
   static const String _kHistoryKey = 'kynetix_user_exercise_history_v1';
 
   bool _initialized = false;
+  String? _userId;
   final Set<String> _favorites = {};
   final Map<String, ExerciseUsageRecord> _usageHistory = {};
 
@@ -53,18 +60,40 @@ class UserExercisePreferencesService extends ChangeNotifier {
   Map<String, ExerciseUsageRecord> get usageHistory =>
       Map.unmodifiable(_usageHistory);
 
-  Future<void> initialize() async {
+  /// Loads [userId]'s favourites and history (replacing whatever was held).
+  Future<void> initForUser(String userId, {SharedPreferences? prefsOverride}) async {
+    _userId = userId;
+    _initialized = false;
+    _favorites.clear();
+    _usageHistory.clear();
+    await initialize(prefsOverride: prefsOverride);
+  }
+
+  /// Forgets the signed-out person's favourites and history in memory
+  /// (their saved copy stays on disk under their own key).
+  void clearMemory() {
+    _favorites.clear();
+    _usageHistory.clear();
+    _userId = null;
+    _initialized = false;
+    notifyListeners();
+  }
+
+  Future<void> initialize({SharedPreferences? prefsOverride}) async {
     if (_initialized) return;
+    final userId = _userId;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      
+      final prefs = prefsOverride ?? await SharedPreferences.getInstance();
+      // A sign out or switch happened while waiting: don't load into it.
+      if (userId != _userId) return;
+
       // Load favorites
-      final favList = prefs.getStringList(_kFavoritesKey) ?? [];
+      final favList = ScopedPrefs.getStringList(prefs, _kFavoritesKey, userId) ?? const [];
       _favorites.clear();
       _favorites.addAll(favList);
 
       // Load usage history
-      final historyJson = prefs.getString(_kHistoryKey);
+      final historyJson = ScopedPrefs.getString(prefs, _kHistoryKey, userId);
       _usageHistory.clear();
       if (historyJson != null && historyJson.isNotEmpty) {
         final Map<String, dynamic> decoded = jsonDecode(historyJson);
@@ -173,7 +202,7 @@ class UserExercisePreferencesService extends ChangeNotifier {
   Future<void> _persistFavorites() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_kFavoritesKey, _favorites.toList());
+      await prefs.setStringList(ScopedPrefs.key(_kFavoritesKey, _userId), _favorites.toList());
     } catch (e) {
       debugPrint('Error saving exercise favorites: $e');
     }
@@ -186,7 +215,7 @@ class UserExercisePreferencesService extends ChangeNotifier {
       for (final e in _usageHistory.entries) {
         map[e.key] = e.value.toJson();
       }
-      await prefs.setString(_kHistoryKey, jsonEncode(map));
+      await prefs.setString(ScopedPrefs.key(_kHistoryKey, _userId), jsonEncode(map));
     } catch (e) {
       debugPrint('Error saving exercise history: $e');
     }

@@ -6,10 +6,7 @@ import 'package:kynetix/models/exercise_definition.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/services/exercise_library_service.dart';
 import 'package:kynetix/services/exercise_media_service.dart';
-import 'package:kynetix/services/user_exercise_preferences_service.dart';
-import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/widgets/exercise_picker_sheet.dart';
-import 'package:kynetix/screens/exercise_detail_sheet.dart';
 import 'package:kynetix/widgets/exercise_media_widget.dart';
 import 'package:kynetix/widgets/muscle_body_map.dart';
 

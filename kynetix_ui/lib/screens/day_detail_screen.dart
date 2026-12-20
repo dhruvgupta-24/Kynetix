@@ -546,10 +546,8 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     );
     if (!mounted) return;
     if (updated is DeleteSentinel) {
-      _log.remove(entry.section, entry);
-      MealTombstones.instance.recordRemoval(dateKey(widget.date), entry);
-      _persistLogChange();
-      _refresh();
+      // Same as a swipe: gone at once, with Undo.
+      _handleDeleteWithUndo(entry.section, entry);
     } else if (updated != null) {
       _refresh();
     }
@@ -2229,7 +2227,7 @@ class _AddCustomQuickSheetState extends State<_AddCustomQuickSheet> {
                           onSubmitted: (_) => _estimate(),
                           decoration: InputDecoration(
                             hintText: 'e.g. 2 roti with dal',
-                            hintStyle: KText.body.copyWith(color: KColor.textDisabled),
+                            hintStyle: KText.body.copyWith(color: KColor.textMuted),
                             filled: true,
                             fillColor: KColor.card,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

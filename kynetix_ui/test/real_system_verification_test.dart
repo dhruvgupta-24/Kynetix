@@ -5,39 +5,42 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/user_profile.dart';
-import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/models/nutrition_result.dart';
 import 'package:kynetix/services/user_session_coordinator.dart';
 import 'package:kynetix/services/persistence_service.dart';
-import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/services/user_nutrition_memory.dart';
 import 'package:kynetix/services/profile_service.dart';
 import 'package:kynetix/services/global_food_service.dart';
 import 'package:kynetix/services/nutrition_hydration_guard.dart';
 import 'package:kynetix/services/saved_meal_service.dart';
 import 'package:kynetix/services/nutrition_pipeline.dart';
-import 'package:kynetix/services/cloud_sync_service.dart';
-import 'package:kynetix/services/kyno_context_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late Map<String, dynamic> dhruvFixture;
+  // A real person's meal history (names removed): kept on the owner's machine
+  // only (git-ignored, never published), so CI skips this suite.
+  if (!File('test/fixtures/real_history_anonymized.json').existsSync()) {
+    test('real history checks', () {}, skip: 'test/fixtures/real_history_anonymized.json is local only');
+    return;
+  }
+
+  late Map<String, dynamic> realFixture;
   late List<dynamic> fixtureDayLogs;
   late List<dynamic> fixtureOverrides;
   late Map<String, dynamic> fixtureProfile;
   late Map<String, dynamic> fixtureSplit;
 
   setUpAll(() {
-    final fixtureFile = File('test/fixtures/dhruv_real_history.json');
+    final fixtureFile = File('test/fixtures/real_history_anonymized.json');
     expect(fixtureFile.existsSync(), isTrue, reason: 'Real historical fixture must exist');
     final raw = fixtureFile.readAsStringSync();
-    dhruvFixture = jsonDecode(raw) as Map<String, dynamic>;
+    realFixture = jsonDecode(raw) as Map<String, dynamic>;
 
-    fixtureDayLogs = dhruvFixture['day_logs'] as List<dynamic>;
-    fixtureOverrides = dhruvFixture['user_nutrition_memory'] as List<dynamic>;
-    fixtureProfile = dhruvFixture['profile'] as Map<String, dynamic>;
-    fixtureSplit = dhruvFixture['workout_split'] as Map<String, dynamic>;
+    fixtureDayLogs = realFixture['day_logs'] as List<dynamic>;
+    fixtureOverrides = realFixture['user_nutrition_memory'] as List<dynamic>;
+    fixtureProfile = realFixture['profile'] as Map<String, dynamic>;
+    fixtureSplit = realFixture['workout_split'] as Map<String, dynamic>;
 
     expect(fixtureDayLogs.length, equals(161), reason: 'Must contain all 161 real DayLogs');
     expect(fixtureOverrides.length, equals(262), reason: 'Must contain all 262 real user overrides');
@@ -47,11 +50,11 @@ void main() {
     await UserSessionCoordinator.instance.clearAllUserServices();
   });
 
-  group('1. REAL EXISTING DATA MIGRATION AUDIT (Dhruv 161 Days & 262 Overrides)', () {
+  group('1. REAL EXISTING DATA MIGRATION AUDIT (anonymized real history: 161 days, 262 overrides)', () {
     test('Verbatim migration, pre-migration snapshotting, and strict field-by-field integrity', () async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
-      const dhruvUserId = 'ff27ad41-1c6d-4f22-aa27-84ceb9a2a344';
+      const realUserId = '00000000-0000-4000-8000-00000000a11c';
 
       // ── Step 1: Synthesize un-scoped local storage from real historical database records ──
       final unscopedDayLogsMap = <String, dynamic>{};
@@ -112,7 +115,7 @@ void main() {
         'setupDone': true,
       });
       final originalProfileJson = jsonEncode(UserProfile(
-        name: fixtureProfile['name'] as String? ?? 'Dhruv',
+        name: fixtureProfile['name'] as String? ?? 'Test Lifter',
         age: (fixtureProfile['age'] as num?)?.toInt() ?? 20,
         gender: fixtureProfile['gender'] as String? ?? 'Male',
         height: (fixtureProfile['height_cm'] as num?)?.toDouble() ?? 180.0,
@@ -139,7 +142,7 @@ void main() {
 
       // ── Step 2: Execute Non-Destructive Verbatim User Scoping ──
       final report = await UserSessionCoordinator.instance.migrateUnscopedDataForUser(
-        dhruvUserId,
+        realUserId,
         prefs,
       );
 
@@ -163,7 +166,7 @@ void main() {
       expect(prefs.getString('workout_data_v2'), equals(originalWorkoutJson));
 
       // ── Step 5: Field-by-Field Verification of Scoped DayLogs ──
-      final scopedLogsRaw = prefs.getString('day_logs_v1_$dhruvUserId');
+      final scopedLogsRaw = prefs.getString('day_logs_v1_$realUserId');
       expect(scopedLogsRaw, isNotNull);
       final scopedLogsMap = jsonDecode(scopedLogsRaw!) as Map<String, dynamic>;
       expect(scopedLogsMap.length, equals(161));
@@ -516,7 +519,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
 
-      const curatorId = 'ff27ad41-1c6d-4f22-aa27-84ceb9a2a344'; // Dhruv
+      const curatorId = '00000000-0000-4000-8000-00000000a11c'; // curator account
       const regularUserId = 'regular-user-9999';
 
       // Curator initializes and creates private data

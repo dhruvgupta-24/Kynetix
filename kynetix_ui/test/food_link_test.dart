@@ -160,9 +160,8 @@ void main() {
       final grams = await NutritionPipeline.instance.estimateMeal('50 g $oldName');
       expect(grams.calories.mid, closeTo(200, 0.5));
 
-      final viaNew = NutritionPipeline.instance.fastMemoryLookupSync('phab mini chocolate brownie bar');
-      expect(viaNew, isNotNull);
-      expect(viaNew!.calories.mid, closeTo(140, 0.5));
+      final viaNew = await NutritionPipeline.instance.estimateMeal('phab mini chocolate brownie bar');
+      expect(viaNew.calories.mid, closeTo(140, 0.5));
 
       // Quick Add and the meal editor go through the same resolution.
       expect(FoodLinkService.instance.resolveMeal(oldName)!.calories.mid, closeTo(140, 0.5));

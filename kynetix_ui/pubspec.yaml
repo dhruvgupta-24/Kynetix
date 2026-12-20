@@ -35,8 +35,6 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
-
   # Health Connect (Android) + HealthKit (iOS) integration
   health: ^13.3.1
 
@@ -118,10 +116,14 @@ flutter:
 
   # To add assets to your application, add an assets section, like this:
   assets:
-    - assets/branding/
+    # Only the Google sign-in mark ships; the other branding files are
+    # inputs for the (disabled) icon and splash generators.
+    - assets/branding/google_logo.png
     - assets/data/
     # Inter font licence (OFL), shown in Settings → Licences.
     - assets/fonts/inter/OFL.txt
+    # Bricolage Grotesque licence (OFL), shown there too.
+    - assets/fonts/bricolage/OFL.txt
     # User-facing privacy policy, rendered in-app (Settings, sign-in).
     - docs/PRIVACY_POLICY.md
     # Scene photography (Unsplash License, graded) for sign-in and onboarding.
@@ -159,8 +161,6 @@ flutter:
     # The Kynetix wordmark only: Bricolage Grotesque (OFL).
     - family: Bricolage
       fonts:
-        - asset: assets/fonts/bricolage/BricolageGrotesque-Display700.ttf
-          weight: 700
         - asset: assets/fonts/bricolage/BricolageGrotesque-Display800.ttf
           weight: 800
 

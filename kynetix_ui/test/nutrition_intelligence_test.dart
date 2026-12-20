@@ -242,17 +242,15 @@ void main() {
       expect(lookupRes.protein.min, 24.0);
 
       // Now query the pipeline with "1 scoop whey protein"
-      final pipelineRes = NutritionPipeline.instance.fastMemoryLookupSync('1 scoop whey protein');
-      expect(pipelineRes, isNotNull);
+      final pipelineRes = await NutritionPipeline.instance.estimateMeal('1 scoop whey protein');
       // Scaled by 1 scoop should be 120 kcal
-      expect(pipelineRes!.calories.min, 120.0);
+      expect(pipelineRes.calories.min, 120.0);
       expect(pipelineRes.protein.min, 24.0);
 
       // Now query the pipeline with "0.5 scoop whey protein"
-      final pipelineResHalf = NutritionPipeline.instance.fastMemoryLookupSync('0.5 scoop whey protein');
-      expect(pipelineResHalf, isNotNull);
+      final pipelineResHalf = await NutritionPipeline.instance.estimateMeal('0.5 scoop whey protein');
       // Scaled by 0.5 scoop should be 60 kcal
-      expect(pipelineResHalf!.calories.min, 60.0);
+      expect(pipelineResHalf.calories.min, 60.0);
       expect(pipelineResHalf.protein.min, 12.0);
     });
 
@@ -320,9 +318,11 @@ void main() {
       );
 
       // Query with metric weight: "40g my custom peanut butter"
-      // Since 'serving' and 'g' are incompatible categories, fast memory lookup should skip it
-      final res = NutritionPipeline.instance.fastMemoryLookupSync('40g my custom peanut butter');
-      expect(res, isNull); // Skipped/returned null because of unit category mismatch!
+      // 'serving' and 'g' are incompatible categories: the saved serving is
+      // skipped and the 40 g are priced some other way.
+      final res = await NutritionPipeline.instance.estimateMeal('40g my custom peanut butter');
+      expect(res.estimationAudit?.memoryMatchUsed ?? '', isNot(contains('user_override')));
+      expect(res.calories.mid, isNot(closeTo(200, 0.5)));
     });
   });
 

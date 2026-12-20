@@ -725,8 +725,6 @@ class _AiCoachScreenState extends State<AiCoachScreen>
                   child: Text(
                     _status,
                     key: ValueKey(_status),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: KText.caption.copyWith(color: KColor.textSecondary),
                   ),
                 ),
@@ -773,7 +771,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
   Widget _buildFocusModes() {
     return SizedBox(
-      height: 40,
+      // A full 48dp touch target, taller with the reader's text size.
+      height: MediaQuery.textScalerOf(context).scale(48).clamp(48.0, 96.0),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: _focusModes.length,
@@ -833,8 +832,6 @@ class _AiCoachScreenState extends State<AiCoachScreen>
                 Text('Kyno', style: KText.h2),
                 Text(
                   _status,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(color: KColor.textSecondary),
                 ),
               ],
@@ -2304,8 +2301,6 @@ class _TodayBand extends StatelessWidget {
                   Flexible(
                     child: Text(
                       label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: KText.caption.copyWith(color: KHeroInk.muted),
                     ),
                   ),

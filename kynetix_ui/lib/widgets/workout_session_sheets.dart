@@ -179,7 +179,7 @@ class _WarmUpSheetState extends State<_WarmUpSheet> {
                 suffixText: 'kg',
                 suffixStyle: KText.bodyMedium.copyWith(color: KColor.textSecondary),
                 hintText: '0',
-                hintStyle: KText.numMedium.copyWith(fontSize: 28, color: KColor.textDisabled),
+                hintStyle: KText.numMedium.copyWith(fontSize: 28, color: KColor.textMuted),
                 isDense: true,
                 enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: KColor.fg.withValues(alpha: 0.18))),
                 focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: KColor.ink, width: 2)),

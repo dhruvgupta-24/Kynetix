@@ -88,9 +88,9 @@ class KPalette {
   final Color bg, surface, card, cardHigh, inset, border, divider;
   final Color fg, ink, onInk;
 
-  /// [ember] is the accent; [green] is ink (protein, success); [saffron],
-  /// [violet], [cyan], [danger] and [warning] resolve to the accent and
-  /// [blue] to a neutral mid tone.
+  /// [ember] is the accent; [green] is ink (success, never protein: protein
+  /// has its own [protein] colour); [saffron], [violet], [cyan], [danger]
+  /// and [warning] resolve to the accent and [blue] to a neutral mid tone.
   final Color green, greenDark, ember, saffron, violet, cyan, blue;
   final Color danger, warning;
 
@@ -135,7 +135,8 @@ class KPalette {
     warning: Color(0xFFFF6A3D),
     textPrimary: Color(0xFFF2F1EC),
     textSecondary: Color(0xFFA6A5A0),
-    textMuted: Color(0xFF7B7A76),
+    // 5.2:1 on card, 4.7:1 on cardHigh: AA for body text on every surface.
+    textMuted: Color(0xFF8A8984),
     textDisabled: Color(0xFF4A4A48),
     onAccent: Color(0xFF0B0B0C),
     shadow: Color(0xFF000000),
@@ -209,7 +210,7 @@ abstract class KColor {
   static Color get onInk => _p.onInk;
 
   // ── Brand / data
-  static Color get green => _p.green; // protein / success
+  static Color get green => _p.green; // ink: success (protein is [protein])
   static Color get greenDark => _p.greenDark; // fills behind white text
   static Color get greenGlow => _p.green;
   static Color get ember => _p.ember;
@@ -425,8 +426,9 @@ abstract class KGradient {
 }
 
 // ─── KText ────────────────────────────────────────────────────────────────────
-// Geist (bundled, OFL) for text and numbers; Bricolage Grotesque (bundled,
-// OFL) for display and h1 headlines, where the type itself is the voice.
+// Inter (bundled, OFL) for everything you read; Inter Tight (bundled, OFL)
+// for display, h1, h2 and the big numbers. Bricolage Grotesque (bundled,
+// OFL) is the wordmark face only (`brandFace`), never a headline.
 // Numbers use tabular figures so they don't jitter while counting.
 
 abstract class KText {
@@ -1101,10 +1103,14 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
                     )
                   : const SizedBox.shrink(key: ValueKey('n')),
         ),
+        // At large text sizes a label wraps (up to three lines) and the pill
+        // grows (minHeight, not a fixed height), so the action stays readable
+        // instead of being cut after one line.
         Flexible(
           child: Text(
             w.label,
-            maxLines: 1,
+            textAlign: TextAlign.center,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: textStyle,
           ),
@@ -1384,7 +1390,6 @@ PageRoute<T> slideUpRoute<T>({required WidgetBuilder builder}) =>
     kRiseRoute<T>(builder: builder);
 
 /// Haptic conveniences — routed through the central [KHaptics] map.
-void kHaptic() => KHaptics.commit();
 void kHapticMedium() => KHaptics.success();
 void kHapticSelect() => KHaptics.select();
 

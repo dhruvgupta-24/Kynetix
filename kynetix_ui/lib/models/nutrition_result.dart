@@ -102,6 +102,19 @@ class NutritionItem {
   /// only when present, so older JSON reads and writes unchanged.
   final Micronutrients? micros;
 
+  /// The app's offline guess (Kyno could not be reached), not changed by the
+  /// person. Such an item is never added to the global food list
+  /// (shared_foods): a rough guess must not become everyone's number for a
+  /// food. Stored only when true, so older JSON reads and writes unchanged.
+  final bool offlineGuess;
+
+  /// Logged by a person in the meal editor with numbers fit for the global
+  /// food list (not an untouched offline guess, not scaled to their own
+  /// eating style, sharing switched on). The server adds only marked foods,
+  /// so older app versions, quick adds and copies of old meals never define
+  /// a food for everyone. Stored only when true.
+  final bool share;
+
   const NutritionItem({
     required this.name,
     required this.quantity,
@@ -118,7 +131,30 @@ class NutritionItem {
     this.sodium,
     this.eatingPatternScalarApplied = false,
     this.micros,
+    this.offlineGuess = false,
+    this.share = false,
   });
+
+  /// A copy with [offlineGuess] set.
+  NutritionItem markedOfflineGuess([bool guess = true]) => NutritionItem(
+        name: name,
+        quantity: quantity,
+        unit: unit,
+        estimated: estimated,
+        mode: mode,
+        calories: calories,
+        protein: protein,
+        carbohydrates: carbohydrates,
+        fat: fat,
+        fiber: fiber,
+        sugar: sugar,
+        saturatedFat: saturatedFat,
+        sodium: sodium,
+        eatingPatternScalarApplied: eatingPatternScalarApplied,
+        micros: micros,
+        offlineGuess: guess,
+        share: share,
+      );
 
   /// A copy with [micros] replaced (null clears them).
   NutritionItem withMicros(Micronutrients? micros) => NutritionItem(
@@ -137,6 +173,8 @@ class NutritionItem {
         sodium: sodium,
         eatingPatternScalarApplied: eatingPatternScalarApplied,
         micros: micros == null || micros.isEmpty ? null : micros,
+        offlineGuess: offlineGuess,
+        share: share,
       );
 
   Map<String, dynamic> toJson() => {
@@ -155,6 +193,8 @@ class NutritionItem {
         if (sodium != null) 'sodium': {'min': sodium!.min, 'max': sodium!.max},
         'eatingPatternScalarApplied': eatingPatternScalarApplied,
         if (micros != null && !micros!.isEmpty) 'micros': micros!.toJson(),
+        if (offlineGuess) 'offlineGuess': true,
+        if (share) 'share': true,
       };
 
   factory NutritionItem.fromJson(Map<String, dynamic> j) {
@@ -186,6 +226,8 @@ class NutritionItem {
       sodium:        j['sodium'] != null ? _range(j['sodium']) : null,
       eatingPatternScalarApplied: j['eatingPatternScalarApplied'] as bool? ?? false,
       micros: Micronutrients.fromJson(j['micros']),
+      offlineGuess: j['offlineGuess'] == true,
+      share: j['share'] == true,
     );
   }
 
@@ -215,6 +257,8 @@ class NutritionItem {
         sodium: sodium != null ? _normalizeRange(sodium!) : null,
         eatingPatternScalarApplied: eatingPatternScalarApplied,
         micros: micros,
+        offlineGuess: offlineGuess,
+        share: share,
       );
 
   static NutrientRange _normalizeRange(NutrientRange r) {
@@ -255,6 +299,8 @@ class NutritionItem {
           : null,
       eatingPatternScalarApplied: true,
       micros: micros?.scaled(scalar),
+      offlineGuess: offlineGuess,
+      share: share,
     );
   }
 }

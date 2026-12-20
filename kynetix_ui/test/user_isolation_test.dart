@@ -5,13 +5,11 @@
 // layer.  These tests do NOT require a live Supabase connection — all remote
 // calls are stubbed by the mock-auth override on NutritionHydrationGuard.
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:kynetix/models/nutrition_result.dart';
-import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange;
 import 'package:kynetix/services/nutrition_hydration_guard.dart';
 import 'package:kynetix/services/user_nutrition_memory.dart';
 import 'package:kynetix/services/meal_memory.dart';
@@ -378,17 +376,17 @@ void main() {
       );
     });
 
-    test('7c: PersonalNutritionMemory built-in templates served without hydration', () async {
+    test('7c: PersonalNutritionMemory serves no compiled-in meals to anyone', () async {
       // Guard is NotReady.
       await PersonalNutritionMemory.instance.init();
 
-      // '1 roti' is a compiled-in default.
-      final result = PersonalNutritionMemory.instance.lookupExact('1 roti');
-      expect(
-        result,
-        isNotNull,
-        reason: 'Compiled-in personal defaults are identical for all users and must be safe before hydration',
-      );
+      // The old "built-in templates" were one person's own meals served to
+      // every account; nothing personal is compiled in any more.
+      for (final food in ['1 roti', '1 scoop whey', 'goatlife oats', '1 brownie', '400 ml milk', '2 roti dal']) {
+        expect(PersonalNutritionMemory.instance.lookupExact(food), isNull, reason: food);
+        expect(PersonalNutritionMemory.instance.lookupTemplate(food), isNull, reason: food);
+      }
+      expect(PersonalNutritionMemory.instance.allTemplateKeys, isEmpty);
     });
   });
 

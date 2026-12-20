@@ -268,12 +268,12 @@ class UserProfile {
   }
 
   factory UserProfile.fromJson(Map<String, dynamic> j) {
-    double _d(dynamic v, double fallback) {
+    double d(dynamic v, double fallback) {
       if (v == null) return fallback;
       if (v is num) return v.toDouble();
       return double.tryParse(v.toString()) ?? fallback;
     }
-    int _i(dynamic v, int fallback) {
+    int i(dynamic v, int fallback) {
       if (v == null) return fallback;
       if (v is int) return v;
       if (v is num) return v.toInt();
@@ -281,30 +281,30 @@ class UserProfile {
     }
     return UserProfile(
       name:              (j['name'] as String?) ?? '',
-      age:               _i(j['age'], 25),
+      age:               i(j['age'], 25),
       gender:            (j['gender'] as String?) ?? 'Male',
-      height:            _d(j['height'], 170.0),
-      weight:            _d(j['weight'], 70.0),
-      workoutDaysMin:    _i(j['workoutDaysMin'], 2),
-      workoutDaysMax:    _i(j['workoutDaysMax'], 3),
+      height:            d(j['height'], 170.0),
+      weight:            d(j['weight'], 70.0),
+      workoutDaysMin:    i(j['workoutDaysMin'], 2),
+      workoutDaysMax:    i(j['workoutDaysMax'], 3),
       goal:              (j['goal'] as String?) ?? kMaintenance,
       portionAnchor:     j['portionAnchor'] != null
           ? PortionAnchor.fromJson(j['portionAnchor'].toString())
           : null,
-      averageDailySteps: j['averageDailySteps'] != null ? _i(j['averageDailySteps'], 0) : null,
+      averageDailySteps: j['averageDailySteps'] != null ? i(j['averageDailySteps'], 0) : null,
       healthSyncEnabled: j['healthSyncEnabled'] as bool? ?? false,
       lastHealthSyncAt:  DateTime.tryParse((j['lastHealthSyncAt'] as String?) ?? ''),
       useCustomTargets:  j['useCustomTargets'] as bool? ?? false,
-      customMaintenanceCalories: j['customMaintenanceCalories'] != null ? _d(j['customMaintenanceCalories'], 0) : null,
-      customTrainingDayCalories: j['customTrainingDayCalories'] != null ? _d(j['customTrainingDayCalories'], 0) : null,
-      customRestDayCalories: j['customRestDayCalories'] != null ? _d(j['customRestDayCalories'], 0) : null,
-      customProteinTarget: j['customProteinTarget'] != null ? _d(j['customProteinTarget'], 0) : null,
+      customMaintenanceCalories: j['customMaintenanceCalories'] != null ? d(j['customMaintenanceCalories'], 0) : null,
+      customTrainingDayCalories: j['customTrainingDayCalories'] != null ? d(j['customTrainingDayCalories'], 0) : null,
+      customRestDayCalories: j['customRestDayCalories'] != null ? d(j['customRestDayCalories'], 0) : null,
+      customProteinTarget: j['customProteinTarget'] != null ? d(j['customProteinTarget'], 0) : null,
       targetChangeHistory: (j['targetChangeHistory'] as List<dynamic>?)
               ?.map((e) => TargetChangeRecord.fromJson(e as Map<String, dynamic>))
               .toList() ??
           const [],
       carryForwardEnabled: j['carryForwardEnabled'] as bool? ?? false,
-      carryForwardThreshold: _i(j['carryForwardThreshold'], 100),
+      carryForwardThreshold: i(j['carryForwardThreshold'], 100),
       dateOfBirth: _dob(j['dateOfBirth']),
     );
   }

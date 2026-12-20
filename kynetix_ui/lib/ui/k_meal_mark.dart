@@ -24,15 +24,6 @@ double mealArcPosition(MealSection s) => switch (s) {
       MealSection.lateNight => 0.5,
     };
 
-/// The short label for tight places ("Snack", "Late").
-String mealShortName(MealSection s) => switch (s) {
-      MealSection.breakfast => 'Breakfast',
-      MealSection.lunch => 'Lunch',
-      MealSection.eveningSnack => 'Snack',
-      MealSection.dinner => 'Dinner',
-      MealSection.lateNight => 'Late',
-    };
-
 class KMealMark extends StatelessWidget {
   const KMealMark(this.section, {super.key, this.size = 20, this.color, this.track, this.active = true});
 

@@ -446,12 +446,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // Called from UI "Connect" button — guarded against double-tap.
   Future<void> _doSync() async {
     if (_syncing) return;
-    _doSyncInternal();
+    _doSyncInternal(userAsked: true);
   }
 
   // Internal sync — always runs regardless of the busy flag.
   // Sets _syncing=true itself so the UI shows a spinner.
-  Future<void> _doSyncInternal() async {
+  /// [userAsked]: the person tapped Connect, so a refusal or failure is told
+  /// to them (the silent refresh at launch only logs it).
+  Future<void> _doSyncInternal({bool userAsked = false}) async {
     if (!mounted) return;
     setState(() => _syncing = true);
 
@@ -465,7 +467,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!hasPerm) {
         final granted = await HealthService().requestPermission();
         if (!granted) {
-          if (mounted) setState(() => _syncing = false);
+          if (mounted) {
+            setState(() => _syncing = false);
+            if (userAsked) {
+              showKToast(context, 'Health Connect access was not given. Allow steps and weight for Kynetix in Health Connect, then try again.',
+                  kind: KToastKind.error, actionLabel: 'Try again', onAction: _doSync);
+            }
+          }
           return;
         }
       }
@@ -491,10 +499,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         HealthService().sync(),
         HealthService().syncWeight(),
         HealthService().syncSleepAndHrv(),
-      ]);
+      ]).timeout(const Duration(seconds: 45));
     } catch (e) {
       debugPrint('[Dashboard] Health sync failed: $e');
-      if (mounted) setState(() => _syncing = false);
+      if (mounted) {
+        setState(() => _syncing = false);
+        if (userAsked) {
+          showKToast(context, "Couldn't read Health Connect just now.",
+              kind: KToastKind.error, actionLabel: 'Try again', onAction: _doSync);
+        }
+      }
       return;
     }
 
@@ -835,7 +849,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                   SizedBox(
-                    height: 64,
+                    // Two-line pills: grow with the reader's text size.
+                    height: MediaQuery.textScalerOf(context).scale(64).clamp(64.0, 128.0),
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
@@ -2142,11 +2157,10 @@ class _RingLegend extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
+              // Wraps at large text sizes instead of cutting "122 g left".
               Flexible(
                 child: Text(
                   label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600, color: KHeroInk.secondary),
                 ),
               ),
@@ -2460,8 +2474,7 @@ class _DayCell extends StatelessWidget {
       selected: isSelected,
       label: label,
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: Pressable(
         onTap: onTap,
         child: AnimatedContainer(
           duration: KMotion.of(context, KMotion.quick),
@@ -3056,7 +3069,9 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
     }
     final headline = sel?.scaleKg ?? latest?.trendKg;
     return KCard(
-      padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.lg, KSpacing.lg, KSpacing.md),
+      // The range switch's 48dp target spills about 7dp above and below its
+      // track, so the top inset and the gap under the header give that back.
+      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 10, KSpacing.lg, KSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3077,7 +3092,7 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
               ),
             ],
           ),
-          const SizedBox(height: KSpacing.sm),
+          const SizedBox(height: 2),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -3162,50 +3177,88 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
   }
 }
 
+/// The weight card's range switch, for widget tests.
+@visibleForTesting
+Widget debugRangeToggle({required int value, required ValueChanged<int> onChanged}) =>
+    _RangeToggle(value: value, onChanged: onChanged);
+
 class _RangeToggle extends StatelessWidget {
   const _RangeToggle({required this.value, required this.onChanged});
   final int value;
   final ValueChanged<int> onChanged;
 
+  static const _options = [(30, '30 days'), (90, '90 days')];
+
   @override
   Widget build(BuildContext context) {
-    Widget opt(int d, String label) {
+    void pick(int d) {
+      KHaptics.select();
+      onChanged(d);
+    }
+
+    Widget pill(int d, String label) {
       final on = d == value;
-      return Semantics(
-        button: true,
-        selected: on,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            KHaptics.select();
-            onChanged(d);
-          },
-          child: AnimatedContainer(
-            duration: KMotion.of(context, KMotion.quick),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: on ? null : Colors.transparent,
-              gradient: on ? KShade.convex(KColor.ink) : null,
-              boxShadow: on ? KShadow.lifted : null,
-              borderRadius: KRadius.pill,
-            ),
-            child: Text(
-              label,
-              style: KText.caption.copyWith(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: on ? KColor.onInk : KColor.textSecondary,
-              ),
-            ),
+      return AnimatedContainer(
+        duration: KMotion.of(context, KMotion.quick),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: on ? null : Colors.transparent,
+          gradient: on ? KShade.convex(KColor.ink) : null,
+          boxShadow: on ? KShadow.lifted : null,
+          borderRadius: KRadius.pill,
+        ),
+        child: Text(
+          label,
+          style: KText.caption.copyWith(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: on ? KColor.onInk : KColor.textSecondary,
           ),
         ),
       );
     }
 
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(gradient: KShade.sunken(KColor.cardHigh), borderRadius: KRadius.pill),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [opt(30, '30 days'), opt(90, '90 days')]),
+    // The track keeps its slim look; each half answers taps across a full
+    // 48dp target laid over it, so the switch is easy to hit.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(gradient: KShade.sunken(KColor.cardHigh), borderRadius: KRadius.pill),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [for (final (d, label) in _options) pill(d, label)],
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (d, label) in _options)
+                  Expanded(
+                    child: Semantics(
+                      container: true,
+                      button: true,
+                      inMutuallyExclusiveGroup: true,
+                      selected: d == value,
+                      label: label,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => pick(d),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

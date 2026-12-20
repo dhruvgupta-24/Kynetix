@@ -19,7 +19,7 @@ import 'services/persistence_service.dart';
 import 'services/global_food_service.dart';
 import 'services/error_reporter.dart';
 import 'services/secure_session_storage.dart';
-import '../services/analytics_service.dart';
+import 'services/analytics_service.dart';
 
 Future<void> main() async {
   final stopwatch = Stopwatch()..start();
@@ -31,10 +31,13 @@ Future<void> main() async {
   // Edge-to-edge: content runs under the status and gesture bars. Bar icon
   // brightness follows the active palette (set by KThemeScope).
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  // Bundled font licence (SIL OFL 1.1) — listed on the app's licence page.
+  // Bundled font licences (SIL OFL 1.1), listed on the app's licence page:
+  // Inter and Inter Tight for all text, Bricolage Grotesque for the wordmark.
   LicenseRegistry.addLicense(() async* {
     final ofl = await rootBundle.loadString('assets/fonts/inter/OFL.txt');
     yield LicenseEntryWithLineBreaks(const ['Inter', 'Inter Tight'], ofl);
+    final bricolage = await rootBundle.loadString('assets/fonts/bricolage/OFL.txt');
+    yield LicenseEntryWithLineBreaks(const ['Bricolage Grotesque'], bricolage);
   });
 
   // A plain graphite frame at once. Android won't draw the window (so the
@@ -44,10 +47,12 @@ Future<void> main() async {
   runApp(const ColoredBox(color: Color(0xFF0B0B0C)));
 
   // Only what the first frame truly needs blocks runApp:
-  //  • the theme preference (System / Light / Dark) so there is no flash, and
+  //  • the theme preference (System / Light / Dark) so there is no flash,
+  //  • the Haptics switch, so the first tap already honours it, and
   //  • Supabase, because AuthGate routes on its restored session.
-  // Both run in parallel.
+  // All run in parallel.
   final themeLoad = KThemeController.instance.load();
+  final hapticsLoad = KHaptics.load();
   await Supabase.initialize(
     url: SupabaseSecrets.url,
     anonKey: SupabaseSecrets.anonKey,
@@ -62,6 +67,7 @@ Future<void> main() async {
           ),
   );
   await themeLoad;
+  await hapticsLoad;
   debugPrint('[Startup Profile] Theme + Supabase ready in ${stopwatch.elapsedMilliseconds} ms');
 
   // Crash/error reporting (privacy-scrubbed, in-house client_errors table).
@@ -309,9 +315,10 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
     dividerTheme: DividerThemeData(color: p.divider, thickness: 1, space: 1),
     materialTapTargetSize: MaterialTapTargetSize.padded,
     iconTheme: IconThemeData(color: p.textSecondary),
+    // Icon buttons meet the 48dp tap floor (DESIGN_SYSTEM rule 3).
     iconButtonTheme: IconButtonThemeData(
       style: ButtonStyle(
-        minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
+        minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
         tapTargetSize: MaterialTapTargetSize.padded,
       ),
     ),

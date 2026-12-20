@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_split.dart';
-import 'package:kynetix/screens/auth_gate.dart';
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/ui/k_loaders.dart';
 import 'package:kynetix/widgets/body_log_widgets.dart';

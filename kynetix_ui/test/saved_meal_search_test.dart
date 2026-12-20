@@ -2,11 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/nutrition_result.dart';
+import 'package:kynetix/services/nutrition_hydration_guard.dart';
 import 'package:kynetix/services/saved_meal_service.dart';
 
 void main() {
   setUp(() {
     dayLogStore.clear();
+    // Suggestions come only from a loaded (hydrated) account's own history.
+    NutritionHydrationGuard.instance.reset();
+    NutritionHydrationGuard.instance.currentUserIdOverride = 'search-user';
+    NutritionHydrationGuard.instance.markComplete('search-user');
   });
 
   group('SavedMealService Tests', () {

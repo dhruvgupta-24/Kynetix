@@ -16,6 +16,7 @@ import 'user_session_coordinator.dart';
 import 'user_nutrition_memory.dart';
 import 'food_link_service.dart';
 import 'analytics_service.dart';
+import 'internal/net_timeouts.dart';
 
 // Logging in this file is debug-only: release builds skip the console I/O.
 void _debugLog(String? message, {int? wrapWidth}) {
@@ -380,7 +381,7 @@ class QuickAddService {
           'updated_at': DateTime.now().toIso8601String(),
         }).toList();
 
-        await _supabase.from('user_quick_adds').upsert(rows);
+        await _supabase.from('user_quick_adds').upsert(rows).within(NetTimeouts.sync, 'quick add upload');
         if (!_isCurrent(userId, stillCurrent)) return;
       }
 
@@ -388,7 +389,8 @@ class QuickAddService {
       final response = await _supabase
           .from('user_quick_adds')
           .select()
-          .eq('user_id', userId);
+          .eq('user_id', userId)
+          .within(NetTimeouts.sync, 'quick add fetch');
 
       await applyCloudItems(userId, response, stillCurrent: stillCurrent);
     } catch (e) {
@@ -456,7 +458,7 @@ class QuickAddService {
         'protein': item.protein,
         'emoji': item.emoji,
         'updated_at': DateTime.now().toIso8601String(),
-      });
+      }).within(NetTimeouts.sync, 'quick add save');
     } catch (e) {
       _debugLog('[QuickAddService] Background quick add sync failed: $e');
     }
@@ -519,7 +521,8 @@ class QuickAddService {
         .from('user_quick_adds')
         .delete()
         .eq('user_id', userId)
-        .inFilter('id', ids.toList());
+        .inFilter('id', ids.toList())
+        .within(NetTimeouts.sync, 'quick add delete');
     return true;
   }
 

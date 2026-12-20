@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'birthday_screen.dart';
 import 'package:flutter/services.dart';
@@ -52,7 +53,8 @@ class AppShell extends StatefulWidget {
       return;
     }
     KHaptics.select();
-    final d = KMotion.of(context, KMotion.emphasized);
+    // A frequent action: quick (kit: scroll-to-top within 300 ms).
+    final d = KMotion.of(context, KMotion.standard);
     if (d == Duration.zero) {
       controller.jumpTo(0);
     } else {
@@ -792,6 +794,22 @@ class _FadeThroughTabsState extends State<_FadeThroughTabs>
 // folded into colour alpha (no Opacity layers), and the width is measured
 // once outside the animation, not re-laid out by a LayoutBuilder per frame.
 
+/// The dock on its own, for widget tests (text scale, layout, semantics).
+@visibleForTesting
+Widget debugShellDock({
+  required int currentIndex,
+  ValueChanged<int>? onTap,
+  bool compact = false,
+  VoidCallback? action,
+}) =>
+    _KDock(
+      currentIndex: currentIndex,
+      onTap: onTap ?? (_) {},
+      compact: compact,
+      onExpand: () {},
+      action: action,
+    );
+
 class _KDock extends StatelessWidget {
   const _KDock({
     required this.currentIndex,
@@ -824,6 +842,29 @@ class _KDock extends StatelessWidget {
   static const _actionGap = 10.0;
   static const _compactWidth = _iconSlot + _inset * 2 + 6;
 
+  /// Icon and name sit this far inside the open tab's pill when there is
+  /// room; on a tight island the padding gives way before the name does.
+  static const _labelPad = 6.0;
+
+  /// Space between a tab's icon and its name.
+  static const _labelGap = 8.0;
+
+  /// Icon slots never get narrower than the 48dp tap floor to make room
+  /// for a long name (unless the screen already made them narrower).
+  static const _minSlot = 48.0;
+
+  /// The name on the open tab's pill. The tab item and the layout's
+  /// measurement both read it, so they always agree.
+  static TextStyle labelStyle(Color color) => TextStyle(
+        fontFamily: KText.family,
+        color: color,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+      );
+
+  static double _glyphWidth(_NavItemData item) => item.kind == _NavKind.avatar ? 32 : 22;
+
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -833,6 +874,24 @@ class _KDock extends StatelessWidget {
     // so nothing reads through the gaps around the floating chrome.
     final screenW = MediaQuery.sizeOf(context).width;
     final hPad = screenW < 370 ? 12.0 : 20.0;
+    // Each tab's name measured once per build at the user's text size (and
+    // bold text setting, as Text applies it), never clamped. The layout
+    // widens the open pill to fit it, and drops the name to the icon alone
+    // only when even that can't fit: nothing is ever cut off.
+    final scaler = MediaQuery.textScalerOf(context);
+    final base = DefaultTextStyle.of(context).style.merge(labelStyle(KColor.textPrimary));
+    final style = MediaQuery.boldTextOf(context) ? base.merge(const TextStyle(fontWeight: FontWeight.bold)) : base;
+    final labels = <Size>[];
+    for (final item in _items) {
+      final tp = TextPainter(
+        text: TextSpan(text: item.label, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      labels.add(tp.size);
+      tp.dispose();
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -859,7 +918,7 @@ class _KDock extends StatelessWidget {
                   tween: Tween(end: action == null ? 0 : 1),
                   duration: dur,
                   curve: curve,
-                  builder: (context, act, _) => _frame(box.maxWidth, sel, shrink, act),
+                  builder: (context, act, _) => _frame(box.maxWidth, sel, shrink, act, labels),
                 ),
               ),
             ),
@@ -879,9 +938,19 @@ class _KDock extends StatelessWidget {
     return c * c * (3 - 2 * c);
   }
 
+  /// Icon slot width and the narrowest an icon slot may get for a long name,
+  /// for an island whose inside is [inner] wide.
+  static (double, double) _slots(double inner, int n) {
+    // Inactive icon slots leave the open tab's pill at least 100dp on
+    // compact (360dp) screens.
+    final slot = ((inner - 100.0) / (n - 1)).clamp(42.0, _iconSlot);
+    return (slot, math.min(slot, _minSlot));
+  }
+
   /// One frame of the bar for the eased values [sel] (fractional tab),
-  /// [shrink] (0 full, 1 compact) and [act] (0 no "+", 1 "+" shown).
-  Widget _frame(double maxW, double sel, double shrink, double act) {
+  /// [shrink] (0 full, 1 compact) and [act] (0 no "+", 1 "+" shown), with
+  /// each tab's measured name in [labels].
+  Widget _frame(double maxW, double sel, double shrink, double act, List<Size> labels) {
     final n = _items.length;
     final actionGap = maxW < 320 ? 8.0 : _actionGap;
     final full = maxW - act * (_height + actionGap);
@@ -894,11 +963,33 @@ class _KDock extends StatelessWidget {
     // shared between two neighbours while it slides.
     final f = [for (var i = 0; i < n; i++) (1 - (i - sel).abs()).clamp(0.0, 1.0)];
 
-    // Dynamically size inactive icon slots so the active tab's pill always has
-    // enough room (>=100dp) for its label on compact (360dp) screens without clipping.
-    final availForInactive = inner - 100.0;
-    final slotW = (availForInactive / (n - 1)).clamp(42.0, _iconSlot);
-    final selFull = inner - slotW * (n - 1);
+    // Whether each name fits on its pill, judged at rest with the "+" the
+    // bar is heading to (not mid-slide, so a name never flickers): the pill
+    // may grow until the other icons reach their tap floor, and the name's
+    // line must fit the pill's height.
+    final restInner = maxW - (action == null ? 0 : _height + actionGap) - _inset * 2;
+    final (_, restMin) = _slots(restInner, n);
+    final need = <double>[];
+    final fits = <bool>[];
+    for (var i = 0; i < n; i++) {
+      final glyph = _glyphWidth(_items[i]);
+      final content = glyph + _labelGap + labels[i].width;
+      final ok = content <= restInner - restMin * (n - 1) + 0.5 &&
+          labels[i].height <= _height - _inset * 2;
+      fits.add(ok);
+      need.add((ok ? content : glyph) + _labelPad * 2);
+    }
+
+    // The open pill takes what its name needs, never less than the usual
+    // share; the icon slots split the rest equally.
+    final (baseSlot, minSlot) = _slots(inner, n);
+    final baseSel = inner - baseSlot * (n - 1);
+    final maxSel = inner - minSlot * (n - 1);
+    var selFull = 0.0;
+    for (var i = 0; i < n; i++) {
+      selFull += need[i].clamp(baseSel, maxSel) * f[i];
+    }
+    final slotW = (inner - selFull) / (n - 1);
 
     final widths = <double>[];
     for (var i = 0; i < n; i++) {
@@ -982,7 +1073,10 @@ class _KDock extends StatelessWidget {
                               // The open tab stays; the others fade with
                               // the shrink, through their colour alpha.
                               fade: i == open ? 1 : iconsFade,
-                              labelReveal: _reveal(f[i], i == currentIndex) * (1 - shrink),
+                              labelReveal: fits[i] ? _reveal(f[i], i == currentIndex) * (1 - shrink) : 0,
+                              // A name too long for the pill at this text
+                              // size shows on a long press instead.
+                              nameOnLongPress: !fits[i],
                               onTap: () => onTap(i),
                             ),
                           ),
@@ -1068,6 +1162,7 @@ class _NavItem extends StatelessWidget {
     required this.fade,
     required this.labelReveal,
     required this.onTap,
+    this.nameOnLongPress = false,
   });
 
   final _NavItemData data;
@@ -1084,6 +1179,10 @@ class _NavItem extends StatelessWidget {
   final double labelReveal;
   final VoidCallback onTap;
 
+  /// The name doesn't fit the pill at the user's text size, so a long press
+  /// shows it in a tooltip, the way platform tab bars do at large sizes.
+  final bool nameOnLongPress;
+
   @override
   Widget build(BuildContext context) {
     final base = Color.lerp(KColor.textSecondary, KColor.onInk, openness)!;
@@ -1099,53 +1198,60 @@ class _NavItem extends StatelessWidget {
         ),
       _NavKind.icon => Icon(data.icon, color: color, size: 22),
     };
+    Widget item = Pressable(
+      scale: 0.92,
+      duration: const Duration(milliseconds: 70),
+      onTap: onTap,
+      // Mid-slide only: at rest the layout gives the name all the room it
+      // needs (or leaves it out), so nothing is ever clipped.
+      child: ClipRect(
+        child: OverflowBox(
+          maxWidth: double.infinity,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                glyph,
+                // The name unrolls from the icon as the tab opens: its
+                // width and alpha follow the same eased value.
+                if (labelReveal > 0.01)
+                  ClipRect(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: labelReveal,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: _KDock._labelGap),
+                        child: Text(
+                          data.label,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: _KDock.labelStyle(color.withValues(alpha: color.a * labelReveal)),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (nameOnLongPress) {
+      item = Tooltip(
+        message: data.label,
+        triggerMode: TooltipTriggerMode.longPress,
+        // The dock's haptics go through KHaptics only.
+        enableFeedback: false,
+        excludeFromSemantics: true,
+        child: item,
+      );
+    }
     return Semantics(
       button: true,
       selected: selected,
       label: data.label,
       excludeSemantics: true,
-      child: Pressable(
-        scale: 0.92,
-        duration: const Duration(milliseconds: 70),
-        onTap: onTap,
-        child: ClipRect(
-          child: OverflowBox(
-            maxWidth: double.infinity,
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  glyph,
-                  // The name unrolls from the icon as the tab opens: its
-                  // width and alpha follow the same eased value.
-                  if (labelReveal > 0.01)
-                    ClipRect(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: labelReveal,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Text(
-                            data.label,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontFamily: KText.family,
-                              color: color.withValues(alpha: color.a * labelReveal),
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      child: item,
     );
   }
 }

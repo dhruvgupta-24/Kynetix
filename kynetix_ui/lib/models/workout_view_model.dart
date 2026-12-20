@@ -95,17 +95,9 @@ class WorkoutDashboardViewModel {
       ),
     );
 
-    // Compute total PRs all-time
-    int totalPrs = 0;
-    for (final session in svc.sessions) {
-      for (final entry in session.entries) {
-        final top = entry.topProgressionSet ?? entry.topWorkingSet ?? entry.topSet;
-        if (top == null) continue;
-        if (svc.isPersonalRecord(top, entry.exercise.id, session.date)) {
-          totalPrs++;
-        }
-      }
-    }
+    // Total PRs all-time, in one pass over history (this rebuilds on every
+    // logged set while a workout runs).
+    final totalPrs = svc.countPersonalRecords();
 
     final weeklyHypertrophy = HypertrophyVolumeService.compute(
       sessions: svc.sessions.toList(),

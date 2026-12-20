@@ -662,21 +662,21 @@ class _ConnectChatGptScreenState extends State<ConnectChatGptScreen>
               'Free accounts aren\'t eligible for external app access. '
                   'If you have Go, Plus, or Pro, your ChatGPT usage covers Kyno.',
             ),
-            const _Hairline(indent: 36),
+            const KHairline(indent: 36),
             _infoRow(
               Icons.data_usage_rounded,
               'Your plan, your limits',
               'Kyno\'s AI requests count toward your ChatGPT usage, not a '
                   'Kynetix bill.',
             ),
-            const _Hairline(indent: 36),
+            const KHairline(indent: 36),
             _infoRow(
               Icons.swap_horiz_rounded,
               'Never stuck',
               'Hit a limit and Kyno switches to Kynetix servers until your '
                   'plan is back.',
             ),
-            const _Hairline(indent: 36),
+            const KHairline(indent: 36),
             _infoRow(
               Icons.lock_outline_rounded,
               'Private and reversible',
@@ -1009,7 +1009,7 @@ class _ConnectChatGptScreenState extends State<ConnectChatGptScreen>
           children: [
             _detailRow('Status', viaPlan ? 'Using ChatGPT plan' : 'Connected'),
             if (model != null && model.isNotEmpty) ...[
-              const _Hairline(vertical: KSpacing.md),
+              const Padding(padding: EdgeInsets.symmetric(vertical: KSpacing.md), child: KHairline()),
               _detailRow('Model', model),
             ],
           ],
@@ -1085,11 +1085,11 @@ class _ConnectChatGptScreenState extends State<ConnectChatGptScreen>
           children: [
             _detailRow('Status', plan ? 'Using ChatGPT plan' : 'Connected'),
             if (model != null && model.isNotEmpty) ...[
-              const _Hairline(vertical: KSpacing.md),
+              const Padding(padding: EdgeInsets.symmetric(vertical: KSpacing.md), child: KHairline()),
               _detailRow('Model', model),
             ],
             if (since != null) ...[
-              const _Hairline(vertical: KSpacing.md),
+              const Padding(padding: EdgeInsets.symmetric(vertical: KSpacing.md), child: KHairline()),
               _detailRow('Connected', since),
             ],
           ],
@@ -1463,29 +1463,6 @@ class _PulseDotState extends State<_PulseDot>
             },
           ),
         ),
-      ),
-    );
-  }
-}
-
-// ─── Hairline ─────────────────────────────────────────────────────────────────
-
-class _Hairline extends StatelessWidget {
-  const _Hairline({this.indent = 0, this.vertical = 0});
-  final double indent;
-  final double vertical;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsetsDirectional.only(
-        start: indent,
-        top: vertical,
-        bottom: vertical,
-      ),
-      child: Container(
-        height: 1,
-        color: KColor.fg.withValues(alpha: KColor.isDark ? 0.07 : 0.08),
       ),
     );
   }

@@ -713,6 +713,13 @@ class PersistenceService {
     final key = _currentDayLogsKey();
     final snapshot = Map<String, DayLog>.of(dayLogStore);
 
+    // Signed out (no account): an empty store must never be written over the
+    // device-wide pre-login logs, which belong to their legacy owner. A late
+    // save after sign out would otherwise blank them.
+    if (key == _kDayLogs && snapshot.values.every((d) => d.isEmpty)) {
+      return Future<void>.value();
+    }
+
     final queued = _queuedWrite;
     if (queued != null && queued.key == key) {
       queued.snapshot = snapshot;

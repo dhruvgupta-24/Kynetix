@@ -146,7 +146,7 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
       builder: (context) => _confirmDialog(
         context: context,
         title: 'Remove custom food?',
-        message: 'Your numbers for "${override.canonicalMeal}" will be removed, and Kyno goes back to its own estimate.',
+        message: 'Your numbers for "${override.canonicalMeal}" will be removed. Next time you log it, you get the usual numbers.',
         confirmLabel: 'Remove',
       ),
     );
@@ -536,9 +536,9 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
         child: Column(
           children: [
             _buildStatRow(Icons.receipt_long_outlined, KColor.textSecondary, 'Total meals tracked', '${EatingPatternService.instance.totalMealsTracked}'),
-            const _Hairline(),
+            const KHairline(),
             _buildStatRow(Icons.rice_bowl_outlined, KColor.textSecondary, 'Common meal base', EatingPatternService.instance.dominantPrimaryFood),
-            const _Hairline(),
+            const KHairline(),
             _buildStatRow(Icons.straighten_outlined, KColor.textSecondary, 'Average portion size', '${EatingPatternService.instance.avgPrimaryPortionPerLog.toStringAsFixed(1)} units'),
           ],
         ),
@@ -894,15 +894,6 @@ class _MetricBlock extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _Hairline extends StatelessWidget {
-  const _Hairline();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(height: 1, color: KColor.isDark ? KColor.fg.withValues(alpha: 0.07) : KColor.divider);
   }
 }
 

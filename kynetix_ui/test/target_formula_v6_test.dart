@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:kynetix/models/user_profile.dart';
 import 'package:kynetix/services/nutrition_target_engine.dart';
+import 'package:kynetix/services/workout_service.dart';
 
 /// The calorie and protein rules, checked against their intent.
 void main() {
@@ -26,11 +27,34 @@ void main() {
       );
 
   test('the weekly average of training and rest days equals the goal intake', () {
+    // Weighted the way days are labelled: by the weekly split (the 6-day
+    // default here), whatever number of days the person said they train.
+    var labelled = 0;
+    for (var w = DateTime.monday; w <= DateTime.sunday; w++) {
+      final d = WorkoutService.instance.split.dayFor(w);
+      if (d != null && !d.isRestDay) labelled++;
+    }
+    expect(labelled, 6);
     for (final days in [2, 3, 4, 5, 6]) {
       for (final goal in [kLeanBulk, kBulk, kRecomposition, kMaintenance]) {
         final plan = engine.weeklyPlan(p(goal: goal, minDays: days, maxDays: days));
-        final weekly = (plan.trainingDayCalories * days + plan.restDayCalories * (7 - days)) / 7;
+        final weekly = (plan.trainingDayCalories * labelled + plan.restDayCalories * (7 - labelled)) / 7;
         expect(weekly, closeTo(plan.avgDailyCalories, 0.6), reason: '$goal @ $days days');
+      }
+    }
+  });
+
+  test('said 3 days, default 6-day split: a labelled week still averages the goal', () {
+    for (final goal in [kFatLoss, kRecomposition, kMaintenance, kLeanBulk, kBulk]) {
+      for (final days in [2, 3, 4]) {
+        final plan = engine.weeklyPlan(p(goal: goal, minDays: days, maxDays: days));
+        var week = 0.0;
+        for (var w = DateTime.monday; w <= DateTime.sunday; w++) {
+          final d = WorkoutService.instance.split.dayFor(w);
+          week += (d != null && !d.isRestDay) ? plan.trainingDayCalories : plan.restDayCalories;
+        }
+        expect(week / 7, closeTo(plan.avgDailyCalories, 0.6), reason: '$goal, said $days days');
+        expect(plan.trainingDayCalories, greaterThanOrEqualTo(plan.restDayCalories), reason: '$goal, said $days days');
       }
     }
   });

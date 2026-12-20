@@ -1,8 +1,6 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_split.dart';
-import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';

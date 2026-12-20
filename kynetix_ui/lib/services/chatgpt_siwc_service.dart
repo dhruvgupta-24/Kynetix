@@ -26,6 +26,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/supabase_client.dart';
 import 'chatgpt_siwc_protocol.dart';
+import 'internal/net_timeouts.dart';
 
 enum SiwcPhase { waitingForBrowser, connecting }
 
@@ -422,7 +423,7 @@ class ChatGptSiwcFlow {
           'nonce': attempt.nonce,
           'ext_agent_host_id': attempt.extAgentHostId,
         },
-      );
+      ).within(NetTimeouts.edge, 'ChatGPT link');
       final data = res.data is Map
           ? Map<String, dynamic>.from(res.data as Map)
           : <String, dynamic>{};

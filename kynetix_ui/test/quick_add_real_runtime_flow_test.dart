@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:kynetix/models/day_log.dart';
-import 'package:kynetix/models/nutrition_result.dart';
 import 'package:kynetix/services/user_nutrition_memory.dart';
 import 'package:kynetix/services/meal_memory.dart';
 import 'package:kynetix/services/quick_add_service.dart';
@@ -116,8 +115,18 @@ void main() {
 ===============================================================
 ''');
 
-    // Assert zero divergence across Detail Sheet, Edit Screen, and Post-Calculate result
+    // Assert zero divergence across Detail Sheet and Edit Screen: the edit
+    // screen's Calculate rebuilds the meal from these rows (it does not
+    // re-estimate a saved quick add), so the totals must be identical.
     expect(detailSheetCals, equals(editScreenCal), reason: 'Detail sheet and Edit screen running totals must match');
-    expect(detailSheetCals, equals(entryAfterCalculate.result.calories.mid), reason: 'Detail sheet and post-calculate result must match');
+    expect(detailSheetCals, equals(328.0));
+
+    // Re-estimating the same text from scratch is a separate path (no
+    // compiled-in template answers it any more): it uses the person's own
+    // egg white numbers, is deterministic, and stays in a sane range.
+    final again = await NutritionPipeline.instance.estimateMeal(mealName);
+    expect(again.calories.mid, equals(entryAfterCalculate.result.calories.mid));
+    expect(entryAfterCalculate.result.items.any((i) => i.name.contains('egg') && (i.calories.mid - 68).abs() < 0.5), isTrue);
+    expect(entryAfterCalculate.result.calories.mid, inInclusiveRange(250, 400));
   });
 }

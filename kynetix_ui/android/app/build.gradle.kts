@@ -11,10 +11,13 @@ plugins {
 // ── Store (Play upload) signing ────────────────────────────────────────────
 // App bundles (`flutter build appbundle`, the only thing Play takes) are
 // always signed with the upload key, and the build fails without it, so a
-// debug-signed bundle can never reach Play. APKs keep the debug key unless
-// asked, so a sideloaded `flutter build apk` still installs over a dev
-// install on a phone without an uninstall (which would wipe local data):
-//   flutter build apk --release --android-project-arg=kynetixStoreRelease=true
+// debug-signed bundle can never reach Play. Release APKs are ALSO signed with
+// the upload key whenever android/key.properties exists (on the release PC
+// that is always); only a machine without key.properties falls back to the
+// debug key. There is no flag that switches this (an older
+// `kynetixStoreRelease` flag is not read). A Play-installed app is signed by
+// Google's app signing key, so nothing built here installs over it: use the
+// side-by-side QA copy below instead (never uninstall, it wipes local data).
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) load(FileInputStream(keystorePropertiesFile))
@@ -52,6 +55,18 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Kynetix"
+
+        // Side-by-side QA copy, for testing on a phone that runs the Play
+        // build without touching it or its data:
+        //   flutter build apk --release --android-project-arg=kynetixQa=true
+        // Package com.kynetix.app.qa, its own storage, labelled "Kynetix QA".
+        // Google sign-in and Health Connect are tied to the real package, so
+        // test with email sign in.
+        if (project.hasProperty("kynetixQa")) {
+            applicationIdSuffix = ".qa"
+            manifestPlaceholders["appLabel"] = "Kynetix QA"
+        }
     }
 
     signingConfigs {

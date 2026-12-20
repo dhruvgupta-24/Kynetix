@@ -21,6 +21,9 @@ import '../services/eating_pattern_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../data/indian_curry_table.dart';
 import 'accompaniment_portion_resolver.dart';
+import 'user_curry_density.dart';
+import 'curry_portion_learner.dart';
+import 'shared_food_service.dart';
 import '../models/user_profile.dart';
 import 'profile_service.dart';
 
@@ -52,10 +55,19 @@ void _debugLog(String? message, {int? wrapWidth}) {
 //  4. MealMemory.lookupRecurring()
 //     Previously AI-estimated meals that were confirmed / cached.
 //
-//  5. AI estimation (OpenRouter / DeepSeek)
+//  5. Curated knowledge: the Indian curry table, global defaults, the
+//     food library.
+//
+//  6. The global food list (SharedFoodService)
+//     Numbers for exactly this single food as the first person to log it
+//     logged them (an edit never changes a food on the list). No
+//     identities, and macros only: suggestions never come from other
+//     people.
+//
+//  7. AI estimation (OpenRouter / DeepSeek)
 //     Full AI call. Result is guardrail-corrected then cached.
 //
-//  6. Local fallback
+//  8. Local fallback
 //     Mock engine + guardrails when AI is unavailable.
 
 class NutritionPipeline {
@@ -115,6 +127,9 @@ class NutritionPipeline {
     bool localHybridUsed = false;
     
     final needsEstimation = <ParsedFoodItem>[];
+    // Foods nobody on this phone knows: asked of the shared pool (one call
+    // for the whole meal) before AI.
+    final needsShared = <ParsedFoodItem>[];
 
     final matchesUsed = <String>[];
     final priorityLevels = <String>{};
@@ -123,9 +138,19 @@ class NutritionPipeline {
     // Names whose values the person set themselves (their override, their
     // saved food, a scanned pack): the portion resolver leaves these alone.
     final pinned = <String>{};
+    // Curries the person saved their own recipe for: their macros per gram,
+    // sized by this meal's roti and rice like any other curry.
+    final userDishes = <String, CurryDish>{};
+    final userExact = <String>{};
+
+    // Foods priced after the lookup loop (shared numbers, AI) go back to the
+    // place they were typed, so the rows read in the order of the meal.
+    final typedIndex = Map<ParsedFoodItem, int>.identity();
+    final laterItems = <int, NutritionItem>{};
 
     // ── 2. ITEM-LEVEL MEMORY LOOKUP ─────────────────────────────────────────
-    for (final parsed in parsedItems) {
+    for (var pi = 0; pi < parsedItems.length; pi++) {
+      final parsed = parsedItems[pi];
       // Normalize quantity and unit to base units (g, ml, or count).
       // This ensures 0.15 kg == 150 g when matching saved memories.
       final normParsed = _normalizeParsed(parsed);
@@ -149,6 +174,17 @@ class NutritionPipeline {
       // Source: stores PER-UNIT-1 values. MUST scale by normParsed.quantity.
       // Hard blocks AI when matched. Unit-category guard applied.
       _debugLog('[Pipeline]   [1/5] Checking UserNutritionMemory...');
+      // A curry with the person's own numbers: keep their recipe, but let the
+      // resolver size the amount by the carbs and eater type (a saved dal
+      // must not log the same grams with 2 roti as with 2 roti and rice).
+      final userDish = UserCurryDensity.dishFor(name);
+      if (userDish != null) {
+        finalItems.add(_userCurryItem(normParsed, name, userDish, userExact));
+        userDishes[name.toLowerCase().trim()] = userDish;
+        matchesUsed.add('user_override: $name');
+        priorityLevels.add('User Memory');
+        continue;
+      }
       final userOverride = UserNutritionMemory.instance.lookup(name);
       if (userOverride != null) {
         final storedUnit = UserNutritionMemory.instance.storedUnit(name);
@@ -182,6 +218,7 @@ class NutritionPipeline {
           finalItems.add(candidate);
           pinned.add(candidate.name.toLowerCase().trim());
           matchesUsed.add('personal_exact: $itemStr');
+          matchesUsed.add('$ownMatchPrefix${candidate.name}');
           priorityLevels.add('Saved Meal');
           continue;
         }
@@ -194,6 +231,7 @@ class NutritionPipeline {
           finalItems.add(candidate);
           pinned.add(candidate.name.toLowerCase().trim());
           matchesUsed.add('personal_template: $itemStr');
+          matchesUsed.add('$ownMatchPrefix${candidate.name}');
           priorityLevels.add('Saved Meal');
           continue;
         }
@@ -212,6 +250,7 @@ class NutritionPipeline {
           final isBoot = MealMemory.instance.allKnownFoods.containsKey(name) &&
                          !UserNutritionMemory.instance.allOverrides.any((o) => o.canonicalMeal == name);
           priorityLevels.add(isBoot ? 'Branded Food' : 'User Memory');
+          if (!isBoot) matchesUsed.add('$ownMatchPrefix${candidate.name}');
           continue;
         }
       }
@@ -222,6 +261,7 @@ class NutritionPipeline {
           _debugLog('[Pipeline]     ✅ Match in MealMemory (recurring cache): ${candidate.calories.mid.toStringAsFixed(1)} kcal, ${candidate.protein.mid.toStringAsFixed(1)}g protein, AI BLOCKED');
           finalItems.add(candidate);
           matchesUsed.add('recurring_memory: $itemStr');
+          matchesUsed.add('$ownMatchPrefix${candidate.name}');
           priorityLevels.add('User Memory');
           continue;
         }
@@ -273,8 +313,27 @@ class NutritionPipeline {
       _debugLog('[Pipeline]     No match in Food Library');
 
       // ── AI ESTIMATE ESCALATION GATED ─────────────────────────────────────────────
-      _debugLog('[Pipeline]   [5/5] All memory and database lookups failed for "$name". Escalation to AI/estimation required.');
-      needsEstimation.add(normParsed);
+      _debugLog('[Pipeline]   [5/5] All memory and database lookups failed for "$name". Trying shared food numbers, then AI.');
+      typedIndex[normParsed] = pi;
+      needsShared.add(normParsed);
+    }
+
+    // ── THE GLOBAL FOOD LIST ─────────────────────────────────────────────────
+    // Foods other people logged first (numbers per unit, on the server).
+    // Only macros: the person's suggestions stay their own.
+    if (needsShared.isNotEmpty) {
+      await SharedFoodService.instance.prefetch(needsShared.map((p) => p.normalizedName));
+      for (final p in needsShared) {
+        final item = _sharedItem(p, userDishes);
+        if (item != null) {
+          _debugLog('[Pipeline] ✅ Shared food numbers for "${p.normalizedName}": ${item.calories.mid.toStringAsFixed(1)} kcal, AI BLOCKED');
+          laterItems[typedIndex[p]!] = item;
+          matchesUsed.add('$sharedMatchPrefix${p.normalizedName}');
+          priorityLevels.add('Shared Food');
+        } else {
+          needsEstimation.add(p);
+        }
+      }
     }
 
     // ── 3. AI / MOCK ESTIMATION PER ATOMIC ITEM ──────────────────────────────
@@ -294,7 +353,7 @@ class NutritionPipeline {
       if (fromPhoto != null) {
         // Kyno already saw this food on the plate: no second AI call.
         _debugLog('[Pipeline] 📷 Photo estimate for "$itemStr"');
-        finalItems.add(fromPhoto);
+        laterItems[typedIndex[parsed]!] = fromPhoto;
         aiUsed = true;
         matchesUsed.add('photo_estimate: $itemStr');
         priorityLevels.add('AI Estimate');
@@ -303,7 +362,7 @@ class NutritionPipeline {
         _debugLog('[Pipeline] ✅ LOCAL FINALIZED for "$itemStr"');
         final localResult = _finalizeLocal(itemStr, localAnalysis, classification: classification, fallbackReason: 'Local passed');
         final item = _pullBestItem(localResult, parsed);
-        finalItems.add(item);
+        laterItems[typedIndex[parsed]!] = item;
         localHybridUsed = true;
         matchesUsed.add('local_fallback: $itemStr');
         priorityLevels.add('AI Estimate');
@@ -329,7 +388,7 @@ class NutritionPipeline {
             // not shrink it a second time.
             final pulled = _pullBestItem(_onlyAskedItem(aiResult, parsed, parsedItems), parsed);
             final item = parsedItems.length > 1 ? pulled.withScalar(1.0) : pulled;
-            finalItems.add(item);
+            laterItems[typedIndex[parsed]!] = item;
             aiUsed = true;
             matchesUsed.add('ai_estimate: $itemStr');
             priorityLevels.add('AI Estimate');
@@ -339,8 +398,10 @@ class NutritionPipeline {
           } catch (e) {
             _debugLog('[Pipeline] ❌ AI failed for item "$itemStr": $e');
             final localResult = _finalizeLocal(itemStr, localAnalysis, classification: classification, fallbackReason: 'AI escalation required; AI failed for item');
-            final item = _pullBestItem(localResult, parsed);
-            finalItems.add(item);
+            // Kyno could not be reached: a rough guess, kept off the global
+            // food list unless the person changes it.
+            final item = _pullBestItem(localResult, parsed).markedOfflineGuess();
+            laterItems[typedIndex[parsed]!] = item;
             localHybridUsed = true;
             matchesUsed.add('local_fallback: $itemStr');
             priorityLevels.add('AI Estimate');
@@ -348,8 +409,8 @@ class NutritionPipeline {
           }
         } else {
           final localResult = _finalizeLocal(itemStr, localAnalysis, classification: classification, fallbackReason: 'AI escalation required; No AI key');
-          final item = _pullBestItem(localResult, parsed);
-          finalItems.add(item);
+          final item = _pullBestItem(localResult, parsed).markedOfflineGuess();
+          laterItems[typedIndex[parsed]!] = item;
           localHybridUsed = true;
           matchesUsed.add('local_fallback: $itemStr');
           priorityLevels.add('AI Estimate');
@@ -360,12 +421,38 @@ class NutritionPipeline {
 
     // Size dal / sabzi / chole by the roti and rice they were eaten with, then
     // apply eating pattern scalars and Portion Anchor meal-level adjustments.
+    // Every typed food gave exactly one row: those priced in the loop are in
+    // order already; slot the later ones back where they were typed.
+    if (laterItems.isNotEmpty) {
+      final inLoop = finalItems;
+      var next = 0;
+      finalItems = [
+        for (var i = 0; i < parsedItems.length; i++)
+          if (laterItems[i] case final later?) later
+          else if (next < inLoop.length) inLoop[next++],
+        // Defensive: anything left over keeps its place at the end.
+        ...inLoop.skip(next),
+      ];
+    }
+
     finalItems = AccompanimentPortionResolver.resolve(
       finalItems,
       anchor: ProfileService.instance.activePortionAnchor,
       pinned: pinned,
+      userDishes: userDishes,
+      userExact: userExact,
+      familyScale: CurryPortionLearner.instance.scales,
     );
-    finalItems = _withMicros(_applyMealLevelPortionAnchorPass(finalItems));
+    // Foods the eating-style pass resized to this person's habits: their
+    // numbers per unit are personal, so they never define a shared food.
+    final beforeStyle = finalItems;
+    finalItems = _applyMealLevelPortionAnchorPass(finalItems);
+    for (var i = 0; i < finalItems.length && i < beforeStyle.length; i++) {
+      if ((finalItems[i].calories.mid - beforeStyle[i].calories.mid).abs() > 0.5) {
+        matchesUsed.add('$styledMatchPrefix${finalItems[i].name}');
+      }
+    }
+    finalItems = _withMicros(finalItems);
 
     // ── 4. AGGREGATION ───────────────────────────────────────────────────────
     double? carbMin, carbMax, fatMin, fatMax, fibMin, fibMax, sugMin, sugMax, satMin, satMax, sodMin, sodMax;
@@ -401,7 +488,9 @@ class NutritionPipeline {
       }
     }
 
-    String source = 'user_override';
+    // Numbers from the food library, curry table or global defaults are not
+    // the person's own: only a match in their memory is 'user_override'.
+    String source = 'local_library';
     if (aiUsed) {
       source = 'ai';
     } else if (localHybridUsed) {
@@ -415,8 +504,12 @@ class NutritionPipeline {
         source = 'memory_exact';
       } else if (matchesUsed.any((m) => m.startsWith('recurring_memory:'))) {
         source = 'cache';
-      } else if (matchesUsed.any((m) => m.startsWith('user_override:'))) {
+      } else if (matchesUsed.any((m) => m.startsWith('user_override:') || m.startsWith('linked_barcode:'))) {
+        // Their corrected numbers, or a pack they scanned and linked.
         source = 'user_override';
+      } else if (matchesUsed.any((m) => m.startsWith(sharedMatchPrefix))) {
+        // Numbers other people saved for these foods.
+        source = 'shared';
       }
     }
 
@@ -445,6 +538,8 @@ class NutritionPipeline {
       memoryPriorityLevel = 'Saved Meal';
     } else if (priorityLevels.contains('Branded Food')) {
       memoryPriorityLevel = 'Branded Food';
+    } else if (priorityLevels.contains('Shared Food')) {
+      memoryPriorityLevel = 'Shared Food';
     }
 
     final audit = EstimationAudit(
@@ -758,14 +853,136 @@ class NutritionPipeline {
       quantity: parsed.quantity,
       unit: parsed.unit,
       estimated: true,
-      mode: EstimationMode.contextualIntake,
+      mode: EstimationMode.directQuantity,
       calories: const NutrientRange(min: 0, max: 0),
       protein: const NutrientRange(min: 0, max: 0),
     );
-    final grams = AccompanimentPortionResolver.explicitGramsOf(asTyped) ??
+    final typedGrams = AccompanimentPortionResolver.explicitGramsOf(asTyped);
+    final grams = typedGrams ??
         AccompanimentPortionResolver.katoriGrams * (parsed.quantity > 0 ? parsed.quantity : 1);
+    // A typed amount ("1 katori dal", "150 g rajma") is direct quantity, so
+    // the resolver logs exactly that; a bare name is sized by the carbs.
     return AccompanimentPortionResolver.itemFor(dish, grams,
-        name: parsed.normalizedName, quantity: parsed.quantity, unit: parsed.unit);
+        name: parsed.normalizedName,
+        mode: typedGrams != null ? EstimationMode.directQuantity : EstimationMode.contextualIntake,
+        keepMode: typedGrams != null,
+        quantity: parsed.quantity,
+        unit: parsed.unit);
+  }
+
+  /// A curry the person saved their own numbers for. When the amount they
+  /// typed is in the unit they saved ("butter chicken", "0.5 butter
+  /// chicken" for a per-serving number) the item is exactly their number
+  /// times the amount, recorded in [userExact] so the resolver keeps it when
+  /// no roti or rice is eaten. Otherwise it is their recipe at the typed
+  /// amount (or one katori), sized by the resolver like any curry.
+  NutritionItem _userCurryItem(ParsedFoodItem parsed, String name, CurryDish dish, Set<String> userExact) {
+    final storedUnit = UserNutritionMemory.instance.storedUnit(name);
+    final override = UserNutritionMemory.instance.lookup(name);
+    if (override != null &&
+        (storedUnit == null || UnitNormalizer.sameCategory(storedUnit, parsed.unit))) {
+      final exact = _itemFromPerUnitMemory(parsed, override);
+      if (_isSane(exact, name)) {
+        userExact.add(name.toLowerCase().trim());
+        return exact;
+      }
+    }
+    return _curryPlaceholder(parsed, dish);
+  }
+
+  /// Marks a food priced from shared food numbers in
+  /// [EstimationAudit.memoryMatchUsed] (see [usedSharedNumbers]).
+  static const sharedMatchPrefix = 'shared: ';
+
+  /// Whether [itemName] in [result] was priced from numbers other people
+  /// saved (the edit screen labels those rows).
+  static bool usedSharedNumbers(NutritionResult result, String itemName) {
+    final used = result.estimationAudit?.memoryMatchUsed;
+    if (used == null || used.isEmpty) return false;
+    return used.split('; ').contains('$sharedMatchPrefix$itemName');
+  }
+
+  /// Marks a food resized by the eating-style pass to this person's habits
+  /// in [EstimationAudit.memoryMatchUsed] (see [usedStyleScaling]).
+  static const styledMatchPrefix = 'styled: ';
+
+  /// Whether [itemName] in [result] was resized to the person's own eating
+  /// style: its numbers per unit are personal (never put on the shared list).
+  static bool usedStyleScaling(NutritionResult result, String itemName) {
+    final used = result.estimationAudit?.memoryMatchUsed;
+    if (used == null || used.isEmpty) return false;
+    return used.split('; ').contains('$styledMatchPrefix$itemName');
+  }
+
+  /// Marks a food priced from the person's own earlier logs (this phone's
+  /// memory of meals still in their log) in [EstimationAudit.memoryMatchUsed].
+  static const ownMatchPrefix = 'own: ';
+
+  /// Whether [itemName] in [result] was priced from the person's own earlier
+  /// logs (the edit screen labels those rows as theirs).
+  static bool usedOwnNumbers(NutritionResult result, String itemName) {
+    final used = result.estimationAudit?.memoryMatchUsed;
+    if (used == null || used.isEmpty) return false;
+    return used.split('; ').contains('$ownMatchPrefix$itemName');
+  }
+
+  /// The numbers other people saved for exactly this food
+  /// ([SharedFoodService], read from its cache), at the amount typed, or
+  /// null when nobody saved it in a unit that fits. A curry becomes a recipe
+  /// (macros per 100 g, recorded in [dishes]) sized by the meal's roti and
+  /// rice and the person's eater type, like any other curry.
+  NutritionItem? _sharedItem(ParsedFoodItem parsed, Map<String, CurryDish> dishes) {
+    final name = parsed.normalizedName;
+    if (UserCurryDensity.isCurry(name)) {
+      // A curry's numbers in any curry measure (grams, a katori, a serving)
+      // become its recipe, so "1 katori" and a bare name both work from a
+      // per-serving number: most accounts first, grams on a tie.
+      SharedFood? recipe;
+      for (final f in SharedFoodService.instance.foodsFor(name)) {
+        if (AccompanimentPortionResolver.gramsPerUnit(f.unit) == null) continue;
+        if (recipe == null ||
+            f.contributors > recipe.contributors ||
+            (f.contributors == recipe.contributors && f.unit == 'g')) {
+          recipe = f;
+        }
+      }
+      final dish = recipe == null
+          ? null
+          : AccompanimentPortionResolver.dishFromPerUnit(
+              name: name,
+              unit: recipe.unit,
+              kcalPerUnit: recipe.kcal,
+              proteinPerUnit: recipe.protein,
+              carbsPerUnit: recipe.carbs,
+              fatPerUnit: recipe.fat,
+              fiberPerUnit: recipe.fiber,
+            );
+      if (dish != null) {
+        dishes[name.toLowerCase().trim()] = dish;
+        return _curryPlaceholder(parsed, dish);
+      }
+    }
+    final f = SharedFoodService.instance.lookup(name, parsed.unit);
+    if (f == null) return null;
+    final q = parsed.quantity > 0 ? parsed.quantity : 1.0;
+    final kcal = f.kcal * q;
+    final pro = f.protein * q;
+    NutrientRange exact(double v) => NutrientRange(min: v, max: v);
+    final item = NutritionItem(
+      name: name,
+      quantity: parsed.quantity,
+      unit: parsed.unit,
+      estimated: false,
+      mode: EstimationMode.directQuantity,
+      calories: exact(kcal),
+      protein: exact(pro),
+      carbohydrates: f.carbs != null ? exact(f.carbs! * q) : NutritionResult.estimateCarbsLocally(kcal, pro, name),
+      fat: f.fat != null ? exact(f.fat! * q) : NutritionResult.estimateFatLocally(kcal, pro, name),
+      fiber: f.fiber != null ? exact(f.fiber! * q) : NutritionResult.estimateFiberLocally(kcal, name),
+      // Already the amount eaten: the eating-style pass must not shrink it.
+      eatingPatternScalarApplied: true,
+    );
+    return _isSane(item, name) ? item : null;
   }
 
   NutritionItem _pullBestItem(NutritionResult result, ParsedFoodItem parsed) {
@@ -995,153 +1212,6 @@ class NutritionPipeline {
       mealQualityExplanation: NutritionResult.getLocalQualityExplanation(score, ''),
       mealQualityPositive: NutritionResult.getLocalQualityPositive(score, ''),
       mealQualityImprovement: NutritionResult.getLocalQualityImprovement(score, ''),
-    );
-  }
-
-  /// Synchronous memory evaluation. Useful for UI elements that need memory numbers instantly 
-  /// without risking an async OpenRouter AI API call.
-  NutritionResult? fastMemoryLookupSync(String rawInput) {
-    final trimmed = rawInput.trim();
-    if (trimmed.isEmpty) return null;
-
-    final linked = FoodLinkService.instance.resolveMeal(trimmed);
-    if (linked != null) return linked;
-
-    final parsedItems = ItemParser.parse(trimmed);
-    var finalItems = <NutritionItem>[];
-    final pinned = <String>{};
-
-    for (final parsed in parsedItems) {
-      final normParsed = _normalizeParsed(parsed);
-      final name = normParsed.normalizedName;
-      final itemStr = _constructItemString(normParsed);
-
-      final linkedItem = FoodLinkService.instance
-          .resolveItem(name, normParsed.quantity, normParsed.unit);
-      if (linkedItem != null) { finalItems.add(linkedItem); pinned.add(linkedItem.name.toLowerCase().trim()); continue; }
-
-      final userOverride = UserNutritionMemory.instance.lookup(name);
-      if (userOverride != null) {
-        final storedUnit = UserNutritionMemory.instance.storedUnit(name);
-        if (storedUnit != null &&
-            !UnitNormalizer.sameCategory(storedUnit, normParsed.unit)) {
-          _debugLog('[Pipeline Sync] ⚠️  unit mismatch: stored=$storedUnit '
-              'input=${normParsed.unit} for "$name", skipping user memory');
-        } else {
-          final candidate = _itemFromPerUnitMemory(normParsed, userOverride);
-          if (_isSane(candidate, name)) { finalItems.add(candidate); pinned.add(candidate.name.toLowerCase().trim()); continue; }
-        }
-      }
-
-      final personalExact = PersonalNutritionMemory.instance.lookupExact(itemStr);
-      if (personalExact != null) {
-        final candidate = _itemFromPortionMemory(normParsed, personalExact);
-        if (_isSane(candidate, name)) { finalItems.add(candidate); pinned.add(candidate.name.toLowerCase().trim()); continue; }
-      }
-
-      final personalTemplate = PersonalNutritionMemory.instance.lookupTemplate(itemStr);
-      if (personalTemplate != null) {
-        final candidate = _itemFromPortionMemory(normParsed, personalTemplate);
-        if (_isSane(candidate, name)) { finalItems.add(candidate); pinned.add(candidate.name.toLowerCase().trim()); continue; }
-      }
-
-      final exactKnown = MealMemory.instance.lookupExactKnownFood(itemStr);
-      if (exactKnown != null) {
-        final candidate = _itemFromPortionMemory(normParsed, exactKnown);
-        if (_isSane(candidate, name)) { finalItems.add(candidate); continue; }
-      }
-
-      final cached = MealMemory.instance.lookupRecurring(itemStr);
-      if (cached != null) {
-        final candidate = _itemFromPortionMemory(normParsed, cached);
-        if (_isSane(candidate, name)) { finalItems.add(candidate); continue; }
-      }
-
-      final curry = IndianCurryTable.match(name);
-      if (curry != null) { finalItems.add(_curryPlaceholder(normParsed, curry)); continue; }
-
-      final localAnalysis = analyzeLocalEstimation(itemStr);
-      if (localAnalysis.coverageConfidence >= 0.9 && localAnalysis.estimation.items.isNotEmpty) {
-        final localResult = NutritionResult.fromEstimationResult(localAnalysis.estimation, itemStr)
-            .copyWith(source: 'local_hybrid');
-        final candidate = _pullBestItem(localResult, normParsed);
-        if (_isSane(candidate, name)) {
-          finalItems.add(candidate.withScalar(1.0));
-          continue;
-        }
-      }
-
-      return null; // Atomic item missed memory, requires AI -> fail sync lookup
-    }
-
-    finalItems = AccompanimentPortionResolver.resolve(
-      finalItems,
-      anchor: ProfileService.instance.activePortionAnchor,
-      pinned: pinned,
-    );
-    finalItems = _withMicros(_applyMealLevelPortionAnchorPass(finalItems));
-
-    double sumCalMin = 0, sumCalMax = 0, sumProMin = 0, sumProMax = 0;
-    double? carbMin, carbMax, fatMin, fatMax, fibMin, fibMax, sugMin, sugMax, satMin, satMax, sodMin, sodMax;
-    for (final item in finalItems) {
-      sumCalMin += item.calories.min; sumCalMax += item.calories.max;
-      sumProMin += item.protein.min; sumProMax += item.protein.max;
-      if (item.carbohydrates != null) {
-        carbMin = (carbMin ?? 0) + item.carbohydrates!.min;
-        carbMax = (carbMax ?? 0) + item.carbohydrates!.max;
-      }
-      if (item.fat != null) {
-        fatMin = (fatMin ?? 0) + item.fat!.min;
-        fatMax = (fatMax ?? 0) + item.fat!.max;
-      }
-      if (item.fiber != null) {
-        fibMin = (fibMin ?? 0) + item.fiber!.min;
-        fibMax = (fibMax ?? 0) + item.fiber!.max;
-      }
-      if (item.sugar != null) {
-        sugMin = (sugMin ?? 0) + item.sugar!.min;
-        sugMax = (sugMax ?? 0) + item.sugar!.max;
-      }
-      if (item.saturatedFat != null) {
-        satMin = (satMin ?? 0) + item.saturatedFat!.min;
-        satMax = (satMax ?? 0) + item.saturatedFat!.max;
-      }
-      if (item.sodium != null) {
-        sodMin = (sodMin ?? 0) + item.sodium!.min;
-        sodMax = (sodMax ?? 0) + item.sodium!.max;
-      }
-    }
-
-    final midCal = (sumCalMin + sumCalMax) / 2;
-    final midPro = (sumProMin + sumProMax) / 2;
-    final quality = NutritionResult.assessItems(
-      midCal,
-      midPro,
-      trimmed,
-      finalItems,
-      fat: fatMin != null && fatMax != null ? (fatMin + fatMax) / 2 : null,
-      fiber: fibMin != null && fibMax != null ? (fibMin + fibMax) / 2 : null,
-    );
-
-    return NutritionResult(
-      canonicalMeal: trimmed,
-      items: finalItems,
-      calories: NutrientRange(min: sumCalMin, max: sumCalMax),
-      protein: NutrientRange(min: sumProMin, max: sumProMax),
-      confidence: 0.95,
-      warnings: const [],
-      source: 'memory_exact',
-      createdAt: DateTime.now(),
-      carbohydrates: carbMin != null ? NutrientRange(min: carbMin, max: carbMax!) : null,
-      fat: fatMin != null ? NutrientRange(min: fatMin, max: fatMax!) : null,
-      fiber: fibMin != null ? NutrientRange(min: fibMin, max: fibMax!) : null,
-      sugar: sugMin != null ? NutrientRange(min: sugMin, max: sugMax!) : null,
-      saturatedFat: satMin != null ? NutrientRange(min: satMin, max: satMax!) : null,
-      sodium: sodMin != null ? NutrientRange(min: sodMin, max: sodMax!) : null,
-      mealQualityScore: quality.score,
-      mealQualityExplanation: quality.explanation,
-      mealQualityPositive: quality.positive,
-      mealQualityImprovement: quality.improvement,
     );
   }
 

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/nutrition_result.dart';
 import '../services/mock_estimation_service.dart' show NutrientRange;
+import 'internal/net_timeouts.dart';
 
 class GlobalFoodItem {
   final String id;
@@ -233,7 +234,8 @@ class GlobalFoodService {
       final response = await client
           .from('global_food_defaults')
           .select()
-          .order('canonical_name');
+          .order('canonical_name')
+          .within(NetTimeouts.sync, 'food defaults');
 
       final list = (response as List<dynamic>)
           .map((row) => GlobalFoodItem.fromJson(row as Map<String, dynamic>))

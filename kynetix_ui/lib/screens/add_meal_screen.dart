@@ -6,8 +6,11 @@ import '../config/app_theme.dart';
 import '../models/nutrition_result.dart';
 import '../data/micronutrient_library.dart';
 import '../models/day_log.dart';
+import '../services/shared_food_service.dart';
 import '../services/nutrition_pipeline.dart';
 import '../services/accompaniment_portion_resolver.dart';
+import '../services/user_curry_density.dart';
+import '../services/curry_portion_learner.dart';
 import '../services/profile_service.dart';
 import '../data/indian_curry_table.dart';
 import '../services/hidden_extras.dart';
@@ -85,8 +88,32 @@ class _IngredientRow {
   FoodRole role;
   OverrideSource source;
   bool isSaved;
+
+  /// Priced from numbers other people saved for this food (not this
+  /// person's own, not Kyno's estimate).
+  bool shared = false;
+
+  /// Priced from the person's own earlier logs of this food (this phone's
+  /// memory of meals still in their log): their numbers, not Kyno's.
+  bool own = false;
+
+  /// Resized by the eating-style pass to this person's habits: per unit the
+  /// numbers are theirs alone, so untouched they never define a shared food.
+  bool styled = false;
   bool isEstimating = false;
+
+  /// What the app proposed for this row at its current amount, before any
+  /// hand edit. "Reset to estimate" goes back to all of it.
   double originalCalories;
+  double originalProtein;
+  double originalCarbs;
+  double originalFat;
+  double originalFiber;
+
+  /// The estimate is the app's offline guess (Kyno could not be reached).
+  /// Saved as such only while the person leaves the numbers alone, so a
+  /// rough guess never becomes a food's number on the global list.
+  bool offlineGuess = false;
   String lastParsedText;
 
   /// Micronutrients the row's food carried when estimated or scanned, at
@@ -97,6 +124,11 @@ class _IngredientRow {
   /// A dal / sabzi / chole whose amount was sized by the roti and rice in
   /// the meal (not typed). It follows the carbs when their count changes.
   bool carbSized = false;
+
+  /// Grams the app sized this curry to (while [carbSized]). If the person
+  /// then types their own amount, typed / sized teaches
+  /// [CurryPortionLearner] how much they really eat.
+  double? sizedGrams;
 
   _IngredientRow({
     required String rawText,
@@ -110,7 +142,11 @@ class _IngredientRow {
     required this.source,
     required this.isSaved,
     required this.originalCalories,
-  }) : textCtrl = TextEditingController(text: rawText),
+  }) : originalProtein = pro,
+       originalCarbs = carb,
+       originalFat = fat,
+       originalFiber = fib,
+       textCtrl = TextEditingController(text: rawText),
        focusNode = FocusNode(),
        calCtrl = TextEditingController(text: cal.toStringAsFixed(0)),
        proCtrl = TextEditingController(text: pro.toStringAsFixed(1)),
@@ -118,6 +154,28 @@ class _IngredientRow {
        fatCtrl = TextEditingController(text: fat.toStringAsFixed(1)),
        fibCtrl = TextEditingController(text: fib.toStringAsFixed(1)),
        lastParsedText = rawText;
+
+  /// Whether any number differs from the app's estimate: the person changed
+  /// it (amount changes and re-sizing move the estimate with them).
+  bool get edited {
+    double v(TextEditingController c) => double.tryParse(c.text) ?? 0;
+    return (v(calCtrl) - originalCalories).abs() >= 1 ||
+        (v(proCtrl) - originalProtein).abs() >= 0.1 ||
+        (v(carbCtrl) - originalCarbs).abs() >= 0.1 ||
+        (v(fatCtrl) - originalFat).abs() >= 0.1 ||
+        (v(fibCtrl) - originalFiber).abs() >= 0.1;
+  }
+
+  /// The numbers in the fields become the app's estimate (just estimated or
+  /// re-sized by the app, not typed by the person).
+  void rememberEstimate() {
+    double v(TextEditingController c) => double.tryParse(c.text) ?? 0;
+    originalCalories = v(calCtrl);
+    originalProtein = v(proCtrl);
+    originalCarbs = v(carbCtrl);
+    originalFat = v(fatCtrl);
+    originalFiber = v(fibCtrl);
+  }
 }
 
 class _AddMealScreenState extends State<AddMealScreen>
@@ -375,9 +433,14 @@ class _AddMealScreenState extends State<AddMealScreen>
       )
         ..micros = item.micros
         ..microsKcal = cal
+        ..shared = stored == null && NutritionPipeline.usedSharedNumbers(result, item.name)
+        ..own = stored == null && NutritionPipeline.usedOwnNumbers(result, item.name)
+        ..styled = NutritionPipeline.usedStyleScaling(result, item.name)
+        ..offlineGuess = item.offlineGuess
         ..carbSized = item.unit == 'g' &&
             item.mode == EstimationMode.contextualIntake &&
             (IndianCurryTable.match(item.name) != null || role == FoodRole.accompaniment);
+      if (row.carbSized) row.sizedGrams = item.quantity;
 
       row.calCtrl.addListener(_onMacroFieldChanged);
       row.proCtrl.addListener(_onMacroFieldChanged);
@@ -404,7 +467,8 @@ class _AddMealScreenState extends State<AddMealScreen>
 
   String _constructItemString(ParsedFoodItem parsed) {
     if (parsed.quantity == 1.0 && parsed.unit == 'serving') return parsed.normalizedName;
-    if (parsed.quantity == 1.0) return '${parsed.unit} ${parsed.normalizedName}'.trim();
+    // "1 ladle rice", not "ladle rice".
+    if (parsed.quantity == 1.0) return '1 ${parsed.unit} ${parsed.normalizedName}'.trim();
     String formattedQty = parsed.quantity == parsed.quantity.toInt() ? '${parsed.quantity.round()}' : '${parsed.quantity}';
     // "serving" is the parser's unit for countable foods: people say
     // "3 roti", not "3 serving roti".
@@ -421,7 +485,11 @@ class _AddMealScreenState extends State<AddMealScreen>
     if (parsedList.isEmpty) return;
     final p = parsedList.first;
 
-    if (p.normalizedName != row.parsed.normalizedName) {
+    // A new food, or the same food in a different unit ("70 g dal" to
+    // "1 katori dal"), is estimated again: scaling by the bare numbers would
+    // turn 70 g into 1 katori as if it were 1 g.
+    if (p.normalizedName != row.parsed.normalizedName ||
+        !_sameUnit(p.unit, row.parsed.unit)) {
       setState(() => row.isEstimating = true);
       try {
         final result = await NutritionPipeline.instance.estimateMeal(text);
@@ -444,10 +512,18 @@ class _AddMealScreenState extends State<AddMealScreen>
         final (stored, source) = UserNutritionMemory.instance.lookupWithSource(p.normalizedName);
         row.source = source;
         row.isSaved = stored != null;
+        row.shared = stored == null && NutritionPipeline.usedSharedNumbers(result, p.normalizedName);
+        row.own = stored == null && NutritionPipeline.usedOwnNumbers(result, p.normalizedName);
+        row.styled = NutritionPipeline.usedStyleScaling(result, p.normalizedName);
+        // A different food: what the old one was sized to teaches nothing.
+        if (p.normalizedName != row.parsed.normalizedName) row.sizedGrams = null;
         row.parsed = p;
-        row.carbSized = (p.unit == 'g' || p.unit == 'serving') &&
+        // Only a bare curry name follows the carbs; "150 g dal" or
+        // "1 katori dal" is an amount the person typed and stays as typed.
+        row.carbSized = p.unit == 'serving' &&
             (IndianCurryTable.match(p.normalizedName) != null || row.role == FoodRole.accompaniment);
-        row.originalCalories = cal;
+        row.rememberEstimate();
+        row.offlineGuess = result.items.any((i) => i.offlineGuess);
         row.micros = result.items.isNotEmpty && result.items.every((i) => i.micros != null)
             ? result.items.fold<Micronutrients>(Micronutrients.empty, (a, i) => a + i.micros!)
             : null;
@@ -462,19 +538,28 @@ class _AddMealScreenState extends State<AddMealScreen>
       }
     } else if (p.quantity != row.parsed.quantity && row.parsed.quantity > 0) {
       final scale = p.quantity / row.parsed.quantity;
+      final wasEdited = row.edited;
       final oldCal = double.tryParse(row.calCtrl.text) ?? 0.0;
       final oldPro = double.tryParse(row.proCtrl.text) ?? 0.0;
       final oldCarb = double.tryParse(row.carbCtrl.text) ?? 0.0;
       final oldFat = double.tryParse(row.fatCtrl.text) ?? 0.0;
       final oldFib = double.tryParse(row.fibCtrl.text) ?? 0.0;
 
-      row.calCtrl.text = (oldCal * scale).toStringAsFixed(0);
-      row.proCtrl.text = (oldPro * scale).toStringAsFixed(1);
-      row.carbCtrl.text = (oldCarb * scale).toStringAsFixed(1);
-      row.fatCtrl.text = (oldFat * scale).toStringAsFixed(1);
-      row.fibCtrl.text = (oldFib * scale).toStringAsFixed(1);
+      row.originalCalories *= scale;
+      row.originalProtein *= scale;
+      row.originalCarbs *= scale;
+      row.originalFat *= scale;
+      row.originalFiber *= scale;
 
-      row.originalCalories = row.originalCalories * scale;
+      // An amount change is not an edit: untouched numbers become the
+      // estimate for the new amount (from the unrounded estimate, so the
+      // rounding of the old fields can't make the row look edited). Numbers
+      // the person changed scale with the amount and stay theirs.
+      row.calCtrl.text = (wasEdited ? oldCal * scale : row.originalCalories).toStringAsFixed(0);
+      row.proCtrl.text = (wasEdited ? oldPro * scale : row.originalProtein).toStringAsFixed(1);
+      row.carbCtrl.text = (wasEdited ? oldCarb * scale : row.originalCarbs).toStringAsFixed(1);
+      row.fatCtrl.text = (wasEdited ? oldFat * scale : row.originalFat).toStringAsFixed(1);
+      row.fibCtrl.text = (wasEdited ? oldFib * scale : row.originalFiber).toStringAsFixed(1);
       row.micros = row.micros?.scaled(scale);
       row.microsKcal = row.microsKcal * scale;
       row.parsed = p;
@@ -488,16 +573,32 @@ class _AddMealScreenState extends State<AddMealScreen>
     }
   }
 
+  static bool _sameUnit(String a, String b) {
+    final x = a.trim().toLowerCase(), y = b.trim().toLowerCase();
+    if (x == y) return true;
+    String base(String u) => switch (u) {
+          'gram' || 'grams' || 'gm' || 'gms' => 'g',
+          'servings' => 'serving',
+          'katoris' => 'katori',
+          'ladles' => 'ladle',
+          'bowls' => 'bowl',
+          'cups' => 'cup',
+          'pieces' || 'pc' || 'pcs' => 'piece',
+          'slices' => 'slice',
+          _ => u,
+        };
+    return base(x) == base(y);
+  }
+
   /// After a roti or rice count changes, the dal / sabzi / chole that was
   /// sized by the carbs is sized again: 3 roti take more chole than 2.
   /// Rows whose macros were edited by hand, or that hold the person's own
   /// saved values, are left alone.
   void _resizeCarbSizedCurries() {
-    bool untouched(_IngredientRow r) =>
-        ((double.tryParse(r.calCtrl.text) ?? 0) - r.originalCalories).abs() < 1;
+    // Any macro the person changed (not just calories) keeps the row as is.
     final follow = {
       for (final r in _rows)
-        if (r.carbSized && untouched(r)) r,
+        if (r.carbSized && !r.edited) r,
     };
     if (follow.isEmpty) return;
 
@@ -518,9 +619,13 @@ class _AddMealScreenState extends State<AddMealScreen>
           protein: at(r.proCtrl),
         ),
     ];
+    // A curry the person saved their own recipe for keeps it while being
+    // re-sized (same rule as the estimate).
     final sized = AccompanimentPortionResolver.resolve(
       items,
       anchor: ProfileService.instance.activePortionAnchor,
+      userDishes: UserCurryDensity.forNames(follow.map((r) => r.parsed.normalizedName)),
+      familyScale: CurryPortionLearner.instance.scales,
     );
     for (var i = 0; i < _rows.length; i++) {
       final row = _rows[i];
@@ -543,7 +648,8 @@ class _AddMealScreenState extends State<AddMealScreen>
       row.fibCtrl.text = (it.fiber?.mid ?? 0).toStringAsFixed(1);
       if (row.microsKcal > 0) row.micros = row.micros?.scaled(cal / row.microsKcal);
       row.microsKcal = cal;
-      row.originalCalories = cal;
+      row.rememberEstimate();
+      if (it.unit == 'g') row.sizedGrams = it.quantity;
     }
   }
 
@@ -604,7 +710,12 @@ class _AddMealScreenState extends State<AddMealScreen>
 
   void _resetItemToOriginal(int index) {
     final row = _rows[index];
+    // Every macro, not only calories: a reset must undo the whole edit.
     row.calCtrl.text = row.originalCalories.toStringAsFixed(0);
+    row.proCtrl.text = row.originalProtein.toStringAsFixed(1);
+    row.carbCtrl.text = row.originalCarbs.toStringAsFixed(1);
+    row.fatCtrl.text = row.originalFat.toStringAsFixed(1);
+    row.fibCtrl.text = row.originalFiber.toStringAsFixed(1);
     _updateTotalsAndValidate();
   }
 
@@ -790,6 +901,7 @@ class _AddMealScreenState extends State<AddMealScreen>
           fat: _exact(row.fatCtrl.text),
           fiber: _exact(row.fibCtrl.text),
           micros: _microsForRow(row, double.tryParse(row.calCtrl.text) ?? 0),
+          offlineGuess: row.offlineGuess && !row.edited,
         ),
       ...scanned.items,
     ];
@@ -846,6 +958,7 @@ class _AddMealScreenState extends State<AddMealScreen>
           carbohydrates: _exact(row.carbCtrl.text),
           fat: _exact(row.fatCtrl.text),
           fiber: _exact(row.fibCtrl.text),
+          offlineGuess: row.offlineGuess && !row.edited,
         ),
       NutritionItem(
         name: extra.label.replaceFirst(RegExp(r'^[\d.]+\s*(tsp|tbsp)\s*'), ''),
@@ -943,6 +1056,13 @@ class _AddMealScreenState extends State<AddMealScreen>
         fat: NutrientRange(min: fatVal, max: fatVal),
         fiber: NutrientRange(min: fibVal, max: fibVal),
         micros: _microsForRow(row, cVal),
+        // Numbers the person set are theirs to log; an untouched offline
+        // guess stays marked so it never defines a food for everyone.
+        offlineGuess: row.offlineGuess && !row.edited,
+        // Fit for the global food list: logged here by the person, sharing
+        // on, and not an untouched guess or eating-style resize.
+        share: FoodSharingPreference.instance.enabled.value &&
+            !((row.offlineGuess || row.styled) && !row.edited),
       ));
       
       totalCal += cVal;
@@ -953,8 +1073,10 @@ class _AddMealScreenState extends State<AddMealScreen>
       
       final qty = row.parsed.quantity > 0.0 ? row.parsed.quantity : 1.0;
       
-      final touched = (cVal - row.originalCalories).abs() >= 1;
-      if (_rememberEdits && (!row.carbSized || touched)) {
+      if (_rememberEdits && (!row.carbSized || row.edited)) {
+        // The person's own memory: their numbers, edits included, theirs
+        // alone. (The global food list is filled on the server from logged
+        // meals, and an edit never changes a food already on it.)
         await UserNutritionMemory.instance.saveOverride(
           row.parsed.normalizedName,
           cVal / qty,
@@ -967,6 +1089,28 @@ class _AddMealScreenState extends State<AddMealScreen>
         );
       }
       
+      // The person replaced a carb-sized curry amount with their own: learn
+      // how much of this kind of curry they really eat with their carbs.
+      final sized = row.sizedGrams;
+      if (sized != null && !row.carbSized && _rows.any((r) => r.role == FoodRole.primary)) {
+        final typed = AccompanimentPortionResolver.explicitGramsOf(NutritionItem(
+          name: row.parsed.normalizedName,
+          quantity: row.parsed.quantity,
+          unit: row.parsed.unit,
+          estimated: false,
+          mode: EstimationMode.directQuantity,
+          calories: const NutrientRange(min: 0, max: 0),
+          protein: const NutrientRange(min: 0, max: 0),
+        ));
+        if (typed != null && (typed - sized).abs() >= 5) {
+          await CurryPortionLearner.instance.record(
+            AccompanimentPortionResolver.familyOf(row.parsed.normalizedName),
+            sizedGrams: sized,
+            typedGrams: typed,
+          );
+        }
+      }
+
       final origCal = row.originalCalories;
       EatingPatternService.instance.recordIngredientCorrection(
         correctedItemRole: row.role,
@@ -1083,47 +1227,12 @@ class _AddMealScreenState extends State<AddMealScreen>
   }
 
 
-  Future<void> _deleteEntry() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: KColor.surface,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: KRadius.xl,
-          side: BorderSide(color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
-        ),
-        title: Text('Delete this meal?', style: KText.h2),
-        content: Text(
-          "It'll be removed from your log for good. This can't be undone.",
-          style: KText.body.copyWith(color: KColor.textSecondary, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            style: TextButton.styleFrom(
-              foregroundColor: KColor.textSecondary,
-              minimumSize: const Size(64, 48),
-            ),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-              foregroundColor: KColor.danger,
-              minimumSize: const Size(64, 48),
-              textStyle: KText.bodyMedium.copyWith(fontWeight: FontWeight.w700),
-            ),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true && mounted) {
-      KHaptics.commit();
-      KynoContextService.instance.invalidate();
-      Navigator.of(context).pop(const DeleteSentinel());
-    }
+  /// Deletes the meal being edited. No confirmation: the day screen removes
+  /// it with an Undo toast, the same as a swipe (UI_UX 7.7).
+  void _deleteEntry() {
+    KHaptics.commit();
+    KynoContextService.instance.invalidate();
+    Navigator.of(context).pop(const DeleteSentinel());
   }
 
   // ─── Small building blocks ──────────────────────────────────────────────────
@@ -1159,8 +1268,13 @@ class _AddMealScreenState extends State<AddMealScreen>
           ],
         ),
         const SizedBox(height: 6),
-        TextField(
+        // The label above is separate text: name the field for TalkBack,
+        // and Next walks the numbers in reading order.
+        Semantics(
+          label: label,
+          child: TextField(
           controller: ctrl,
+          textInputAction: TextInputAction.next,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: [
             FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
@@ -1202,6 +1316,7 @@ class _AddMealScreenState extends State<AddMealScreen>
             ),
           ),
         ),
+        ),
       ],
     );
   }
@@ -1217,6 +1332,42 @@ class _AddMealScreenState extends State<AddMealScreen>
     return _Tag(label: label, color: color);
   }
 
+  /// Whose numbers an unsaved row shows. Changed by the person, or taken
+  /// from their own earlier logs: theirs. Otherwise the list's or Kyno's
+  /// (Reset brings the app's numbers back, label included).
+  Widget _numbersTag(_IngredientRow row) {
+    if (row.edited) {
+      return Semantics(
+        label: 'Numbers you changed for this food',
+        excludeSemantics: true,
+        child: _Tag(label: 'Your numbers', color: KColor.textSecondary),
+      );
+    }
+    if (row.own) {
+      return Semantics(
+        label: 'Numbers from your earlier logs of this food',
+        excludeSemantics: true,
+        child: _Tag(label: 'Your numbers', color: KColor.textSecondary),
+      );
+    }
+    if (row.shared) {
+      return Semantics(
+        label: 'Numbers other people saved for this food',
+        excludeSemantics: true,
+        child: _Tag(label: "Others' numbers", color: KColor.textSecondary),
+      );
+    }
+    if (row.offlineGuess) {
+      // Kyno could not be reached: say so, so the person checks it.
+      return Semantics(
+        label: 'Rough guess made offline. Check these numbers',
+        excludeSemantics: true,
+        child: _Tag(label: 'Rough guess, check it', color: KColor.ember),
+      );
+    }
+    return _Tag(label: "Kyno's estimate", color: KColor.textMuted, filled: true);
+  }
+
   Widget _buildSourceBadge(OverrideSource source) {
     final (label, color) = switch (source) {
       OverrideSource.userCorrected => ('Your numbers', KColor.textSecondary),
@@ -1229,7 +1380,6 @@ class _AddMealScreenState extends State<AddMealScreen>
       SavedMealType.recurringMeal => ('Recurring', KColor.textSecondary),
       SavedMealType.savedMeal => ('Saved', KColor.textSecondary),
       SavedMealType.rememberedFood => ('Remembered', KColor.textSecondary),
-      SavedMealType.globalDefault => ('Default', KColor.textMuted),
       SavedMealType.oneOffMeal => ('Recent', KColor.textMuted),
     };
 
@@ -1412,7 +1562,7 @@ class _AddMealScreenState extends State<AddMealScreen>
             },
             decoration: InputDecoration(
               hintText: 'e.g. 2 roti, a katori of dal, some salad',
-              hintStyle: KText.body.copyWith(color: KColor.textDisabled),
+              hintStyle: KText.body.copyWith(color: KColor.textMuted),
               border: InputBorder.none,
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
@@ -1791,13 +1941,15 @@ class _AddMealScreenState extends State<AddMealScreen>
                 runSpacing: 6,
                 children: [
                   _buildRoleBadge(row.role),
-                  row.isSaved
-                      ? _buildSourceBadge(row.source)
-                      : _Tag(
-                          label: "Kyno's estimate",
-                          color: KColor.textMuted,
-                          filled: true,
-                        ),
+                  if (row.isSaved)
+                    _buildSourceBadge(row.source)
+                  else
+                    // Typing only ticks the totals, so the label follows
+                    // the same tick instead of rebuilding the screen.
+                    ValueListenableBuilder<int>(
+                      valueListenable: _totalsTick,
+                      builder: (context, tick, child) => _numbersTag(row),
+                    ),
                 ],
               ),
             ),
@@ -2151,6 +2303,8 @@ class _AddMealScreenState extends State<AddMealScreen>
           // Keep the (few) ingredient editors mounted when scrolled away so
           // focus-loss re-estimation and live totals never lose a row.
           cacheExtent: 1600,
+          // Scrolling to the totals or the Log button puts the keyboard away.
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverToBoxAdapter(
               child: Padding(

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:kynetix/models/day_log.dart';
@@ -28,7 +27,7 @@ void main() {
   });
 
   group('Calorie Target Investigation & Regression Tests', () {
-    // Standard profile that yields base training calories of 2357 kcal when rounded.
+    // Standard profile that yields base training calories of 2323 kcal when rounded.
     final profile2357 = UserProfile(
       name: 'Dhruv',
       age: 25,
@@ -40,13 +39,15 @@ void main() {
       goal: kFatLoss,
     );
 
-    test('Verify base training calorie target is 2357 kcal (cycle weighted by 5.5 training days) (rounded)', () {
+    test('Verify base training calorie target is 2323 kcal (cycle weighted by the 6 training days of the weekly split) (rounded)', () {
       final engine = NutritionTargetEngine.instance;
       final plan = engine.weeklyPlan(profile2357);
 
-      expect(plan.trainingDayCalories.round(), equals(2357));
-      // avg 2309.5 (TDEE 2859.5 - 550); train = avg + 220 x 1.5/7 = 2357;
-      // rest = avg - 220 x 5.5/7 = 2137, clamped to floor BMR + 200 = 2228.
+      expect(plan.trainingDayCalories.round(), equals(2323));
+      // avg 2309.5 (TDEE 2859.5 - 550). The weekly split trains 6 days:
+      // rest = avg - 220 x 6/7 = 2121, held at the floor BMR + 200 = 2228, so
+      // the training days give that back: (7 x 2309.5 - 2228) / 6 = 2323 and
+      // the week still averages 2309.5.
       expect(plan.restDayCalories.round(), equals(2228));
     });
 
@@ -87,7 +88,7 @@ void main() {
         workoutTypeName: 'Chest + Triceps',
       );
 
-      expect(target.calories.round(), equals(2357)); // workout load bonus removed
+      expect(target.calories.round(), equals(2323)); // workout load bonus removed
       expect(target.workoutLoadScore, equals(85));
       expect(target.workoutCalBonus, isNull);
     });
@@ -130,7 +131,7 @@ void main() {
         workoutTypeName: 'Back + Biceps',
       );
 
-      expect(target.calories.round(), equals(2357)); // workout load bonus removed
+      expect(target.calories.round(), equals(2323)); // workout load bonus removed
       expect(target.workoutLoadScore, equals(100));
       expect(target.workoutCalBonus, isNull);
     });
@@ -164,7 +165,7 @@ void main() {
         date: historicalDate,
       );
 
-      expect(target.calories.round(), equals(2357)); // Training day target
+      expect(target.calories.round(), equals(2323)); // Training day target
       expect(target.label, equals('Push Day'));
     });
 
@@ -226,7 +227,7 @@ void main() {
       );
       dayLogStore[dateKey(historicalDate)] = log;
 
-      expect(log.targetCalories?.round(), equals(2357));
+      expect(log.targetCalories?.round(), equals(2323));
 
       // Now query targetCalories using dayTarget with the date parameter.
       final targetBefore = engine.dayTarget(
@@ -235,7 +236,7 @@ void main() {
         workoutTypeName: log.gymDay!.splitDayName,
         date: historicalDate,
       );
-      expect(targetBefore.calories.round(), equals(2357));
+      expect(targetBefore.calories.round(), equals(2323));
 
       // Modify the UserProfile (e.g. increase weight to 120 kg).
       final modifiedProfile = profile2357.copyWith(weight: 120.0);
@@ -246,8 +247,8 @@ void main() {
         profile: modifiedProfile,
       );
 
-      // Verify that the calorie target has NOT drifted (remains 2357 kcal).
-      expect(targetAfter.calories.round(), equals(2357));
+      // Verify that the calorie target has NOT drifted (remains 2323 kcal).
+      expect(targetAfter.calories.round(), equals(2323));
 
       // Meanwhile, querying WITHOUT the date parameter should recalculate and drift:
       final targetRecalculated = engine.dayTarget(
@@ -255,7 +256,7 @@ void main() {
         isGymDay: log.gymDay!.didGym,
         workoutTypeName: log.gymDay!.splitDayName,
       );
-      expect(targetRecalculated.calories.round(), isNot(equals(2357)));
+      expect(targetRecalculated.calories.round(), isNot(equals(2323)));
     });
 
     test('Verify mixed historical data: past frozen targets retain old logic, new targets use new logic, and reports behave correctly', () {
@@ -297,7 +298,7 @@ void main() {
       );
       dayLogStore[oldKey] = oldLog;
 
-      // 2. Create a new day log from "after the change" where targets recalculate to 2357 kcal
+      // 2. Create a new day log from "after the change" where targets recalculate to 2323 kcal
       final newDate = DateTime(2026, 6, 9); // Tuesday
       final newKey = dateKey(newDate);
       final newLog = logFor(newDate);
@@ -364,22 +365,22 @@ void main() {
       );
       expect(targetOld.calories.round(), equals(2590)); // Frozen target preserved
 
-      // Query target for the new date via effectiveTargetForDate (should yield 2357 since it is computed via new logic)
+      // Query target for the new date via effectiveTargetForDate (should yield 2323 since it is computed via new logic)
       final targetNew = engine.effectiveTargetForDate(
         newDate,
         profile: profile2357,
       );
-      expect(targetNew.calories.round(), equals(2357)); // New logic applied
+      expect(targetNew.calories.round(), equals(2323)); // New logic applied
 
       // 4. Set the profile on ProfileService
       final pService = ProfileService.instance;
       pService.currentUserProfile = profile2357;
 
-      // Verify that saveDay freezes Tuesday at 2357
+      // Verify that saveDay freezes Tuesday at 2323
       PersistenceService.saveDay(newDate);
-      expect(newLog.targetCalories?.round(), equals(2357));
+      expect(newLog.targetCalories?.round(), equals(2323));
 
-      // 5. Verify weekly report uses 2590 for Monday and 2357 for Tuesday
+      // 5. Verify weekly report uses 2590 for Monday and 2323 for Tuesday
       final wKey = InsightsEngine.weekKeyOf(oldDate);
       final wReport = InsightsEngine.computeWeek(
         weekKey: wKey,

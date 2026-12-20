@@ -12,6 +12,7 @@ import '../ui/k_segmented.dart';
 import '../screens/onboarding_screen.dart';
 import '../screens/connect_chatgpt_screen.dart';
 import '../screens/auth_gate.dart';
+import '../services/shared_food_service.dart';
 import '../services/chatgpt_link_service.dart';
 import '../services/health_service.dart';
 import '../services/nutrition_target_engine.dart';
@@ -29,6 +30,7 @@ import 'package:file_picker/file_picker.dart';
 import 'dart:convert' show utf8;
 import 'feedback_inbox_screen.dart';
 import 'analytics_screen.dart';
+import 'shared_foods_curator_screen.dart';
 import '../config/distribution.dart';
 import '../services/update_check_service.dart';
 import '../widgets/update_sheet.dart';
@@ -941,7 +943,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ── Appearance ─────────────────────────────────────────────────────────────
   // System / Light / Dark. A UI preference only (persisted by the controller);
-  // KThemeScope repaints the whole tree, so the switch is live.
+  // KThemeScope repaints the whole tree, so the switch is live. Haptics is a
+  // device setting too (KHaptics, the one gate every haptic goes through).
 
   Widget _buildAppearanceCard() {
     return _Group(
@@ -963,6 +966,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _ThemeModeSegmented(selected: mode),
               ),
             ],
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: KHaptics.enabledListenable,
+          builder: (context, on, _) => _SwitchRow(
+            icon: Icons.vibration_rounded,
+            tint: KColor.textSecondary,
+            title: 'Haptics',
+            subtitle: 'Light buzzes on taps, logs and when your rest ends',
+            value: on,
+            // Turning haptics on answers with one tick; turning them off
+            // stays silent.
+            haptic: false,
+            onChanged: (v) {
+              KHaptics.setEnabled(v);
+              if (v) KHaptics.select();
+            },
           ),
         ),
         if (defaultTargetPlatform == TargetPlatform.android)
@@ -989,6 +1009,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
           label: 'Privacy policy',
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen()),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: FoodSharingPreference.instance.enabled,
+          builder: (context, on, _) => _SwitchRow(
+            icon: Icons.groups_outlined,
+            tint: KColor.textSecondary,
+            title: 'Add my new foods to the shared list',
+            subtitle: 'Foods nobody has logged yet go on the list with your numbers. Never your name or meals.',
+            value: on,
+            onChanged: (v) async {
+              final saved = await FoodSharingPreference.instance.set(v);
+              if (!saved && context.mounted) {
+                showKToast(context, 'Saved on this phone. It reaches your account when you are back online.');
+              }
+            },
           ),
         ),
         _SettingRow(
@@ -1807,6 +1843,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
               MaterialPageRoute(builder: (_) => const AnalyticsScreen()),
             ),
           ),
+        if (_isCurator)
+          _SettingRow(
+            icon: Icons.fact_check_outlined,
+            tint: KColor.textSecondary,
+            label: 'Shared food list',
+            subtitle: 'Correct or remove a food everyone gets',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SharedFoodsCuratorScreen()),
+            ),
+          ),
       ],
     );
   }
@@ -2609,7 +2655,7 @@ class _Group extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
-      if (i > 0) rows.add(const _Hairline(indent: 56));
+      if (i > 0) rows.add(const KHairline(indent: 56, endIndent: KSpacing.lg));
       rows.add(children[i]);
     }
 
@@ -2646,22 +2692,6 @@ class _Group extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _Hairline extends StatelessWidget {
-  const _Hairline({this.indent = 0});
-  final double indent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsetsDirectional.only(start: indent, end: KSpacing.lg),
-      child: Container(
-        height: 1,
-        color: KColor.fg.withValues(alpha: KColor.isDark ? 0.08 : 0.09),
-      ),
     );
   }
 }
@@ -2879,6 +2909,7 @@ class _SwitchRow extends StatelessWidget {
     required this.subtitle,
     required this.value,
     required this.onChanged,
+    this.haptic = true,
   });
 
   final IconData icon;
@@ -2888,10 +2919,13 @@ class _SwitchRow extends StatelessWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
 
+  /// Tick on toggle. Off only where [onChanged] handles its own feedback.
+  final bool haptic;
+
   @override
   Widget build(BuildContext context) {
     void toggle(bool v) {
-      KHaptics.select();
+      if (haptic) KHaptics.select();
       onChanged(v);
     }
 

@@ -134,12 +134,12 @@ class _BirthdayScreenState extends State<BirthdayScreen> with SingleTickerProvid
         fit: StackFit.expand,
         children: [
           // Deep room light: graphite with one soft ember wash low down.
-          const DecoratedBox(
+          DecoratedBox(
             decoration: BoxDecoration(
               gradient: RadialGradient(
-                center: Alignment(0, 1.25),
+                center: const Alignment(0, 1.25),
                 radius: 1.2,
-                colors: [Color(0x40FF6A3D), Color(0x00FF6A3D)],
+                colors: [kBrandEmber.withValues(alpha: 0.25), kBrandEmber.withValues(alpha: 0)],
               ),
             ),
           ),
@@ -168,12 +168,12 @@ class _BirthdayScreenState extends State<BirthdayScreen> with SingleTickerProvid
                         const Spacer(),
                         Text(
                           '${widget.now.day.toString().padLeft(2, '0')}.${widget.now.month.toString().padLeft(2, '0')}',
-                          style: _label(color: const Color(0x99F2F1EC)),
+                          style: _label(color: _boneQuiet),
                         ),
                       ],
                     ),
                     const Spacer(flex: 2),
-                    Text('LEVEL', style: _label(color: kBrandEmber)),
+                    Text('Level', style: _label(color: kBrandEmber)),
                     const SizedBox(height: 4),
                     FittedBox(
                       fit: BoxFit.scaleDown,
@@ -192,7 +192,7 @@ class _BirthdayScreenState extends State<BirthdayScreen> with SingleTickerProvid
                         const SizedBox(width: 10),
                         Padding(
                           padding: const EdgeInsets.only(bottom: 16),
-                          child: Text('UNLOCKED', style: _label(color: kBrandBone, size: 13)),
+                          child: Text('Unlocked', style: _label(color: kBrandBone, size: 15)),
                         ),
                       ],
                     ),
@@ -252,11 +252,16 @@ TextStyle _brand(double size, {double height = 0.92}) => TextStyle(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
-TextStyle _label({Color color = kBrandBone, double size = 11}) => TextStyle(
-      fontFamily: KText.family,
+// The party is dark in every theme, like the brand intro: it reads the brand
+// colours (Graphite, Bone, Ember) and fixed tints of them, never the theme.
+Color get _boneQuiet => kBrandBone.withValues(alpha: 0.6);
+Color get _boneSoft => kBrandBone.withValues(alpha: 0.7);
+
+/// Small labels: sentence case on the type scale's label style, no wide
+/// tracking (DESIGN_SYSTEM: no letterSpacing over 1.0).
+TextStyle _label({Color color = kBrandBone, double size = 12}) => KText.label.copyWith(
       fontWeight: FontWeight.w700,
       fontSize: size,
-      letterSpacing: 2.2,
       color: color,
     );
 
@@ -289,14 +294,14 @@ class _Rules extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(
-        color: const Color(0x14F2F1EC),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x26F2F1EC)),
+        color: kBrandBone.withValues(alpha: 0.08),
+        borderRadius: KRadius.md,
+        border: Border.all(color: kBrandBone.withValues(alpha: 0.15)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text("TODAY'S RULES", style: _label(color: kBrandEmber, size: 10)),
+          Text("Today's rules", style: _label(color: kBrandEmber)),
           const SizedBox(height: 8),
           for (var i = 0; i < _lines.length; i++)
             Padding(
@@ -304,7 +309,7 @@ class _Rules extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(width: 22, child: Text('0${i + 1}', style: _label(color: const Color(0x99F2F1EC), size: 11))),
+                  SizedBox(width: 24, child: Text('0${i + 1}', style: _label(color: _boneQuiet))),
                   Expanded(child: Text(_lines[i], style: _text(14.5))),
                 ],
               ),
@@ -332,7 +337,7 @@ class _YearStrip extends StatelessWidget {
                 child: Text(v, style: _brand(28, height: 1)),
               ),
               const SizedBox(height: 4),
-              Text(l, style: _text(12, color: const Color(0xB3F2F1EC))),
+              Text(l, style: _text(12, color: _boneSoft)),
             ],
           ),
         );
@@ -340,7 +345,7 @@ class _YearStrip extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('SINCE YOUR LAST BIRTHDAY', style: _label(color: const Color(0x99F2F1EC), size: 10)),
+        Text('Since your last birthday', style: _label(color: _boneQuiet)),
         const SizedBox(height: 10),
         Row(
           children: [
@@ -363,10 +368,19 @@ class _Bit {
   final Color color;
   final int shape; // 0 strip, 1 square, 2 dot, 3 shear chip (the logo's cut)
 
-  static const _colors = [kBrandEmber, kBrandBone, Color(0xFF79D49B), Color(0xFFE0B65C), Color(0xFFFF8A65)];
+  /// The brand's own colours, from the dark palette in every theme: ember,
+  /// bone, protein sage, goal brass and a lighter ember.
+  static List<Color> get _colors => [
+        kBrandEmber,
+        kBrandBone,
+        KPalette.dark.protein,
+        KPalette.dark.goal,
+        Color.lerp(kBrandEmber, kBrandBone, 0.25)!,
+      ];
 
   static List<_Bit> scatter(int n, int seed) {
     final r = math.Random(seed);
+    final colors = _colors;
     return [
       for (var i = 0; i < n; i++)
         _Bit(
@@ -376,7 +390,7 @@ class _Bit {
           (r.nextDouble() - 0.5) * 14,
           6 + r.nextDouble() * 26,
           4 + r.nextDouble() * 8,
-          _colors[r.nextInt(_colors.length)],
+          colors[r.nextInt(colors.length)],
           r.nextInt(4),
           r.nextDouble() * math.pi * 2,
         ),

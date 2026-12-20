@@ -1,3 +1,4 @@
+import 'dart:async' show Timer;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // ─── KMotion ──────────────────────────────────────────────────────────────────
 // Motion tokens. Every duration / curve in the UI should come from here so the
@@ -147,10 +149,39 @@ class KSpringSimulationCurve extends Curve {
 
 // ─── KHaptics ─────────────────────────────────────────────────────────────────
 // One map from *event* to intensity. Call sites name what happened, never how
-// hard to buzz. `enabled` is the single central gate.
+// hard to buzz. `enabled` is the single central gate: the device-wide
+// Haptics switch in Settings > Appearance, persisted in shared_preferences
+// and loaded before the first frame (`load()` in main). Nothing outside this
+// class calls HapticFeedback.
 
 abstract class KHaptics {
-  static bool enabled = true;
+  static const _prefKey = 'ui_haptics_enabled_v1';
+
+  /// The switch itself, for UI that shows it. On unless the user turned it off.
+  static final ValueNotifier<bool> enabledListenable = ValueNotifier<bool>(true);
+
+  static bool get enabled => enabledListenable.value;
+  static set enabled(bool on) => enabledListenable.value = on;
+
+  /// Reads the saved switch. A device setting, not an account one: it is
+  /// the same for whoever is signed in. A failed read keeps haptics on.
+  static Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      enabled = prefs.getBool(_prefKey) ?? true;
+    } catch (_) {
+      /* keep the default */
+    }
+  }
+
+  /// Flips the switch at once and saves it.
+  static Future<void> setEnabled(bool on) async {
+    enabled = on;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefKey, on);
+    } catch (_) {}
+  }
 
   /// Selection changed (tabs, chips, toggles, wheel ticks).
   static void select() {
@@ -180,5 +211,22 @@ abstract class KHaptics {
   /// Genuine milestone only (PR, workout complete, streak).
   static void milestone() {
     if (enabled) HapticFeedback.heavyImpact();
+  }
+
+  /// Rest is over: three strong pulses 170 ms apart, so it is felt in a hand
+  /// or a pocket. Returns the two pulses still to come so the caller can
+  /// cancel them (a new rest starts, the screen closes). Turning the switch
+  /// off mid-pattern silences the rest of it.
+  static List<Timer> restOver() {
+    if (!enabled) return <Timer>[];
+    HapticFeedback.heavyImpact();
+    void pulse() {
+      if (enabled) HapticFeedback.heavyImpact();
+    }
+
+    return [
+      Timer(const Duration(milliseconds: 170), pulse),
+      Timer(const Duration(milliseconds: 340), pulse),
+    ];
   }
 }

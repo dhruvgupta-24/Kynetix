@@ -339,8 +339,8 @@ class ParentCheckHeader extends StatelessWidget {
               borderRadius: KRadius.pill,
             ),
             child: Text(
-              'TEEN MODE',
-              style: KText.label.copyWith(color: KColor.ember, fontWeight: FontWeight.w800, letterSpacing: 1.2),
+              'Teen mode',
+              style: KText.label.copyWith(color: KColor.ember, fontWeight: FontWeight.w700),
             ),
           ),
           const SizedBox(height: KSpacing.md),

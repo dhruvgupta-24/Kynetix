@@ -420,7 +420,7 @@ const List<_FoodEntry> _db = [
 
   // ── Dairy / Snacks ────────────────────────────────────────────────────────
   // Milk 250 ml glass of toned milk (58 kcal, 3.2 g P per 100 ml) ≈ 145 kcal
-  // (servingMl=250 enables ml-based qty; matches MessCalibration.milkGlassMl)
+  // (servingMl=250 enables ml-based qty: one glass of milk is 250 ml)
   _FoodEntry(
     label:      'Milk (1 glass)',
     keywords:   ['milk', 'doodh'],

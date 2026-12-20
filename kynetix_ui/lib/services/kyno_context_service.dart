@@ -481,7 +481,7 @@ class KynoContextService {
       sectionMap.putIfAbsent(e.section.displayName, () => []).add(entryStr);
     }
 
-    final topSaved = SavedMealService.instance.search('a', limit: 5).map((m) => '${m.title} (${m.calories.toStringAsFixed(0)} kcal)').toList();
+    final topSaved = SavedMealService.instance.topMeals(limit: 5).map((m) => '${m.title} (${m.calories.toStringAsFixed(0)} kcal)').toList();
     final recurring = MealMemory.instance.recurringMeals.map((m) => '${m.rawInput} (${m.result.calories.mid.toStringAsFixed(0)} kcal)').toList();
     final rememberedCount = UserNutritionMemory.instance.allOverrides.length;
 

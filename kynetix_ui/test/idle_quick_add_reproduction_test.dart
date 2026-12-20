@@ -1,13 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:kynetix/services/nutrition_hydration_guard.dart';
-import 'package:kynetix/services/cloud_sync_service.dart';
 import 'package:kynetix/services/persistence_service.dart';
 import 'package:kynetix/services/nutrition_pipeline.dart';
 import 'package:kynetix/services/user_nutrition_memory.dart';
 import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/nutrition_result.dart';
-import 'package:kynetix/services/meal_memory.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
