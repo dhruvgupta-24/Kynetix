@@ -38,6 +38,11 @@ Future<void> main() async {
     yield LicenseEntryWithLineBreaks(const ['Inter', 'Inter Tight'], ofl);
     final bricolage = await rootBundle.loadString('assets/fonts/bricolage/OFL.txt');
     yield LicenseEntryWithLineBreaks(const ['Bricolage Grotesque'], bricolage);
+    // Packaged-food data looked up by barcode.
+    yield const LicenseEntryWithLineBreaks(['Open Food Facts'],
+        'Product data © Open Food Facts contributors, available under the Open Database License (ODbL) 1.0: '
+        'https://opendatacommons.org/licenses/odbl/1-0/. Product images are available under '
+        'Creative Commons Attribution ShareAlike. https://world.openfoodfacts.org');
   });
 
   // A plain graphite frame at once. Android won't draw the window (so the

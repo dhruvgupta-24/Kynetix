@@ -564,7 +564,7 @@ enum BarcodeSource {
 
   /// The provenance note on the product sheet.
   String note(String unit) => switch (this) {
-        BarcodeSource.openFoodFacts => 'From the label · per 100 $unit',
+        BarcodeSource.openFoodFacts => 'From Open Food Facts · per 100 $unit',
         BarcodeSource.labelPhoto    => 'From your label photo · per 100 $unit',
         BarcodeSource.userEntered   => 'You entered this · per 100 $unit',
       };
@@ -577,7 +577,7 @@ enum BarcodeSource {
 
   String get auditReason => switch (this) {
         BarcodeSource.openFoodFacts =>
-          'Open Food Facts barcode lookup, measured, not estimated',
+          'Open Food Facts barcode lookup (pack label data shared by contributors)',
         BarcodeSource.labelPhoto =>
           'Label read from a photo and confirmed by the user',
         BarcodeSource.userEntered => 'Label values entered by the user',

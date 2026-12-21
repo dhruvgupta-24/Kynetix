@@ -126,7 +126,7 @@ void main() {
 
     // The sheet shows what the pack says before anything is logged.
     expect(find.text("Lay's Classic Salted"), findsOneWidget);
-    expect(find.textContaining('From the label'), findsOneWidget);
+    expect(find.textContaining('From Open Food Facts'), findsOneWidget);
 
     // No pack size on this entry, so the label serving is the default.
     await tester.tap(find.text('Add 30 g to this meal'));

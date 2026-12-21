@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/barcode_product.dart';
@@ -92,9 +93,23 @@ class BarcodeFoodService {
   static const _cacheLimit = 200;
   static const _cacheTtl   = Duration(days: 30);
 
-  /// Open Food Facts asks API clients to identify themselves.
-  static const _userAgent =
-      'Kynetix/1.0 (Android nutrition logging; https://github.com/kynetix)';
+  /// Open Food Facts asks API clients to identify themselves as
+  /// AppName/Version (ContactEmail).
+  static String _userAgent = 'Kynetix/1.1 (kynetix.app@gmail.com)';
+  static bool _versioned = false;
+
+  /// The agent string now; the real version is read once in the background
+  /// and used from the next request on, so a scan never waits for it.
+  static String _agent() {
+    if (!_versioned) {
+      _versioned = true;
+      PackageInfo.fromPlatform().then((info) {
+        final v = info.version.trim();
+        if (v.isNotEmpty) _userAgent = 'Kynetix/$v (kynetix.app@gmail.com)';
+      }).catchError((_) {}).ignore();
+    }
+    return _userAgent;
+  }
 
   /// Only the fields we actually read — the full product document is large and
   /// this runs on mobile data.
@@ -146,7 +161,7 @@ class BarcodeFoodService {
       final res = await _http
           .get(
             Uri.parse('$_base/api/v2/product/$barcode.json?fields=$_fields'),
-            headers: const {'User-Agent': _userAgent},
+            headers: {'User-Agent': _agent()},
           )
           .timeout(_timeout);
 

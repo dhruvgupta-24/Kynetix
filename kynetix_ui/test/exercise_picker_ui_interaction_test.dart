@@ -230,8 +230,8 @@ void main() {
       final thumb = ExerciseMediaService.instance.getThumbnailUrl(sampleDef);
       final gif = ExerciseMediaService.instance.getAnimationUrl(sampleDef);
 
-      expect(thumb, contains('hasaneyldrm/exercises-dataset@main/images/0017-kiJ4Z2K.jpg'));
-      expect(gif, contains('hasaneyldrm/exercises-dataset@main/videos/0017-kiJ4Z2K.gif'));
+      expect(thumb, contains('hasaneyldrm/exercises-dataset@${ExerciseMediaService.datasetCommit}/images/0017-kiJ4Z2K.jpg'));
+      expect(gif, contains('hasaneyldrm/exercises-dataset@${ExerciseMediaService.datasetCommit}/videos/0017-kiJ4Z2K.gif'));
       expect(ExerciseMediaService.attribution, equals('© Gym visual, gymvisual.com'));
     });
 

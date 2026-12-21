@@ -9,15 +9,20 @@ class ExerciseMediaService {
   ExerciseMediaService._();
   static final ExerciseMediaService instance = ExerciseMediaService._();
 
+  // Pinned to one commit of the dataset: jsDelivr serves a commit as
+  // immutable and keeps it permanently, whereas @main is re-checked every 12
+  // hours and breaks within half a day if a file upstream moves.
+  static const String datasetCommit = '7455efae41b330c265e7cd4b78dfa848e7ce5ebd';
+
   static const String cdnBaseImages =
-      'https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/images';
+      'https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@$datasetCommit/images';
   static const String cdnBaseVideos =
-      'https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@main/videos';
+      'https://cdn.jsdelivr.net/gh/hasaneyldrm/exercises-dataset@$datasetCommit/videos';
 
   static const String rawBaseImages =
-      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/images';
+      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/$datasetCommit/images';
   static const String rawBaseVideos =
-      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos';
+      'https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/$datasetCommit/videos';
 
   /// The raw GitHub copy of a jsDelivr media url, used as a single retry
   /// when the CDN fails. Returns null for urls that are not dataset media.

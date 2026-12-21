@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../ui/k_meal_mark.dart';
 import '../config/app_theme.dart';
@@ -553,7 +554,7 @@ class _Header extends StatelessWidget {
   final BarcodeProduct product;
 
   IconData get _sourceIcon => switch (product.source) {
-        BarcodeSource.openFoodFacts => Icons.verified_outlined,
+        BarcodeSource.openFoodFacts => Icons.public_rounded,
         BarcodeSource.labelPhoto    => Icons.photo_camera_outlined,
         BarcodeSource.userEntered   => Icons.edit_note_rounded,
       };
@@ -590,6 +591,18 @@ class _Header extends StatelessWidget {
                   ),
                 ],
               ),
+              // Open Food Facts data is ODbL: credit it where it is shown,
+              // linking back to the product's page.
+              if (product.source == BarcodeSource.openFoodFacts)
+                KTextAction(
+                  '© Open Food Facts contributors · ODbL',
+                  semanticLabel: 'Open this product on Open Food Facts',
+                  haptic: false,
+                  onTap: () => launchUrl(
+                    Uri.parse('https://world.openfoodfacts.org/product/${product.barcode}'),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                ),
             ],
           ),
         ),

@@ -99,7 +99,10 @@ void main() {
       });
 
       expect(find.text('Parle-G Biscuit'), findsOneWidget);
-      expect(find.text('From the label · per 100 g'), findsOneWidget);
+      expect(find.text('From Open Food Facts · per 100 g'), findsOneWidget);
+      // ODbL: the data is credited, with a link back, wherever it is shown.
+      expect(find.text('© Open Food Facts contributors · ODbL'), findsOneWidget);
+      expect(find.bySemanticsLabel('Open this product on Open Food Facts'), findsOneWidget);
       expect(find.text('Whole pack · 40 g'), findsOneWidget);
       expect(find.text('1 serving · 15 g'), findsOneWidget);
       expect(find.text('Log 40 g to Breakfast'), findsOneWidget);
