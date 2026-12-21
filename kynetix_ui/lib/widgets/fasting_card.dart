@@ -69,20 +69,36 @@ class _FastingCardState extends State<FastingCard> {
         valueListenable: _clock,
         builder: (context, now, _) {
           final a = state.active;
+          // Starting or ending a fast swaps the face: the old one fades out
+          // fast, the new one fades in, and the card eases to the new
+          // height instead of jumping when the old face is removed. A line
+          // that comes or goes (a planned fast) eases the height the same
+          // way. Reduced motion: the new face and height show at once.
           return KCard(
-            child: AnimatedSwitcher(
+            child: AnimatedSize(
               duration: KMotion.of(context, KMotion.standard),
-              switchInCurve: KMotion.emphasizedCurve,
-              child: a != null
-                  ? _Active(key: const ValueKey('active'), status: FastStatus(a, now), onEnd: _end, onEditEnd: _editEnd)
-                  : _Idle(
-                      key: const ValueKey('idle'),
-                      state: state,
-                      now: now,
-                      onStart: _openStartSheet,
-                      onResume: _resume,
-                      onCancelSchedule: () => _svc.cancelSchedule(),
-                    ),
+              curve: KMotion.easeOut,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: KMotion.of(context, KMotion.standard),
+                reverseDuration: KMotion.of(context, KMotion.quick),
+                switchInCurve: KMotion.easeOut,
+                switchOutCurve: KMotion.accelerate,
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: AlignmentDirectional.topStart,
+                  children: [...previous, ?current],
+                ),
+                child: a != null
+                    ? _Active(key: const ValueKey('active'), status: FastStatus(a, now), onEnd: _end, onEditEnd: _editEnd)
+                    : _Idle(
+                        key: const ValueKey('idle'),
+                        state: state,
+                        now: now,
+                        onStart: _openStartSheet,
+                        onResume: _resume,
+                        onCancelSchedule: () => _svc.cancelSchedule(),
+                      ),
+              ),
             ),
           );
         },
