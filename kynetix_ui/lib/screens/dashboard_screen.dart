@@ -904,12 +904,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       style: KText.caption.copyWith(color: KColor.textMuted, fontWeight: FontWeight.w600),
                     ),
                   ),
-                  SizedBox(
-                    // Two-line pills: grow with the reader's text size.
-                    height: MediaQuery.textScalerOf(context).scale(64).clamp(64.0, 128.0),
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                  // A short row (your Quick Add items and a few recent
+                  // foods), so it is built whole: each pill takes the height
+                  // its words need, and long names wrap at any text size
+                  // instead of being cut.
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         for (final q in quickAdds)
                           _AgainPill(
@@ -1173,16 +1176,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           ),
           child: Padding(
             padding: EdgeInsets.fromLTRB(KSpacing.p, top, KSpacing.p, 0),
-            child: SizedBox(
-              height: 48,
+            // At least 48 tall; at large text sizes the bar grows and its
+            // words wrap instead of fading out.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       day,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.fade,
                       style: KText.h3.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -1205,7 +1207,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       color: calOver ? KColor.ember : KColor.textPrimary,
                     ),
                   ),
-                  Text(' $unit', style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary)),
+                  Flexible(
+                    child: Text(' $unit', style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary)),
+                  ),
                 ],
               ),
             ),
@@ -2134,27 +2138,22 @@ class FuelLabel extends StatelessWidget {
                     )),
                   ),
                   const SizedBox(height: KSpacing.xl),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _RingLegend(
-                          color: (calOver ? KRingColors.over : KRingColors.calories).first,
-                          label: 'Calories',
-                          value: thousands(consumedCal),
-                          of: hasCal ? '/ ${thousands(tCal)} kcal' : 'kcal',
-                        ),
-                      ),
-                      const SizedBox(width: KSpacing.lg),
-                      Expanded(
-                        child: _RingLegend(
-                          color: KRingColors.protein.first,
-                          label: proHit ? 'Protein, hit' : (hasPro ? 'Protein, $proLeft g left' : 'Protein'),
-                          value: '$consumedPro',
-                          of: hasPro ? '/ $tPro g' : 'g',
-                        ),
-                      ),
-                    ],
+                  // Side by side; at large text sizes the two lines stack so
+                  // each number keeps its full size and width.
+                  _legends(
+                    context,
+                    _RingLegend(
+                      color: (calOver ? KRingColors.over : KRingColors.calories).first,
+                      label: 'Calories',
+                      value: thousands(consumedCal),
+                      of: hasCal ? '/ ${thousands(tCal)} kcal' : 'kcal',
+                    ),
+                    _RingLegend(
+                      color: KRingColors.protein.first,
+                      label: proHit ? 'Protein, hit' : (hasPro ? 'Protein, $proLeft g left' : 'Protein'),
+                      value: '$consumedPro',
+                      of: hasPro ? '/ $tPro g' : 'g',
+                    ),
                   ),
                   if (calOver) ...[
                     const SizedBox(height: KSpacing.md),
@@ -2172,6 +2171,24 @@ class FuelLabel extends StatelessWidget {
           const SizedBox(height: KSpacing.md),
           footer!,
         ],
+      ],
+    );
+  }
+
+  static Widget _legends(BuildContext context, Widget calories, Widget protein) {
+    final big = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.5;
+    if (big) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [calories, const SizedBox(height: KSpacing.md), protein],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: calories),
+        const SizedBox(width: KSpacing.lg),
+        Expanded(child: protein),
       ],
     );
   }
@@ -2215,22 +2232,21 @@ class _RingLegend extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                KRollingNumber(
-                  value,
-                  style: KText.numMedium.copyWith(fontSize: 22, fontWeight: FontWeight.w800, color: KHeroInk.primary),
-                  alignment: AlignmentDirectional.centerStart,
-                ),
-                Text(' $of', maxLines: 1, style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.muted)),
-              ],
-            ),
+          // Full size at any text scale: "/ 2,000 kcal" wraps under the
+          // number rather than the pair shrinking to fit.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              KRollingNumber(
+                value,
+                style: KText.numMedium.copyWith(fontSize: 22, fontWeight: FontWeight.w800, color: KHeroInk.primary),
+                alignment: AlignmentDirectional.centerStart,
+              ),
+              Flexible(
+                child: Text(' $of', style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.muted)),
+              ),
+            ],
           ),
         ],
       );
@@ -3834,10 +3850,11 @@ class _AgainPill extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KText.bodyMedium.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
+              Text(title, style: KText.bodyMedium.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
               const SizedBox(height: 2),
-              Text(meta, maxLines: 1, style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: const [FontFeature.tabularFigures()])),
+              Text(meta, style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: const [FontFeature.tabularFigures()])),
             ],
           ),
         ),
@@ -3905,11 +3922,11 @@ class _BentoTile extends StatelessWidget {
                 child: Icon(icon, size: 14, color: accent),
               ),
               const SizedBox(width: 8),
+              // Labels, values and context wrap at large text sizes; the row
+              // grows both tiles to the taller one.
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
                 ),
               ),
@@ -3924,34 +3941,29 @@ class _BentoTile extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: KSpacing.md),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    // Numbers roll when they change; words just change.
-                    if (KRollingNumber.isRollable(value))
-                      KRollingNumber(value, style: valueStyle, alignment: AlignmentDirectional.centerStart)
-                    else
-                      Text(value, maxLines: 1, style: valueStyle),
-                    if (unit != null)
-                      Text(
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  // Numbers roll when they change; words just change (and
+                  // wrap, like "Pick a split" at a large text size).
+                  if (KRollingNumber.isRollable(value))
+                    KRollingNumber(value, style: valueStyle, alignment: AlignmentDirectional.centerStart)
+                  else
+                    Flexible(child: Text(value, style: valueStyle)),
+                  if (unit != null)
+                    Flexible(
+                      child: Text(
                         ' $unit',
-                        maxLines: 1,
                         style: KText.caption.copyWith(fontSize: 13, color: KColor.textMuted),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
               if (sub != null) ...[
                 const SizedBox(height: 3),
                 Text(
                   sub!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted),
                 ),
               ],
@@ -4107,6 +4119,26 @@ class _MealGroupRow extends StatelessWidget {
         .map((e) => (e.finalSavedInput.trim().isNotEmpty ? e.finalSavedInput : e.rawInput).trim())
         .where((t) => t.isNotEmpty)
         .join(', ');
+    // The total rolls to its new value when a meal joins the group.
+    final totals = [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          KRollingNumber.int(kcal, style: KText.numSmall.copyWith(fontSize: 15)),
+          Text(' kcal', style: KText.caption.copyWith(color: KColor.textMuted)),
+        ],
+      ),
+      const SizedBox(height: 3),
+      Text(
+        '$pro g protein',
+        style: KText.caption.copyWith(fontSize: 12, color: KColor.protein),
+      ),
+    ];
+    // At large text sizes the totals sit under the foods instead of beside
+    // them, so neither column is squeezed.
+    final big = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.5;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
@@ -4124,32 +4156,19 @@ class _MealGroupRow extends StatelessWidget {
               children: [
                 Text(section.displayName, style: KText.h3),
                 const SizedBox(height: 2),
+                // Everything that was eaten, in full.
                 Text(
                   what,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 13, color: KColor.textMuted),
                 ),
+                if (big) ...[const SizedBox(height: KSpacing.sm), ...totals],
               ],
             ),
           ),
-          const SizedBox(width: KSpacing.md),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: thousands(kcal), style: KText.numSmall.copyWith(fontSize: 15)),
-                  TextSpan(text: ' kcal', style: KText.caption.copyWith(color: KColor.textMuted)),
-                ]),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '$pro g protein',
-                style: KText.caption.copyWith(fontSize: 12, color: KColor.protein),
-              ),
-            ],
-          ),
+          if (!big) ...[
+            const SizedBox(width: KSpacing.md),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: totals),
+          ],
         ],
       ),
     );
