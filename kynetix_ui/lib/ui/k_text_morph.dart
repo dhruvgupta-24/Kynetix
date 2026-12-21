@@ -9,14 +9,16 @@ import '../config/app_theme.dart';
 /// rise in from below. [down] for moving back.
 enum KMorphDirection { up, down }
 
-/// A short label that morphs letter by letter when its text changes.
+/// A label that morphs letter by letter when its text changes.
 ///
-/// Letters shared at the start and the end stay whole (easing sideways
-/// when the middle changes width); changed letters roll a few pixels in the
-/// direction of travel with a plain fade, staggered left to right. While
-/// idle it is an ordinary [Text], so no ticker runs and no layer is added.
-/// Under reduced motion the new text just appears. Screen readers get the
-/// plain text, never the moving glyphs.
+/// Letters shared at the start and the end stay whole (easing to their new
+/// place when the middle changes width, across lines too); changed letters
+/// roll a few pixels in the direction of travel with a plain fade, staggered
+/// in reading order. Text wraps like any [Text] (several lines at large
+/// sizes or in a narrow slot, never cut or faded at the edge). While idle it
+/// is an ordinary [Text], so no ticker runs and no layer is added. Under
+/// reduced motion the new text just appears. Screen readers get the plain
+/// text, never the moving glyphs.
 class KTextMorph extends StatefulWidget {
   const KTextMorph(
     this.text, {
@@ -55,6 +57,10 @@ class _KTextMorphState extends State<KTextMorph> with SingleTickerProviderStateM
   AnimationController? _ctrl;
   _MorphScene? _scene;
 
+  // The width the text last had to wrap in, so a morph lays its letters out
+  // on the same lines the Text would.
+  double _maxWidth = double.infinity;
+
   @override
   void didUpdateWidget(covariant KTextMorph old) {
     super.didUpdateWidget(old);
@@ -77,6 +83,7 @@ class _KTextMorphState extends State<KTextMorph> with SingleTickerProviderStateM
       scaler: MediaQuery.textScalerOf(context),
       textDirection: Directionality.of(context),
       up: dir == KMorphDirection.up,
+      maxWidth: _maxWidth,
     );
     if (scene == null) return;
     _scene = scene;
@@ -110,17 +117,20 @@ class _KTextMorphState extends State<KTextMorph> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final scene = _scene;
     final ctrl = _ctrl;
-    final Widget body;
-    if (scene == null || ctrl == null || !ctrl.isAnimating) {
-      body = Text(widget.text, style: widget.style, maxLines: 1, softWrap: false, overflow: TextOverflow.fade);
-    } else {
-      body = ClipRect(
-        child: CustomPaint(
-          size: scene.size,
-          painter: _MorphPainter(scene: scene, t: ctrl),
-        ),
-      );
-    }
+    final body = LayoutBuilder(
+      builder: (context, constraints) {
+        _maxWidth = constraints.maxWidth;
+        if (scene == null || ctrl == null || !ctrl.isAnimating) {
+          return Text(widget.text, style: widget.style);
+        }
+        return ClipRect(
+          child: CustomPaint(
+            size: scene.size,
+            painter: _MorphPainter(scene: scene, t: ctrl),
+          ),
+        );
+      },
+    );
     return Semantics(label: widget.text, excludeSemantics: true, child: body);
   }
 }
@@ -158,6 +168,7 @@ class _MorphScene {
     required TextScaler scaler,
     required TextDirection textDirection,
     required bool up,
+    double maxWidth = double.infinity,
   }) {
     final a = from.characters.toList();
     final b = to.characters.toList();
@@ -167,8 +178,7 @@ class _MorphScene {
           text: TextSpan(text: s, style: style),
           textDirection: textDirection,
           textScaler: scaler,
-          maxLines: 1,
-        )..layout(),
+        )..layout(maxWidth: maxWidth),
     ];
     List<_Glyph?> place(List<String> chars, TextPainter layout) {
       final out = <_Glyph?>[];
@@ -186,7 +196,7 @@ class _MorphScene {
           textScaler: scaler,
           maxLines: 1,
         )..layout();
-        out.add(_Glyph(p, Offset(boxes.first.left, 0)));
+        out.add(_Glyph(p, Offset(boxes.first.left, boxes.first.top)));
       }
       return out;
     }
@@ -261,8 +271,7 @@ class _MorphPainter extends CustomPainter {
       final rank = s.changedRank[i];
       if (rank < 0) {
         if (n == null) continue;
-        final x = o == null ? n.offset.dx : o.offset.dx + (n.offset.dx - o.offset.dx) * whole;
-        n.painter.paint(canvas, Offset(x, n.offset.dy));
+        n.painter.paint(canvas, o == null ? n.offset : Offset.lerp(o.offset, n.offset, whole)!);
         continue;
       }
       final start = s.changedCount <= 1 ? 0.0 : s.staggerShare * rank / (s.changedCount - 1);

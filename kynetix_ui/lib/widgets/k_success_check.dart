@@ -252,10 +252,9 @@ class _KSuccessPillState extends State<KSuccessPill> with SingleTickerProviderSt
               opacity: _label,
               child: SlideTransition(
                 position: Tween(begin: const Offset(-0.08, 0), end: Offset.zero).animate(_label),
+                // Wraps at large text sizes rather than cutting the word.
                 child: Text(
                   widget.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: KText.family,
                     color: fg,
