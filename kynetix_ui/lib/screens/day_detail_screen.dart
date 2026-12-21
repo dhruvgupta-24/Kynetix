@@ -379,6 +379,12 @@ class _DayDetailContentState extends State<_DayDetailContent> {
   double _targetFiber = 30.0;
   bool _builtOnce = false;
 
+  /// The meal whose details are open in place; one at a time.
+  MealEntry? _openEntry;
+
+  void _toggleEntry(MealEntry e) =>
+      setState(() => _openEntry = identical(_openEntry, e) ? null : e);
+
   void _derive() {
     final target = NutritionTargetEngine().effectiveTargetForDate(
       widget.date,
@@ -861,6 +867,8 @@ class _DayDetailContentState extends State<_DayDetailContent> {
               onEdit: _openEditMeal,
               onDelete: (entry) => _handleDeleteWithUndo(section, entry),
               fadeNew: fadeNew,
+              openEntry: _openEntry,
+              onToggle: _toggleEntry,
             ),
           ),
         ),
@@ -1270,6 +1278,10 @@ class _MealSectionCard extends StatelessWidget {
   /// Fade a newly logged row in (the page was already showing).
   final bool fadeNew;
 
+  /// The meal whose details are open on this day, if any.
+  final MealEntry? openEntry;
+  final ValueChanged<MealEntry> onToggle;
+
   const _MealSectionCard({
     required this.section,
     required this.log,
@@ -1277,6 +1289,8 @@ class _MealSectionCard extends StatelessWidget {
     this.onEdit,
     required this.onDelete,
     this.fadeNew = false,
+    this.openEntry,
+    required this.onToggle,
   });
 
   @override
@@ -1363,6 +1377,8 @@ class _MealSectionCard extends StatelessWidget {
                             entry: entries[i],
                             onTap: onEdit != null ? () => onEdit!(entries[i]) : null,
                             onDelete: () => onDelete(entries[i]),
+                            expanded: identical(openEntry, entries[i]),
+                            onToggle: () => onToggle(entries[i]),
                           ),
                         ),
                       ],
@@ -1433,12 +1449,22 @@ class _SectionHead extends StatelessWidget {
 
 // ─── Entry tile ───────────────────────────────────────────────────────────────
 
+/// A logged meal. Tapping it opens its details in place (quality, macros,
+/// what to check, Edit); one meal is open at a time per day.
 class _EntryTile extends StatelessWidget {
   final MealEntry entry;
   final VoidCallback? onTap;
   final VoidCallback onDelete;
+  final bool expanded;
+  final VoidCallback onToggle;
 
-  const _EntryTile({required this.entry, this.onTap, required this.onDelete});
+  const _EntryTile({
+    required this.entry,
+    this.onTap,
+    required this.onDelete,
+    required this.expanded,
+    required this.onToggle,
+  });
 
   static Color _qualityColor(int score) => score >= 80
       ? KColor.success
@@ -1481,262 +1507,239 @@ class _EntryTile extends StatelessWidget {
           ],
         ),
       ),
-      child: Pressable(
-        onTap: () => _showMealDetailSheet(context, entry, onTap),
-        scale: 0.985,
-        borderRadius: BorderRadius.zero,
-        semanticLabel: '${entry.finalSavedInput}, $kcal, $prot protein, logged at $time. Open details',
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 12, 0, 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      entry.finalSavedInput,
-                      style: KText.bodyMedium.copyWith(
-                        fontSize: 15,
-                        color: KColor.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    KDotStats([
-                      KDotStat('$kcalN', 'kcal', color: KColor.ember),
-                      KDotStat('$protN', 'g protein', color: KColor.protein),
-                      if (calMid >= 50 && entry.result.mealQualityScore != null)
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Pressable(
+            onTap: onToggle,
+            scale: 0.985,
+            borderRadius: BorderRadius.zero,
+            semanticLabel: '${entry.finalSavedInput}, $kcal, $prot protein, logged at $time. '
+                '${expanded ? 'Hide details' : 'Show details'}',
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 12, 0, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          'Quality ${entry.result.mealQualityScore}',
-                          style: KText.caption.copyWith(
-                            fontSize: 13,
-                            color: _qualityColor(entry.result.mealQualityScore!),
+                          entry.finalSavedInput,
+                          style: KText.bodyMedium.copyWith(
+                            fontSize: 15,
+                            color: KColor.textPrimary,
                             fontWeight: FontWeight.w600,
+                            height: 1.35,
                           ),
                         ),
-                    ]),
-                  ],
-                ),
-              ),
-              const SizedBox(width: KSpacing.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    time,
-                    style: KText.numSmall.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: KColor.textMuted,
+                        const SizedBox(height: 4),
+                        KDotStats([
+                          KDotStat('$kcalN', 'kcal', color: KColor.ember),
+                          KDotStat('$protN', 'g protein', color: KColor.protein),
+                          if (calMid >= 50 && entry.result.mealQualityScore != null)
+                            Text(
+                              'Quality ${entry.result.mealQualityScore}',
+                              style: KText.caption.copyWith(
+                                fontSize: 13,
+                                color: _qualityColor(entry.result.mealQualityScore!),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ]),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  KIcon(KIcons.next, size: 18, color: KColor.textDisabled),
+                  const SizedBox(width: KSpacing.sm),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        time,
+                        style: KText.numSmall.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: KColor.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      // Points down while the details are open.
+                      AnimatedRotation(
+                        turns: expanded ? 0.25 : 0,
+                        duration: KMotion.of(context, KMotion.quick),
+                        curve: KMotion.easeOut,
+                        child: KIcon(KIcons.next, size: 18, color: KColor.textDisabled),
+                      ),
+                    ],
+                  ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
+          // Details open in place: the row eases taller (standard) and they fade
+          // in at quick; under reduced motion they are simply there.
+          EaseSize(
+            count: expanded ? 1 : 0,
+            child: !expanded
+                ? const SizedBox(width: double.infinity)
+                : RowFadeIn(
+                    key: const ValueKey('details'),
+                    play: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: KSpacing.lg),
+                      child: _MealDetails(entry: entry, onEdit: onTap),
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }
 }
 
-void _showMealDetailSheet(BuildContext context, MealEntry entry, VoidCallback? onEditClick) {
-  final carbs = entry.result.carbohydrates;
-  final fat = entry.result.fat;
-  final fiber = entry.result.fiber;
-  final sugar = entry.result.sugar;
-  final satFat = entry.result.saturatedFat;
-  final sodium = entry.result.sodium;
-  // Same rule as the row: water, black coffee or a diet soda has no meal
-  // quality to judge, so under 50 kcal there is no score ring.
-  final score = entry.result.calories.mid >= 50 ? entry.result.mealQualityScore : null;
-  final userWarnings = entry.result.userFacingWarnings;
+/// What a meal is made of, shown in place under its row: the quality score
+/// and the one thing to try next time, every macro, anything worth checking,
+/// and Edit.
+class _MealDetails extends StatelessWidget {
+  const _MealDetails({required this.entry, this.onEdit});
+  final MealEntry entry;
+  final VoidCallback? onEdit;
 
-  showKSheet<void>(
-    context: context,
-    builder: (ctx) {
-      final scoreColor = score == null
-          ? KColor.textMuted
-          : (score >= 80
-              ? KColor.success
-              : (score >= 60 ? KColor.textSecondary : KColor.ember));
-      return SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(KSpacing.p, 0, KSpacing.p, KSpacing.xxl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const KDragHandle(),
-                const SizedBox(height: KSpacing.md),
-                Row(
+  @override
+  Widget build(BuildContext context) {
+    final carbs = entry.result.carbohydrates;
+    final fat = entry.result.fat;
+    final fiber = entry.result.fiber;
+    final sugar = entry.result.sugar;
+    final satFat = entry.result.saturatedFat;
+    final sodium = entry.result.sodium;
+    // Same rule as the row: water, black coffee or a diet soda has no meal
+    // quality to judge, so under 50 kcal there is no score ring.
+    final score = entry.result.calories.mid >= 50 ? entry.result.mealQualityScore : null;
+    final userWarnings = entry.result.userFacingWarnings;
+    final scoreColor = score == null
+        ? KColor.textMuted
+        : (score >= 80
+            ? KColor.success
+            : (score >= 60 ? KColor.textSecondary : KColor.ember));
+    final locked = entry.result.macrosLockedByUser;
+    final cards = <Widget>[
+      _buildGridMacroCell('Calories', _macroLabel(entry.result.calories.min, entry.result.calories.max, 'kcal'), KColor.ember, locked: locked),
+      _buildGridMacroCell('Protein',  _macroLabel(entry.result.protein.min,  entry.result.protein.max,  'g'),    KColor.protein, locked: locked),
+      // When macros are locked always show carbs/fat/fiber, even if 0.
+      if (locked || (carbs != null && (carbs.max > 0 || carbs.min > 0)))
+        _buildGridMacroCell('Carbs', _macroLabel(carbs?.min ?? 0, carbs?.max ?? 0, 'g'), KColor.carbs, locked: locked),
+      if (locked || (fat != null && (fat.max > 0 || fat.min > 0)))
+        _buildGridMacroCell('Fat', _macroLabel(fat?.min ?? 0, fat?.max ?? 0, 'g'), KColor.fat, locked: locked),
+      if (locked || (fiber != null && (fiber.max > 0 || fiber.min > 0)))
+        _buildGridMacroCell('Fiber', _macroLabel(fiber?.min ?? 0, fiber?.max ?? 0, 'g'), KColor.fiber, locked: locked),
+      if (sugar != null && (sugar.max > 0 || sugar.min > 0))
+        _buildGridMacroCell('Sugar', _macroLabel(sugar.min, sugar.max, 'g'), KColor.carbs),
+      if (satFat != null && (satFat.max > 0 || satFat.min > 0))
+        _buildGridMacroCell('Sat. fat', _macroLabel(satFat.min, satFat.max, 'g'), KColor.fat),
+      if (sodium != null && (sodium.max > 0 || sodium.min > 0))
+        _buildGridMacroCell('Sodium', _macroLabel(sodium.min, sodium.max, 'mg'), KColor.textSecondary),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (score != null) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              RepaintBoundary(
+                child: KRing(
+                  progress: (score / 100).clamp(0.0, 1.0),
+                  colors: [scoreColor.withValues(alpha: 0.7), scoreColor],
+                  size: 44,
+                  stroke: 4,
+                  semanticsLabel: 'Meal quality',
+                  child: Text(
+                    '$score',
+                    style: KText.numSmall.copyWith(fontSize: 14, fontWeight: FontWeight.w800, color: scoreColor),
+                  ),
+                ),
+              ),
+              const SizedBox(width: KSpacing.md),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(entry.finalSavedInput, style: KText.h2),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Logged at ${entry.addedAt.hour.toString().padLeft(2, '0')}:${entry.addedAt.minute.toString().padLeft(2, '0')} · ${entry.section.displayName}',
-                            style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
-                          ),
-                        ],
+                    Text('Meal quality', style: KText.h3.copyWith(fontSize: 14)),
+                    if (entry.result.mealQualityExplanation != null &&
+                        entry.result.mealQualityExplanation!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        entry.result.mealQualityExplanation!,
+                        style: KText.caption.copyWith(fontSize: 13, height: 1.45),
                       ),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.close_rounded, color: KColor.textSecondary, size: 20),
-                      tooltip: 'Close',
-                      onPressed: () => Navigator.pop(ctx),
-                      style: IconButton.styleFrom(backgroundColor: KColor.cardHigh),
-                    ),
+                    ],
+                    // The one specific thing to try next time (fried, sweet,
+                    // salt, protein or veg). A 90+ plate needs none.
+                    if (score < 90 &&
+                        entry.result.mealQualityImprovement != null &&
+                        entry.result.mealQualityImprovement!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        entry.result.mealQualityImprovement!,
+                        style: KText.caption.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: KSpacing.xl),
-                if (score != null) ...[
-                  // The sheet's slide is its entrance; the content is just there.
-                  KCard(
-                    boxShadow: const [],
-                    child: Row(
-                      children: [
-                        RepaintBoundary(
-                          child: KRing(
-                            progress: (score / 100).clamp(0.0, 1.0),
-                            colors: [scoreColor.withValues(alpha: 0.7), scoreColor],
-                            size: 52,
-                            stroke: 5,
-                            semanticsLabel: 'Meal quality',
-                            child: Text(
-                              '$score',
-                              style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w800, color: scoreColor),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: KSpacing.lg),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Meal quality', style: KText.h3),
-                              if (entry.result.mealQualityExplanation != null &&
-                                  entry.result.mealQualityExplanation!.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  entry.result.mealQualityExplanation!,
-                                  style: KText.caption.copyWith(fontSize: 13, height: 1.45),
-                                ),
-                              ],
-                              // The one specific thing to try next time (fried,
-                              // sweet, salt, protein or veg). A 90+ plate needs none.
-                              if (score < 90 &&
-                                  entry.result.mealQualityImprovement != null &&
-                                  entry.result.mealQualityImprovement!.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  entry.result.mealQualityImprovement!,
-                                  style: KText.caption.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: KSpacing.xl),
-                ],
-                Text('Macros', style: KText.h3.copyWith(color: KColor.textSecondary, fontSize: 14)),
-                const SizedBox(height: 10),
-                Builder(builder: (c) {
-                  final locked = entry.result.macrosLockedByUser;
-                  final cards = <Widget>[
-                    _buildGridMacroCell('Calories', _macroLabel(entry.result.calories.min, entry.result.calories.max, 'kcal'), KColor.ember, locked: locked),
-                    _buildGridMacroCell('Protein',  _macroLabel(entry.result.protein.min,  entry.result.protein.max,  'g'),    KColor.protein, locked: locked),
-                    // When macros are locked always show carbs/fat/fiber, even if 0.
-                    if (locked || (carbs != null && (carbs.max > 0 || carbs.min > 0)))
-                      _buildGridMacroCell('Carbs', _macroLabel(carbs?.min ?? 0, carbs?.max ?? 0, 'g'), KColor.carbs, locked: locked),
-                    if (locked || (fat != null && (fat.max > 0 || fat.min > 0)))
-                      _buildGridMacroCell('Fat', _macroLabel(fat?.min ?? 0, fat?.max ?? 0, 'g'), KColor.fat, locked: locked),
-                    if (locked || (fiber != null && (fiber.max > 0 || fiber.min > 0)))
-                      _buildGridMacroCell('Fiber', _macroLabel(fiber?.min ?? 0, fiber?.max ?? 0, 'g'), KColor.fiber, locked: locked),
-                    if (sugar != null && (sugar.max > 0 || sugar.min > 0))
-                      _buildGridMacroCell('Sugar', _macroLabel(sugar.min, sugar.max, 'g'), KColor.carbs),
-                    if (satFat != null && (satFat.max > 0 || satFat.min > 0))
-                      _buildGridMacroCell('Sat. fat', _macroLabel(satFat.min, satFat.max, 'g'), KColor.fat),
-                    if (sodium != null && (sodium.max > 0 || sodium.min > 0))
-                      _buildGridMacroCell('Sodium', _macroLabel(sodium.min, sodium.max, 'mg'), KColor.textSecondary),
-                  ];
-
-                  // Two-column flow with intrinsic heights, so large text
-                  // grows the cells instead of overflowing a fixed ratio.
-                  return LayoutBuilder(
-                    builder: (context, box) {
-                      final cellW = (box.maxWidth - 10) / 2;
-                      return Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          for (final card in cards) SizedBox(width: cellW, child: card),
-                        ],
-                      );
-                    },
-                  );
-                }),
-                if (userWarnings.isNotEmpty) ...[
-                  const SizedBox(height: KSpacing.xl),
-                  Text('Worth checking', style: KText.h3.copyWith(color: KColor.textSecondary, fontSize: 14)),
-                  const SizedBox(height: KSpacing.sm),
-                  ...userWarnings.map((w) => Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.only(top: 2.0),
-                          child: Icon(Icons.info_outline_rounded,
-                              color: KColor.warning, size: 13),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            w,
-                            style: KText.caption.copyWith(
-                              fontSize: 13,
-                              color: KColor.textSecondary,
-                              height: 1.45,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )),
-                ],
-                if (onEditClick != null) ...[
-                  const SizedBox(height: KSpacing.xxl),
-                  KButton(
-                    label: 'Edit this meal',
-                    icon: Icons.edit_rounded,
-                    width: double.infinity,
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      onEditClick();
-                    },
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
           ),
+          const SizedBox(height: KSpacing.lg),
+        ],
+        // Two-column flow with intrinsic heights, so large text grows the
+        // cells instead of overflowing a fixed ratio.
+        LayoutBuilder(
+          builder: (context, box) {
+            final cellW = (box.maxWidth - 10) / 2;
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final card in cards) SizedBox(width: cellW, child: card),
+              ],
+            );
+          },
         ),
-      );
-    },
-  );
+        if (userWarnings.isNotEmpty) ...[
+          const SizedBox(height: KSpacing.lg),
+          Text('Worth checking', style: KText.h3.copyWith(color: KColor.textSecondary, fontSize: 14)),
+          const SizedBox(height: KSpacing.sm),
+          for (final w in userWarnings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2.0),
+                    child: Icon(Icons.info_outline_rounded, color: KColor.warning, size: 13),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      w,
+                      style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        if (onEdit != null) ...[
+          const SizedBox(height: KSpacing.sm),
+          KTextAction('Edit this meal', icon: Icons.edit_rounded, onTap: onEdit!),
+        ],
+      ],
+    );
+  }
 }
 
 Widget _buildGridMacroCell(String name, String value, Color color, {bool locked = false}) {

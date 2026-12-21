@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:kynetix/config/app_theme.dart';
 import 'package:kynetix/models/day_log.dart';
+import 'package:kynetix/models/nutrition_result.dart';
 import 'package:kynetix/screens/dashboard_screen.dart';
 import 'package:kynetix/screens/day_detail_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
@@ -71,6 +72,54 @@ void main() {
       now.subtract(const Duration(days: 1)).day,
       now.subtract(const Duration(days: 2)).day,
     ]);
+    await _unmount(tester);
+  });
+
+  testWidgets('a meal opens its details in place, one at a time', (tester) async {
+    tester.view.physicalSize = const Size(1080, 4200);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final now = DateTime.now();
+    MealEntry meal(String name, int minute) => MealEntry(
+          rawInput: name,
+          finalSavedInput: name,
+          section: MealSection.lunch,
+          addedAt: DateTime(now.year, now.month, now.day, 13, minute),
+          dayOfWeek: now.weekday,
+          parsedFoods: [name],
+          result: NutritionResult.createCustom(canonicalMeal: name, calories: 420, protein: 21, source: 'test'),
+        );
+    logFor(now)
+      ..add(MealSection.lunch, meal('rajma chawal', 0))
+      ..add(MealSection.lunch, meal('paneer roll', 5));
+
+    await tester.pumpWidget(MaterialApp(home: DayDetailScreen(date: now)));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Edit this meal'), findsNothing);
+
+    await tester.ensureVisible(find.text('rajma chawal'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('rajma chawal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit this meal'), findsOneWidget);
+    final open = tester.getRect(find.text('Edit this meal'));
+    expect(open.top, greaterThan(tester.getRect(find.text('rajma chawal')).bottom));
+    expect(open.top, lessThan(tester.getRect(find.text('paneer roll')).top));
+
+    // Opening the other meal closes the first.
+    await tester.ensureVisible(find.text('paneer roll'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('paneer roll'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit this meal'), findsOneWidget);
+    expect(tester.getRect(find.text('Edit this meal')).top, greaterThan(tester.getRect(find.text('paneer roll')).bottom));
+
+    await tester.ensureVisible(find.text('paneer roll'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('paneer roll'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit this meal'), findsNothing);
+    expect(tester.takeException(), isNull);
     await _unmount(tester);
   });
 
