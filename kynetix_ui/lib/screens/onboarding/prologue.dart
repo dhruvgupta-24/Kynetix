@@ -17,7 +17,9 @@ import 'scene_backdrop.dart';
 ///
 /// Each beat holds for a few seconds or until a tap; "Skip" leaves at once.
 /// Under reduced motion nothing animates: each beat appears complete and
-/// waits for a tap.
+/// waits for a tap. With a screen reader on there is no auto-advance either
+/// (WCAG 2.2.2): the reader sets the pace. Haptics answer taps only, never
+/// the timer.
 class OnboardingPrologue extends StatefulWidget {
   const OnboardingPrologue({super.key, required this.onDone});
 
@@ -61,23 +63,28 @@ class _OnboardingPrologueState extends State<OnboardingPrologue> {
 
   void _schedule() {
     _timer?.cancel();
-    // Reduced motion: no auto-advance; the reader sets the pace.
-    if (KMotion.reduced(context)) return;
+    // Reduced motion or a screen reader: no auto-advance; the reader sets
+    // the pace.
+    if (KMotion.reduced(context) || MediaQuery.accessibleNavigationOf(context)) return;
     if (_beat < _beats.length - 1) {
       _timer = Timer(OnboardingPrologue.beatDuration, _next);
     }
   }
 
-  void _next() {
+  /// The next beat. [byTap]: the person asked for it, so it ticks; the
+  /// timer advances silently.
+  void _next({bool byTap = false}) {
     if (!mounted || _left) return;
     if (_beat >= _beats.length - 1) {
       _leave();
       return;
     }
-    KHaptics.select();
+    if (byTap) KHaptics.select();
     setState(() => _beat++);
     _schedule();
   }
+
+  void _tapNext() => _next(byTap: true);
 
   void _leave() {
     if (_left) return;
@@ -104,7 +111,7 @@ class _OnboardingPrologueState extends State<OnboardingPrologue> {
       intensity: 0.5,
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: last ? null : _next,
+        onTap: last ? null : _tapNext,
         child: Stack(
           children: [
             Positioned(
@@ -169,7 +176,7 @@ class _OnboardingPrologueState extends State<OnboardingPrologue> {
                               key: const ValueKey('tap'),
                               button: true,
                               label: 'Next',
-                              onTap: _next,
+                              onTap: _tapNext,
                               child: SizedBox(
                                 height: 52,
                                 child: Center(
@@ -331,7 +338,7 @@ class _LiftDemoState extends State<_LiftDemo> {
     _t = Timer.periodic(const Duration(milliseconds: 650), (t) {
       if (!mounted) return t.cancel();
       if (_week < _weeks.length - 1) {
-        KHaptics.select();
+        // No haptic: nobody touched anything.
         setState(() => _week++);
       } else {
         t.cancel();
