@@ -119,7 +119,10 @@ class AppShellState extends State<AppShell> {
     go();
   }
 
-  void _expandDock() => _compact.value = false;
+  void _expandDock() {
+    _dockRule.reset();
+    _compact.value = false;
+  }
 
   @override
   void dispose() {
@@ -560,13 +563,13 @@ class AppShellState extends State<AppShell> {
   void switchToTab(int index) {
     if (!mounted) return;
     if (index == _tab) {
-      _compact.value = false;
+      _expandDock();
       AppShell.tabReselected.value = -1;
       AppShell.tabReselected.value = index;
       return;
     }
     KHaptics.select();
-    _compact.value = false;
+    _expandDock();
     setState(() => _tab = index);
     AppShell.currentTab.value = index;
     AnalyticsService.instance.track('screen_view', {'tab': const ['nutrition', 'train', 'kyno', 'profile'][index.clamp(0, 3)]});
@@ -575,12 +578,17 @@ class AppShellState extends State<AppShell> {
   // ── The island follows the scroll ─────────────────────────────────────────
   // Scrolling down a tab shrinks the dock to the open tab; scrolling up, or
   // reaching the top, grows it back. Only vertical scrolls of the page itself
-  // count (not horizontal strips or nested lists).
+  // count (not horizontal strips or nested lists). The thresholds are
+  // distances travelled since the scroll last changed direction (16 px down
+  // to shrink, 12 px up to grow), never per-update deltas, so a 144 Hz phone
+  // (smaller steps per frame) behaves exactly like a 60 Hz one. Reduced
+  // motion keeps the full dock: nothing changes size under the content.
 
   // A notifier, not State: a threshold crossing rebuilds only the dock, never
   // the shell, the aurora or the tabs. ValueNotifier ignores same-value sets,
   // so scroll updates that don't cross a threshold cost nothing.
   final _compact = ValueNotifier<bool>(false);
+  final _dockRule = DockScrollRule();
 
   // Another screen on top (a pushed page or sheet) owns the scroll; its
   // movement, or the dashboard settling underneath it, must not shrink the
@@ -588,7 +596,7 @@ class AppShellState extends State<AppShell> {
   Animation<double>? _coverAnim;
 
   void _onCovered(AnimationStatus status) {
-    if (status == AnimationStatus.dismissed) _compact.value = false;
+    if (status == AnimationStatus.dismissed) _expandDock();
   }
 
   @override
@@ -604,11 +612,15 @@ class AppShellState extends State<AppShell> {
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical || n is! ScrollUpdateNotification) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    final d = n.scrollDelta ?? 0;
-    final px = n.metrics.pixels;
-    final now = _compact.value;
-    final next = px < 80 ? false : (d > 6 ? true : (d < -6 ? false : now));
-    if (next != now) _compact.value = next;
+    if (KMotion.reduced(context)) {
+      _compact.value = false;
+      return false;
+    }
+    _compact.value = _dockRule.next(
+      compact: _compact.value,
+      delta: n.scrollDelta ?? 0,
+      pixels: n.metrics.pixels,
+    );
     return false;
   }
 
@@ -661,6 +673,39 @@ class AppShellState extends State<AppShell> {
         ),
       ),
     );
+  }
+}
+
+/// When the dock shrinks to the open tab. Thresholds are distances scrolled
+/// since the last change of direction, never one update's delta: per-frame
+/// deltas shrink as the refresh rate rises (a 6 px-per-update rule needed
+/// ~860 px/s at 144 Hz but ~360 px/s at 60 Hz).
+@visibleForTesting
+class DockScrollRule {
+  /// Scrolled this far toward the end of the page in one direction: shrink.
+  static const double shrinkAfter = 16;
+
+  /// Scrolled this far back toward the top in one direction: grow.
+  static const double growAfter = 12;
+
+  /// Near the top of the page the dock is always full.
+  static const double topZone = 80;
+
+  // Signed distance since the last change of direction (positive = down).
+  double _run = 0;
+
+  /// Forget the current run (the dock was expanded another way).
+  void reset() => _run = 0;
+
+  /// The dock's state after one scroll update of [delta] px that left the
+  /// page at [pixels]; [compact] is the state before it.
+  bool next({required bool compact, required double delta, required double pixels}) {
+    if (delta == 0) return compact;
+    _run = (delta > 0) == (_run > 0) ? _run + delta : delta;
+    if (pixels < topZone) return false;
+    if (_run >= shrinkAfter) return true;
+    if (_run <= -growAfter) return false;
+    return compact;
   }
 }
 
@@ -910,10 +955,12 @@ class _KDock extends StatelessWidget {
               tween: Tween(end: currentIndex.toDouble()),
               duration: dur,
               curve: curve,
+              // Shrinking gets out of the content's way at the standard
+              // pace; growing back answers a scroll up or a tap faster.
               builder: (context, sel, _) => TweenAnimationBuilder<double>(
                 tween: Tween(end: compact ? 1 : 0),
-                duration: dur,
-                curve: curve,
+                duration: KMotion.of(context, compact ? KMotion.standard : KMotion.tab),
+                curve: KMotion.easeOut,
                 builder: (context, shrink, _) => TweenAnimationBuilder<double>(
                   tween: Tween(end: action == null ? 0 : 1),
                   duration: dur,
