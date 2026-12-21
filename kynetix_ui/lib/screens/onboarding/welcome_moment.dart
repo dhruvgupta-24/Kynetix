@@ -62,10 +62,17 @@ class _WelcomeMomentState extends State<WelcomeMoment>
     return first.isEmpty ? "You're all set." : "You're all set, $first.";
   }
 
+  /// The whole moment's opacity: fade up, hold, fade away to plain bg.
+  late final Animation<double> _scene = _c.drive(TweenSequence<double>([
+    TweenSequenceItem(tween: Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: KMotion.easeOut)), weight: 22),
+    TweenSequenceItem(tween: ConstantTween(1.0), weight: 62),
+    TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.0).chain(CurveTween(curve: KMotion.accelerate)), weight: 16),
+  ]));
+
   @override
   Widget build(BuildContext context) {
     final still = KMotion.reduced(context);
-    double seg(double a, double b, [Curve curve = KMotion.decelerate]) {
+    double seg(double a, double b, [Curve curve = KMotion.easeOut]) {
       if (still) return 1;
       final t = ((_c.value - a) / (b - a)).clamp(0.0, 1.0);
       return curve.transform(t);
@@ -83,37 +90,37 @@ class _WelcomeMomentState extends State<WelcomeMoment>
         onTap: _finish,
         child: ColoredBox(
           color: KColor.bg,
-          child: AnimatedBuilder(
-            animation: _c,
-            builder: (context, _) {
-              // Scene and copy fade up, hold, then fade away to plain bg.
-              final inScene = seg(0.0, 0.22);
-              final out = still ? 0.0 : seg(0.84, 1.0, KMotion.accelerate);
-              final line = seg(0.08, 0.38);
-              final sub = seg(0.20, 0.50);
-              final fill = still ? 0.0 : seg(0.10, 0.84, Curves.linear);
-              return Opacity(
-                opacity: (inScene * (1 - out)).clamp(0.0, 1.0),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    const KSceneBackdrop(
-                      asset: KScene.lifter,
-                      alignment: Alignment(0.2, -0.2),
-                      veil: 1.15,
-                    ),
-                    SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                            KSpacing.xxl, 0, KSpacing.xxl, KSpacing.xxl),
-                        child: Column(
+          // The scene and copy fade as one layer (a FadeTransition, not a
+          // full-screen Opacity rebuilt every frame over the scene's
+          // ShaderMask); only the copy block rebuilds per frame.
+          child: FadeTransition(
+            opacity: still ? kAlwaysCompleteAnimation : _scene,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const KSceneBackdrop(
+                  asset: KScene.lifter,
+                  alignment: Alignment(0.2, -0.2),
+                  veil: 1.15,
+                ),
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                        KSpacing.xxl, 0, KSpacing.xxl, KSpacing.xxl),
+                    child: AnimatedBuilder(
+                      animation: _c,
+                      builder: (context, _) {
+                        final line = seg(0.08, 0.38);
+                        final sub = seg(0.20, 0.50);
+                        final fill = still ? 0.0 : seg(0.10, 0.84, Curves.linear);
+                        return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Spacer(flex: 3),
                             Opacity(
                               opacity: line,
                               child: Transform.translate(
-                                offset: Offset(0, 18 * (1 - line)),
+                                offset: Offset(0, 16 * (1 - line)),
                                 child: Text(
                                   _line,
                                   style: KText.display.copyWith(
@@ -164,13 +171,13 @@ class _WelcomeMomentState extends State<WelcomeMoment>
                               style: KText.caption.copyWith(color: KColor.textMuted),
                             ),
                           ],
-                        ),
-                      ),
+                        );
+                      },
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              ],
+            ),
           ),
         ),
       ),
