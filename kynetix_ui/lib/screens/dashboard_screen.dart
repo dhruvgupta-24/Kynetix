@@ -1375,39 +1375,48 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
               onToggle: _toggleCalendar,
             ),
             const SizedBox(height: KSpacing.xs),
-            AnimatedSize(
-              duration: KMotion.of(context, KMotion.standard),
-              curve: KMotion.emphasizedCurve,
-              alignment: Alignment.topCenter,
+            // One weekday row for both views, so it never moves.
+            const _WeekdayRow(),
+            const SizedBox(height: 6),
+            // Expanding eases the height open; the month fades in at quick
+            // and slides down from where the week strip was, so the picked
+            // week stays put under the eye. Collapsing closes fast and the
+            // strip fades back in.
+            EaseSize(
+              count: _calendarExpanded ? 1 : 0,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Offstage(
                     offstage: !_calendarExpanded,
-                    child: SizedBox(
-                      height: 272,
-                      child: PageView.builder(
-                        controller: _calendarPageController,
-                        onPageChanged: (index) {
-                          if (!_calendarExpanded) return; // driven by _shiftWeek
-                          kHapticSelect();
-                          setState(() {
-                            _focusedMonth = _monthFromIndex(index);
-                            _weekAnchor = null;
-                          });
-                        },
-                        itemBuilder: (context, index) {
-                          // Collapsed: the pager only has to keep its
-                          // position, so skip building ~40 hidden cells.
-                          if (!_calendarExpanded) return const SizedBox.shrink();
-                          final month = _monthFromIndex(index);
-                          return _CalendarGrid(
-                            focusedMonth: month,
-                            selectedDate: _selectedDate,
-                            marks:        marks,
-                            onSelect:     _selectDay,
-                          );
-                        },
+                    child: _CalendarUnfold(
+                      open: _calendarExpanded,
+                      lift: _CalendarGrid.rowHeight * _CalendarGrid.rowOf(_stripAnchor(), _focusedMonth),
+                      child: SizedBox(
+                        height: _CalendarGrid.rowHeight * 6,
+                        child: PageView.builder(
+                          controller: _calendarPageController,
+                          onPageChanged: (index) {
+                            if (!_calendarExpanded) return; // driven by _shiftWeek
+                            kHapticSelect();
+                            setState(() {
+                              _focusedMonth = _monthFromIndex(index);
+                              _weekAnchor = null;
+                            });
+                          },
+                          itemBuilder: (context, index) {
+                            // Collapsed: the pager only has to keep its
+                            // position, so skip building ~40 hidden cells.
+                            if (!_calendarExpanded) return const SizedBox.shrink();
+                            final month = _monthFromIndex(index);
+                            return _CalendarGrid(
+                              focusedMonth: month,
+                              selectedDate: _selectedDate,
+                              marks:        marks,
+                              onSelect:     _selectDay,
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -1415,30 +1424,26 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   // never re-attaches on a stale week.
                   Offstage(
                     offstage: _calendarExpanded,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const _WeekdayRow(),
-                        const SizedBox(height: 6),
-                        SizedBox(
-                          height: 48,
-                          child: PageView.builder(
-                            controller: _weekPageController,
-                            onPageChanged: (index) {
-                              if (_calendarExpanded) return;
-                              final delta = index - _weekIndex(_weekStartOf(_stripAnchor()));
-                              if (delta != 0) _shiftWeek(delta * 7);
-                            },
-                            itemBuilder: (context, index) => _WeekStrip(
-                              weekStart:    _weekFromIndex(index),
-                              focusedMonth: _focusedMonth,
-                              selectedDate: _selectedDate,
-                              marks:        marks,
-                              onSelect:     _selectDay,
-                            ),
+                    child: _CalendarUnfold(
+                      open: !_calendarExpanded,
+                      child: SizedBox(
+                        height: 48,
+                        child: PageView.builder(
+                          controller: _weekPageController,
+                          onPageChanged: (index) {
+                            if (_calendarExpanded) return;
+                            final delta = index - _weekIndex(_weekStartOf(_stripAnchor()));
+                            if (delta != 0) _shiftWeek(delta * 7);
+                          },
+                          itemBuilder: (context, index) => _WeekStrip(
+                            weekStart:    _weekFromIndex(index),
+                            focusedMonth: _focusedMonth,
+                            selectedDate: _selectedDate,
+                            marks:        marks,
+                            onSelect:     _selectDay,
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ],
@@ -2406,6 +2411,68 @@ const _kWeekdayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 typedef _DayMark = DayMark;
 typedef _DayMarks = DayMarks;
 
+/// Plays when [open] turns true: fades its child in at quick and slides it
+/// down [lift] px (the month grid starting where the week strip was) on
+/// standard with the strong ease-out. Clipped, so rows above slide in from
+/// under the weekday row. Under reduced motion the child just shows.
+class _CalendarUnfold extends StatefulWidget {
+  const _CalendarUnfold({required this.open, required this.child, this.lift = 0});
+  final bool open;
+  final double lift;
+  final Widget child;
+
+  @override
+  State<_CalendarUnfold> createState() => _CalendarUnfoldState();
+}
+
+class _CalendarUnfoldState extends State<_CalendarUnfold> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this, value: 1);
+  late final Animation<double> _fade = CurvedAnimation(
+    parent: _ctrl,
+    curve: Interval(0, KMotion.quick.inMicroseconds / KMotion.standard.inMicroseconds, curve: KMotion.easeOut),
+  );
+  late final Animation<double> _slide = CurvedAnimation(parent: _ctrl, curve: KMotion.easeOut);
+  double _from = 0;
+
+  @override
+  void didUpdateWidget(covariant _CalendarUnfold old) {
+    super.didUpdateWidget(old);
+    if (!widget.open || old.open) return;
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) {
+      _ctrl.value = 1;
+      return;
+    }
+    _from = widget.lift;
+    _ctrl
+      ..duration = d
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: FadeTransition(
+        opacity: _fade,
+        child: AnimatedBuilder(
+          animation: _slide,
+          child: widget.child,
+          builder: (context, child) => Transform.translate(
+            offset: Offset(0, -_from * (1 - _slide.value)),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CalendarHeader extends StatelessWidget {
   final DateTime month;
   final bool expanded;
@@ -2589,6 +2656,16 @@ class _CalendarGrid extends StatelessWidget {
     required this.marks,
   });
 
+  /// A day cell (36) and its margin (2 each side).
+  static const double rowHeight = 40;
+
+  /// Which row of [month]'s grid [day] sits on (0 when it is not in it).
+  static int rowOf(DateTime day, DateTime month) {
+    if (day.year != month.year || day.month != month.month) return 0;
+    final startOffset = (DateTime(month.year, month.month, 1).weekday - 1) % 7;
+    return (startOffset + day.day - 1) ~/ 7;
+  }
+
   @override
   Widget build(BuildContext context) {
     final today = DateTime.now();
@@ -2598,10 +2675,9 @@ class _CalendarGrid extends StatelessWidget {
     final totalCells = startOffset + daysInMonth;
     final rows = (totalCells / 7).ceil();
 
+    // The weekday row sits above the pager, shared with the week strip.
     return Column(
       children: [
-        const _WeekdayRow(),
-        const SizedBox(height: 6),
         for (int row = 0; row < rows; row++)
           Row(
             children: List.generate(7, (col) {
