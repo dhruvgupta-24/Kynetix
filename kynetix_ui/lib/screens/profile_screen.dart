@@ -3217,29 +3217,31 @@ class _StatTile extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           // Settled when the screen opens; after an edit only the digits
-          // that change roll.
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                KRollingNumber(
-                  _fmt(value.isFinite ? value : 0),
-                  style: KText.numMedium.copyWith(fontSize: 19),
-                  alignment: Alignment.center,
-                ),
-                Text(
-                  ' $unit',
+          // that change roll. The unit wraps under the number rather than
+          // the pair shrinking to fit.
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            spacing: 3,
+            children: [
+              KRollingNumber(
+                _fmt(value.isFinite ? value : 0),
+                style: KText.numMedium.copyWith(fontSize: 19),
+                alignment: Alignment.center,
+              ),
+              Padding(
+                // Sits on the number's baseline.
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  unit,
                   style: KText.caption.copyWith(
                     color: KColor.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           Row(

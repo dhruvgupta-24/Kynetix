@@ -82,11 +82,11 @@ class ContinueWithChatGptButton extends StatelessWidget {
                   ? KSpinner(size: 18, color: KColor.onInk)
                   : ChatGptLogo(size: 20, color: logo),
               const SizedBox(width: 10),
+              // Wraps at large text sizes instead of cutting the label off.
               Flexible(
                 child: Text(
                   'Continue with ChatGPT',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontFamily: KText.family,
                     color: KColor.onInk,

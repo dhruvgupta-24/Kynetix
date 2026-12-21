@@ -119,8 +119,9 @@ class _ProfileTabState extends State<ProfileTab> {
         preferredCameraDevice: CameraDevice.front,
       );
       if (file == null) return;
-      await AvatarService.instance.setPhoto(await file.readAsBytes());
+      // The pick is the commit: acknowledge it now, not after the upload.
       KHaptics.commit();
+      await AvatarService.instance.setPhoto(await file.readAsBytes());
     } catch (_) {
       if (!mounted) return;
       showKToast(context, "Couldn't open that photo. Try another one.", kind: KToastKind.error);
@@ -255,13 +256,11 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
             ),
             const SizedBox(height: KSpacing.md),
-            Row(
-              children: [
-                Expanded(child: _BodyTile(label: 'Weight', value: weight.toStringAsFixed(1), unit: 'kg')),
-                const SizedBox(width: KSpacing.md),
-                Expanded(child: _BodyTile(label: 'Height', value: profile.height.round().toString(), unit: 'cm')),
-                const SizedBox(width: KSpacing.md),
-                Expanded(child: _BodyTile(label: 'BMI', value: profile.bmi.toStringAsFixed(1))),
+            _BodyTiles(
+              tiles: [
+                _BodyTile(label: 'Weight', value: weight.toStringAsFixed(1), unit: 'kg'),
+                _BodyTile(label: 'Height', value: profile.height.round().toString(), unit: 'cm'),
+                _BodyTile(label: 'BMI', value: profile.bmi.toStringAsFixed(1)),
               ],
             ),
             const SizedBox(height: KSpacing.xl),
@@ -422,6 +421,39 @@ class _Stat extends StatelessWidget {
       );
 }
 
+/// Weight, height and BMI: three across, or two columns once the text is
+/// set larger than 1.3x, so the numbers keep their size instead of shrinking.
+class _BodyTiles extends StatelessWidget {
+  const _BodyTiles({required this.tiles});
+  final List<Widget> tiles;
+
+  @override
+  Widget build(BuildContext context) {
+    final large = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.3;
+    if (!large) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < tiles.length; i++) ...[
+            if (i > 0) const SizedBox(width: KSpacing.md),
+            Expanded(child: tiles[i]),
+          ],
+        ],
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = (box.maxWidth - KSpacing.md) / 2;
+        return Wrap(
+          spacing: KSpacing.md,
+          runSpacing: KSpacing.md,
+          children: [for (final t in tiles) SizedBox(width: w, child: t)],
+        );
+      },
+    );
+  }
+}
+
 class _BodyTile extends StatelessWidget {
   const _BodyTile({required this.label, required this.value, this.unit});
   final String label;
@@ -435,21 +467,21 @@ class _BodyTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Labels wrap; nothing here shrinks to fit.
             Text(label, style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted)),
             const SizedBox(height: 6),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  KRollingNumber(value, style: KText.numMedium.copyWith(fontSize: 20), alignment: AlignmentDirectional.centerStart),
-                  if (unit != null)
-                    Text(' $unit', style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: KRollingNumber(value, style: KText.numMedium.copyWith(fontSize: 20), alignment: AlignmentDirectional.centerStart),
+                ),
+                if (unit != null) ...[
+                  const SizedBox(width: 3),
+                  Text(unit!, style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted)),
                 ],
-              ),
+              ],
             ),
           ],
         ),
