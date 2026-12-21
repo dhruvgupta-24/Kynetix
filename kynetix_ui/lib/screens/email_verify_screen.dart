@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/app_theme.dart';
 import '../services/auth_service.dart';
+import '../ui/k_shake.dart';
 
 /// Confirms a new email account before it can be used. Sign-up sends a
 /// 6-digit code (and a link that does the same job) to the address; typing
@@ -41,6 +42,15 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
   int _cooldown = 0;
   Timer? _timer;
   StreamSubscription<AuthState>? _authSub;
+
+  /// A wrong code nudges the boxes (6 px, 400 ms; still under reduced
+  /// motion, where the error text and the haptic carry it).
+  final _shakeKey = GlobalKey<KShakeState>();
+
+  void _wrongCode(String message) {
+    _shakeKey.currentState?.shake();
+    setState(() => _error = message);
+  }
 
   @override
   void initState() {
@@ -101,13 +111,13 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
       if (res.session != null) {
         _done();
       } else {
-        setState(() => _error = "That code didn't work. Check it, or send a new one.");
+        _wrongCode("That code didn't work. Check it, or send a new one.");
       }
     } on AuthException catch (e) {
       if (!mounted) return;
-      KHaptics.reject();
       final m = '${e.code ?? ''} ${e.message}'.toLowerCase();
-      setState(() => _error = m.contains('expired')
+      // shake() fires the one reject haptic.
+      _wrongCode(m.contains('expired')
           ? 'That code has expired. Send a new one.'
           : "That code didn't work. Check it, or send a new one.");
     } catch (_) {
@@ -179,11 +189,14 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
               ),
             ),
             const SizedBox(height: KSpacing.xxl),
-            _CodeBoxes(
-              controller: _ctrl,
-              focusNode: _focus,
-              length: EmailVerifyScreen.codeLength,
-              error: _error != null,
+            KShake(
+              key: _shakeKey,
+              child: _CodeBoxes(
+                controller: _ctrl,
+                focusNode: _focus,
+                length: EmailVerifyScreen.codeLength,
+                error: _error != null,
+              ),
             ),
             const SizedBox(height: KSpacing.md),
             AnimatedSwitcher(
@@ -214,6 +227,8 @@ class _EmailVerifyScreenState extends State<EmailVerifyScreen> {
                   style: KText.bodyMedium.copyWith(
                     fontWeight: FontWeight.w600,
                     color: (_sending || _cooldown > 0) ? KColor.textMuted : KColor.textPrimary,
+                    // The countdown keeps its width as the seconds tick.
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
@@ -253,9 +268,12 @@ class _CodeBoxes extends StatelessWidget {
       onTap: focusNode.requestFocus,
       child: Stack(
         children: [
-          // The real input: invisible, but focusable and readable.
+          // The real input: invisible, but focusable and readable. A screen
+          // reader finds it as a labelled text field (a fully transparent
+          // Opacity would otherwise drop it from the tree).
           Opacity(
             opacity: 0,
+            alwaysIncludeSemantics: true,
             child: TextField(
               controller: controller,
               focusNode: focusNode,
@@ -263,7 +281,12 @@ class _CodeBoxes extends StatelessWidget {
               autofillHints: const [AutofillHints.oneTimeCode],
               maxLength: length,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(counterText: '', border: InputBorder.none, filled: false),
+              decoration: InputDecoration(
+                labelText: 'Confirmation code, $length digits',
+                counterText: '',
+                border: InputBorder.none,
+                filled: false,
+              ),
               showCursor: false,
               enableInteractiveSelection: false,
             ),
@@ -272,41 +295,39 @@ class _CodeBoxes extends StatelessWidget {
             listenable: Listenable.merge([controller, focusNode]),
             builder: (context, _) {
               final text = controller.text;
-              return Semantics(
-                label: 'Confirmation code, ${text.length} of $length digits',
-                child: ExcludeSemantics(
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < length; i++) ...[
-                        if (i > 0) const SizedBox(width: KSpacing.sm),
-                        Expanded(
-                          child: AspectRatio(
-                            aspectRatio: 0.82,
-                            child: AnimatedContainer(
-                              duration: KMotion.of(context, KMotion.quick),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                gradient: KShade.raised(KColor.card),
-                                borderRadius: KRadius.md,
-                                border: Border.all(
-                                  width: (focusNode.hasFocus && i == text.length.clamp(0, length - 1)) ? 1.6 : 1,
-                                  color: error
-                                      ? KColor.danger
-                                      : (focusNode.hasFocus && i == text.length.clamp(0, length - 1))
-                                          ? KColor.textPrimary
-                                          : KColor.border,
-                                ),
+              // The boxes mirror the field above; the field itself speaks.
+              return ExcludeSemantics(
+                child: Row(
+                  children: [
+                    for (var i = 0; i < length; i++) ...[
+                      if (i > 0) const SizedBox(width: KSpacing.sm),
+                      Expanded(
+                        child: AspectRatio(
+                          aspectRatio: 0.82,
+                          child: AnimatedContainer(
+                            duration: KMotion.of(context, KMotion.quick),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              gradient: KShade.raised(KColor.card),
+                              borderRadius: KRadius.md,
+                              border: Border.all(
+                                width: (focusNode.hasFocus && i == text.length.clamp(0, length - 1)) ? 1.6 : 1,
+                                color: error
+                                    ? KColor.danger
+                                    : (focusNode.hasFocus && i == text.length.clamp(0, length - 1))
+                                        ? KColor.textPrimary
+                                        : KColor.border,
                               ),
-                              child: Text(
-                                i < text.length ? text[i] : '',
-                                style: KText.numMedium.copyWith(fontSize: 26),
-                              ),
+                            ),
+                            child: Text(
+                              i < text.length ? text[i] : '',
+                              style: KText.numMedium.copyWith(fontSize: 26),
                             ),
                           ),
                         ),
-                      ],
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               );
             },
