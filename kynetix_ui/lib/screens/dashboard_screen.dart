@@ -1466,12 +1466,19 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   // What was eaten, by meal: the line you typed, its kcal and protein. Tapping
   // anywhere opens the full day, where meals are edited.
 
+  /// The day the meals card was last built for: a meal added to that same
+  /// day fades its row in; a new day's rows just appear.
+  String? _mealsShownFor;
+
   Widget _buildMeals() {
     final log = _selectedLog;
     final groups = [
       for (final s in MealSection.values)
         if (log.entriesFor(s).isNotEmpty) (s, log.entriesFor(s)),
     ];
+    final day = dateKey(_selectedDate);
+    final fadeNew = _mealsShownFor == day;
+    _mealsShownFor = day;
     return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.xl, KSpacing.p, 0),
       child: Column(
@@ -1506,7 +1513,11 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             semanticLabel: groups.isEmpty ? 'No meals logged. Log a meal' : 'Open the day to edit meals',
             child: KCard(
               padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: KSpacing.xs),
-              child: groups.isEmpty
+              // The card eases to its new height as meals come and go (the
+              // rings above animate meanwhile), instead of jumping.
+              child: EaseSize(
+                count: groups.length,
+                child: groups.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.symmetric(vertical: KSpacing.lg),
                       child: Row(
@@ -1527,10 +1538,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       children: [
                         for (var i = 0; i < groups.length; i++) ...[
                           if (i > 0) const KHairline(),
-                          _MealGroupRow(section: groups[i].$1, entries: groups[i].$2),
+                          RowFadeIn(
+                            key: ValueKey(groups[i].$1),
+                            play: fadeNew,
+                            child: _MealGroupRow(section: groups[i].$1, entries: groups[i].$2),
+                          ),
                         ],
                       ],
                     ),
+              ),
             ),
           ),
         ],
@@ -3268,7 +3284,7 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
           // A line once the range holds two weigh-ins; until then a compact
           // strip. A new range cross-fades in place (fade only) and the card
           // eases to the new height.
-          _EaseSize(
+          EaseSize(
             child: AnimatedSwitcher(
               duration: KMotion.of(context, KMotion.quick),
               layoutBuilder: (current, previous) => Stack(
@@ -3628,25 +3644,40 @@ class _WeightLinePainter extends CustomPainter {
       old.labelInk != labelInk;
 }
 
-/// Eases to its child's height (KMotion.standard on the strong ease-out).
-/// Under reduced motion the size simply changes: AnimatedSize given a zero
-/// duration re-marks its own layout mid-layout and asserts. A GlobalKey
-/// carries the child's state across either way.
-class _EaseSize extends StatefulWidget {
-  const _EaseSize({required this.child});
+/// Eases to its child's height: KMotion.standard on the strong ease-out
+/// when it grows, KMotion.instant when it shrinks (give [count], the number
+/// of rows, so it knows which). Under reduced motion the size simply
+/// changes: AnimatedSize given a zero duration re-marks its own layout mid
+/// layout and asserts. A GlobalKey carries the child's state across either
+/// way. Shared with the day screen.
+class EaseSize extends StatefulWidget {
+  const EaseSize({super.key, required this.child, this.count});
   final Widget child;
 
+  /// Rows inside; fewer than last time means a removal, which closes fast.
+  final int? count;
+
   @override
-  State<_EaseSize> createState() => _EaseSizeState();
+  State<EaseSize> createState() => _EaseSizeState();
 }
 
-class _EaseSizeState extends State<_EaseSize> {
+class _EaseSizeState extends State<EaseSize> {
   final GlobalKey _keep = GlobalKey();
+  Duration _role = KMotion.standard;
+
+  @override
+  void didUpdateWidget(covariant EaseSize old) {
+    super.didUpdateWidget(old);
+    final was = old.count, now = widget.count;
+    if (was != null && now != null && now != was) {
+      _role = now < was ? KMotion.instant : KMotion.standard;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final child = KeyedSubtree(key: _keep, child: widget.child);
-    final d = KMotion.of(context, KMotion.standard);
+    final d = KMotion.of(context, _role);
     if (d == Duration.zero) return child;
     return AnimatedSize(
       duration: d,
@@ -3654,6 +3685,49 @@ class _EaseSizeState extends State<_EaseSize> {
       alignment: Alignment.topCenter,
       child: child,
     );
+  }
+}
+
+/// A row that fades in (KMotion.quick, no travel) when it joins a list that
+/// was already on screen. Rows there from the start, or all new because the
+/// day changed, just appear ([play] false). Removed rows leave at once.
+/// Shared with the day screen.
+class RowFadeIn extends StatefulWidget {
+  const RowFadeIn({super.key, required this.play, required this.child});
+  final bool play;
+  final Widget child;
+
+  @override
+  State<RowFadeIn> createState() => _RowFadeInState();
+}
+
+class _RowFadeInState extends State<RowFadeIn> with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  Animation<double>? _opacity;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final d = KMotion.of(context, KMotion.quick);
+    if (!widget.play || d == Duration.zero) return;
+    final ctrl = _ctrl = AnimationController(vsync: this, duration: d)..forward();
+    _opacity = CurvedAnimation(parent: ctrl, curve: KMotion.easeOut);
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = _opacity;
+    // The shape is fixed at mount, so the child is never remounted.
+    return o == null ? widget.child : FadeTransition(opacity: o, child: widget.child);
   }
 }
 
@@ -3886,10 +3960,8 @@ class _AdditionalMacrosCardState extends State<AdditionalMacrosCard> {
             ),
           ),
         ),
-        AnimatedSize(
-          duration: KMotion.of(context, KMotion.standard),
-          curve: KMotion.emphasizedCurve,
-          alignment: Alignment.topCenter,
+        EaseSize(
+          count: _expanded ? 1 : 0,
           child: !_expanded
               ? const SizedBox(width: double.infinity)
               : Padding(

@@ -29,6 +29,8 @@ import 'ai_coach_screen.dart';
 import 'dashboard_screen.dart';
 import '../ui/k_text_morph.dart';
 import '../ui/k_meal_mark.dart';
+import '../ui/k_rolling.dart';
+import '../widgets/k_success_check.dart';
 
 class DayDetailScreen extends StatefulWidget {
   final DateTime date;
@@ -375,6 +377,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
   DayOutcomeResult? _dayStatus;
   List<CoachInsight> _insights = const [];
   double _targetFiber = 30.0;
+  bool _builtOnce = false;
 
   void _derive() {
     final target = NutritionTargetEngine().effectiveTargetForDate(
@@ -798,6 +801,10 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     final target = _target;
     final dayStatus = _dayStatus;
     final insights = _insights;
+    // A meal added while the page is up fades its row in; the rows there
+    // when the page first builds just appear.
+    final fadeNew = _builtOnce;
+    _builtOnce = true;
 
     // Keyed blocks so conditional sections never steal another block's state.
     // No entrance of their own: the route's slide is the screen's one
@@ -853,6 +860,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
               onAdd: () => _openAddMeal(section),
               onEdit: _openEditMeal,
               onDelete: (entry) => _handleDeleteWithUndo(section, entry),
+              fadeNew: fadeNew,
             ),
           ),
         ),
@@ -1019,10 +1027,8 @@ class _GymCard extends StatelessWidget {
           ),
 
           // Workout type chips (only shown when gym = yes)
-          AnimatedSize(
-            duration: KMotion.of(context, KMotion.standard),
-            curve: KMotion.emphasizedCurve,
-            alignment: Alignment.topCenter,
+          EaseSize(
+            count: didGym ? 1 : 0,
             child: !didGym
                 ? const SizedBox(width: double.infinity)
                 : Builder(
@@ -1261,12 +1267,16 @@ class _MealSectionCard extends StatelessWidget {
   final ValueChanged<MealEntry>? onEdit;
   final ValueChanged<MealEntry> onDelete;
 
+  /// Fade a newly logged row in (the page was already showing).
+  final bool fadeNew;
+
   const _MealSectionCard({
     required this.section,
     required this.log,
     required this.onAdd,
     this.onEdit,
     required this.onDelete,
+    this.fadeNew = false,
   });
 
   @override
@@ -1306,17 +1316,21 @@ class _MealSectionCard extends StatelessWidget {
                 Semantics(
                   label: '$kcal kilocalories, $pro grams protein',
                   child: ExcludeSemantics(
-                    child: Text.rich(
-                      TextSpan(children: [
-                        TextSpan(
-                          text: thousands(kcal),
+                    // Rolls to the new total when a meal joins or leaves.
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        KRollingNumber.int(
+                          kcal,
                           style: KText.numSmall.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
                         ),
-                        TextSpan(
-                          text: ' kcal',
+                        Text(
+                          ' kcal',
                           style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
                         ),
-                      ]),
+                      ],
                     ),
                   ),
                 ),
@@ -1329,23 +1343,33 @@ class _MealSectionCard extends StatelessWidget {
             ],
           ),
         ),
-        if (hasEntries)
-          Padding(
-            padding: const EdgeInsets.only(left: 28, bottom: KSpacing.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < entries.length; i++) ...[
-                  if (i > 0) const KHairline(),
-                  _EntryTile(
-                    entry: entries[i],
-                    onTap: onEdit != null ? () => onEdit!(entries[i]) : null,
-                    onDelete: () => onDelete(entries[i]),
+        // The rows ease the section open as a meal is logged (the rings
+        // above animate meanwhile) and close fast when one is removed.
+        EaseSize(
+          count: entries.length,
+          child: !hasEntries
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(left: 28, bottom: KSpacing.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < entries.length; i++) ...[
+                        if (i > 0) const KHairline(),
+                        RowFadeIn(
+                          key: ObjectKey(entries[i]),
+                          play: fadeNew,
+                          child: _EntryTile(
+                            entry: entries[i],
+                            onTap: onEdit != null ? () => onEdit!(entries[i]) : null,
+                            onDelete: () => onDelete(entries[i]),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-              ],
-            ),
-          ),
+                ),
+        ),
       ],
     );
   }
@@ -1433,7 +1457,14 @@ class _EntryTile extends StatelessWidget {
     return Dismissible(
       key: ObjectKey(entry),
       direction: DismissDirection.endToStart,
-      onDismissed: (_) => onDelete(),
+      // Through KMotion, so reduced motion settles at once.
+      movementDuration: KMotion.of(context, KMotion.quick),
+      resizeDuration: KMotion.of(context, KMotion.quick),
+      onDismissed: (_) {
+        // The swipe is the commit: one haptic, then the row is gone with Undo.
+        KHaptics.commit();
+        onDelete();
+      },
       background: Container(
         alignment: AlignmentDirectional.centerEnd,
         padding: const EdgeInsetsDirectional.only(end: 20),
@@ -1894,12 +1925,24 @@ class _QuickAddCard extends StatefulWidget {
 
 class _QuickAddCardState extends State<_QuickAddCard> {
   Map<String, NutritionResult> _resolvedResults = {};
+
+  /// The item being logged: its row takes no second tap until it lands.
   String? _loadingItemId;
+
+  /// The item just logged: its "+" turns into a drawn check for ~700 ms.
+  String? _doneItemId;
+  Timer? _doneTimer;
 
   @override
   void initState() {
     super.initState();
     _resolveItems();
+  }
+
+  @override
+  void dispose() {
+    _doneTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _resolveItems() async {
@@ -1936,12 +1979,17 @@ class _QuickAddCardState extends State<_QuickAddCard> {
     final t0 = sw.elapsedMicroseconds / 1000.0;
     if (kDebugMode) debugPrint('[QuickAddTap] ⏱️ Tap received: T+${t0.toStringAsFixed(2)} ms (Item: "${item.name}")');
 
-    setState(() => _loadingItemId = item.id);
+    // The insert takes a frame, so no spinner: the "+" becomes a check at
+    // once (the optimistic answer) and turns back after ~700 ms.
+    setState(() {
+      _loadingItemId = item.id;
+      _doneItemId = item.id;
+    });
     KHaptics.commit();
-
-    await WidgetsBinding.instance.endOfFrame;
-    final t1 = sw.elapsedMicroseconds / 1000.0;
-    if (kDebugMode) debugPrint('[QuickAddTap] ⏱️ Loading state displayed: T+${t1.toStringAsFixed(2)} ms');
+    _doneTimer?.cancel();
+    _doneTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _doneItemId = null);
+    });
 
     try {
       await widget.onAdd(name: item.name, calories: calories, protein: protein);
@@ -2032,6 +2080,7 @@ class _QuickAddCardState extends State<_QuickAddCard> {
                 protein: prot.round(),
                 isCustom: true,
                 isLoading: isLoading,
+                done: _doneItemId == item.id,
                 onTap: () => _handleAdd(item, cals, prot),
                 onDelete: () => _deleteCustomItem(item),
               ),
@@ -2052,6 +2101,7 @@ class _QuickAddRow extends StatelessWidget {
   final int          protein;
   final bool         isCustom;
   final bool         isLoading;
+  final bool         done;
   final VoidCallback onTap;
   final VoidCallback? onDelete;
 
@@ -2061,6 +2111,7 @@ class _QuickAddRow extends StatelessWidget {
     required this.protein,
     required this.isCustom,
     this.isLoading = false,
+    this.done = false,
     required this.onTap,
     this.onDelete,
   });
@@ -2107,10 +2158,7 @@ class _QuickAddRow extends StatelessWidget {
       scale: 0.985,
       borderRadius: BorderRadius.zero,
       semanticLabel: 'Quick add $title, $calories kcal, $protein grams protein',
-      child: AnimatedOpacity(
-        duration: KMotion.of(context, KMotion.quick),
-        opacity: isLoading ? 0.6 : 1.0,
-        child: Padding(
+      child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             children: [
@@ -2148,11 +2196,11 @@ class _QuickAddRow extends StatelessWidget {
                 height: 24,
                 child: AnimatedSwitcher(
                   duration: KMotion.of(context, KMotion.quick),
-                  child: isLoading
-                      ? Padding(
-                          key: const ValueKey('busy'),
-                          padding: const EdgeInsets.all(3),
-                          child: KSpinner(size: 18, color: KColor.textSecondary),
+                  child: done
+                      ? KSuccessCheck(
+                          key: const ValueKey('done'),
+                          size: 22,
+                          color: KColor.textPrimary,
                         )
                       : Icon(
                           Icons.add_circle_outline,
@@ -2164,7 +2212,6 @@ class _QuickAddRow extends StatelessWidget {
               ),
             ],
           ),
-        ),
       ),
     );
   }
@@ -2353,10 +2400,8 @@ class _AddCustomQuickSheetState extends State<_AddCustomQuickSheet> {
                   ],
 
                   // Result
-                  AnimatedSize(
-                    duration: KMotion.of(context, KMotion.standard),
-                    curve: KMotion.emphasizedCurve,
-                    alignment: Alignment.topCenter,
+                  EaseSize(
+                    count: _calories == null ? 0 : 1,
                     child: _calories == null
                         ? const SizedBox(width: double.infinity)
                         : Padding(
