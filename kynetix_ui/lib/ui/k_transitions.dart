@@ -2,23 +2,39 @@ import 'dart:math' as math;
 import 'package:animations/animations.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PredictiveBackEvent;
+import 'package:flutter/services.dart' show PredictiveBackEvent, SwipeEdge;
 
 import '../config/app_theme.dart';
 
 // ─── Page transitions ─────────────────────────────────────────────────────────
-// Signature navigation: a shared-axis X move. The new screen slides in 24 px
-// from the trailing side while it fades up; the screen underneath drifts a
-// little the other way and fades into the page colour. No zoom. 300 ms on
-// KMotion.easeOut, so it answers the tap at once and lands softly. Applied
-// globally through PageTransitionsTheme so every MaterialPageRoute gets it.
+// Signature navigation: a shared-axis X move. The new screen (with its own
+// page colour) slides in 24 px from the trailing side while it fades up; the
+// screen underneath drifts a little the other way and fades into its page
+// colour. No zoom. 300 ms on KMotion.easeOut, so it answers the tap at once
+// and lands softly. Applied globally through PageTransitionsTheme so every
+// MaterialPageRoute gets it.
 //
-// Android predictive back: the back swipe scrubs the same transition (the
-// top screen slides back toward the trailing edge and fades, the screen
-// underneath returns) and commits or cancels with the gesture. The system
-// only sends those events when the manifest's <application> sets
-// android:enableOnBackInvokedCallback="true"; without it back still pops,
-// just without the preview.
+// Back runs its own curves, fixed for the whole run the way CurvedAnimation's
+// reverseCurve is: the controllers run 1 -> 0, so each forward curve is
+// flipped (KMotion.easeOut.flipped for the slides). The leaving screen is
+// gone by halfway and the one underneath is back within 60%, so a pop moves
+// from its first frame instead of sitting still and swapping at the end. A
+// push interrupted by back keeps the curve it started with, so it reverses
+// from where it is without a jump.
+//
+// Back gestures:
+// * A finger dragged from the leading edge (28 dp strip) scrubs this same
+//   transition 1:1 and commits past 35% or on a fling.
+// * Android 14+ system back swipe (predictive back) shows Android's preview
+//   instead: the page shrinks toward 90%, moves up to width / 20 - 8 with
+//   the finger, rounds its corners to 28 and the page below shows fully
+//   opaque. Releasing commits from wherever the finger let go (the page
+//   keeps receding and fades out); cancelling eases it back. The engine
+//   only forwards the gesture's progress when the manifest's <application>
+//   sets android:enableOnBackInvokedCallback="true" and the activity
+//   forwards it (MainActivity's PredictiveBackFlutterFragment does, since
+//   FlutterFragment alone only reports the final back press). Without it,
+//   back still pops, just without the preview.
 //
 // iOS and macOS keep the native Cupertino slide and its edge swipe-back.
 
@@ -80,11 +96,17 @@ class KSharedAxisPageTransitionsBuilder extends PageTransitionsBuilder {
 
 /// The shared-axis X move on its own, for custom routes.
 ///
-/// [animation] brings this screen in (slide from +[shift] px, fade up);
-/// [secondaryAnimation] moves it out of the way when another screen covers
-/// it (drift to -[shift]/2 px and fade into the page colour, which stays
-/// opaque behind it, so the backdrop never shows through mid-transition).
-class KSharedAxisTransition extends StatelessWidget {
+/// [animation] brings this screen in: it slides from +[shift] px and fades
+/// up together with its page colour, so the screen underneath shows through
+/// until it lands. [secondaryAnimation] moves it out of the way when another
+/// screen covers it: the content drifts to -[shift]/2 px and fades into the
+/// page colour, which stays opaque behind it, so whatever is below this
+/// screen never shows through mid-transition.
+///
+/// Each animation gets a forward curve and a back curve, chosen once per run
+/// (see [CurvedAnimation.reverseCurve]); [linear] follows the controller
+/// as-is, for a finger scrubbing the route.
+class KSharedAxisTransition extends StatefulWidget {
   const KSharedAxisTransition({
     super.key,
     required this.animation,
@@ -107,37 +129,122 @@ class KSharedAxisTransition extends StatelessWidget {
   // exposure.
   static const _outFade = Interval(0, 0.5, curve: KMotion.easeOut);
 
+  // Back (both controllers run 1 -> 0): the same jobs in the other
+  // direction. The slides land softly, the leaving screen is gone by halfway
+  // and the screen underneath is back within 60%.
+  static const _slideBack = FlippedCurve(KMotion.easeOut);
+  static const _inFadeBack = FlippedCurve(_outFade);
+  static const _outFadeBack = FlippedCurve(_inFade);
+
+  @override
+  State<KSharedAxisTransition> createState() => _KSharedAxisTransitionState();
+}
+
+class _KSharedAxisTransitionState extends State<KSharedAxisTransition> {
+  // Created once per pair of animations, never per build: routes rebuild
+  // their transitions every frame, and each CurvedAnimation holds a status
+  // listener to remember which way its run started.
+  late CurvedAnimation _inSlide;
+  late CurvedAnimation _inOpacity;
+  late CurvedAnimation _outSlide;
+  late CurvedAnimation _outOpacity;
+  late Animation<double> _outOpacityInverse;
+  late Animation<double> _secondaryInverse;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+    _backPreview.addListener(_onPreview);
+  }
+
+  void _onPreview() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant KSharedAxisTransition old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation || old.secondaryAnimation != widget.secondaryAnimation) {
+      _unbind();
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _backPreview.removeListener(_onPreview);
+    _unbind();
+    super.dispose();
+  }
+
+  void _bind() {
+    final a = widget.animation;
+    final s = widget.secondaryAnimation;
+    _inSlide = CurvedAnimation(parent: a, curve: KMotion.easeOut, reverseCurve: KSharedAxisTransition._slideBack);
+    _inOpacity = CurvedAnimation(
+      parent: a,
+      curve: KSharedAxisTransition._inFade,
+      reverseCurve: KSharedAxisTransition._inFadeBack,
+    );
+    _outSlide = CurvedAnimation(parent: s, curve: KMotion.easeOut, reverseCurve: KSharedAxisTransition._slideBack);
+    _outOpacity = CurvedAnimation(
+      parent: s,
+      curve: KSharedAxisTransition._outFade,
+      reverseCurve: KSharedAxisTransition._outFadeBack,
+    );
+    _outOpacityInverse = ReverseAnimation(_outOpacity);
+    _secondaryInverse = ReverseAnimation(s);
+  }
+
+  void _unbind() {
+    _inSlide.dispose();
+    _inOpacity.dispose();
+    _outSlide.dispose();
+    _outOpacity.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final w = widget;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final dir = rtl ? -1.0 : 1.0;
-    final Curve slide = linear ? Curves.linear : KMotion.easeOut;
-    final Curve inFade = linear ? Curves.linear : _inFade;
-    final Curve outFade = linear ? Curves.linear : _outFade;
+    final linear = w.linear;
+    // A system back swipe is previewing: the page it drives draws Android's
+    // preview instead of its slide and fade, and every page below it stays
+    // fully opaque and still.
+    final preview = _backPreview.value;
+    final previewing = preview != null;
+    final top = previewing && identical(preview.route.animation, w.animation);
 
-    final inOpacity = animation.drive(CurveTween(curve: inFade));
-    final inShift = animation.drive(
-      Tween(begin: shift * dir, end: 0.0).chain(CurveTween(curve: slide)),
-    );
-    final outOpacity = secondaryAnimation.drive(
-      Tween(begin: 1.0, end: 0.0).chain(CurveTween(curve: outFade)),
-    );
-    final outShift = secondaryAnimation.drive(
-      Tween(begin: 0.0, end: -shift / 2 * dir).chain(CurveTween(curve: slide)),
-    );
-
-    // Outer: this screen as the one being covered. Inner: as the one coming
-    // in. Only opacity and translation change per frame; the page itself is
-    // a cached layer (routes wrap pages in a RepaintBoundary).
-    return ColoredBox(
-      color: KColor.bg,
-      child: _ShiftX(
-        dx: outShift,
-        child: FadeTransition(
-          opacity: outOpacity,
-          child: _ShiftX(
-            dx: inShift,
-            child: FadeTransition(opacity: inOpacity, child: child),
+    // Inner: this screen's content as the one being covered (it fades into
+    // its own page colour). Outer: the whole screen, colour included, as the
+    // one coming in. The tree shape never changes (curved, linear or
+    // preview), so the page is never remounted; only opacity and
+    // translation change per frame over the page's cached layer (routes
+    // wrap pages in a RepaintBoundary).
+    return _ShiftX(
+      t: top ? kAlwaysCompleteAnimation : (linear ? w.animation : _inSlide),
+      from: w.shift * dir,
+      to: 0,
+      child: FadeTransition(
+        opacity: top ? kAlwaysCompleteAnimation : (linear ? w.animation : _inOpacity),
+        child: _BackPreviewBox(
+          animation: w.animation,
+          preview: top ? preview : null,
+          child: ColoredBox(
+            color: KColor.bg,
+            child: _ShiftX(
+              t: previewing ? kAlwaysDismissedAnimation : (linear ? w.secondaryAnimation : _outSlide),
+              from: 0,
+              to: -w.shift / 2 * dir,
+              child: FadeTransition(
+                opacity: previewing
+                    ? kAlwaysCompleteAnimation
+                    : (linear ? _secondaryInverse : _outOpacityInverse),
+                child: w.child,
+              ),
+            ),
           ),
         ),
       ),
@@ -145,18 +252,90 @@ class KSharedAxisTransition extends StatelessWidget {
   }
 }
 
-/// Translates [child] horizontally by [dx] logical pixels without rebuilding
-/// it: only this tiny widget rebuilds per frame.
+/// Translates [child] horizontally from [from] to [to] logical pixels as [t]
+/// runs 0 to 1, without rebuilding it: only this tiny widget rebuilds per
+/// frame.
 class _ShiftX extends AnimatedWidget {
-  const _ShiftX({required Animation<double> dx, required this.child})
-    : super(listenable: dx);
+  const _ShiftX({required Animation<double> t, required this.from, required this.to, required this.child})
+    : super(listenable: t);
 
+  final double from;
+  final double to;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final v = (listenable as Animation<double>).value;
-    return Transform.translate(offset: Offset(v, 0), child: child);
+    return Transform.translate(offset: Offset(from + (to - from) * v, 0), child: child);
+  }
+}
+
+/// A system back swipe (Android predictive back) previewing [route]: which
+/// way the finger travels ([direction] +1 from the left edge, -1 from the
+/// right) and, once released, the route's animation value at the commit.
+@immutable
+class _BackPreview {
+  const _BackPreview(this.route, this.direction, {this.committedAt});
+  final PageRoute<dynamic> route;
+  final double direction;
+  final double? committedAt;
+
+  _BackPreview commit(double at) => _BackPreview(route, direction, committedAt: at);
+}
+
+/// The live preview, if any. One navigator gesture runs at a time.
+final ValueNotifier<_BackPreview?> _backPreview = ValueNotifier<_BackPreview?>(null);
+
+/// Android's predictive back preview for the page a system back swipe
+/// drives (motion spec: developer.android.com/design/ui/mobile/guides/
+/// patterns/predictive-back): it shrinks toward 90%, moves up to
+/// width / 20 - 8 with the finger and rounds its corners to 28 (KRadius.xl)
+/// as the gesture grows. After a commit it keeps receding from where the
+/// finger let go and fades out. With no [preview] it is a plain pass-through
+/// (identity transform, no clip, no opacity layer).
+class _BackPreviewBox extends AnimatedWidget {
+  const _BackPreviewBox({required Animation<double> animation, required this.preview, required this.child})
+    : super(listenable: animation);
+
+  final _BackPreview? preview;
+  final Widget child;
+
+  static const double minScale = 0.90;
+
+  /// Corners reach their full radius over the first third of the gesture,
+  /// so the page reads as a lifted card almost at once.
+  static const double cornerRamp = 0.35;
+
+  @override
+  Widget build(BuildContext context) {
+    final pv = preview;
+    var scale = 1.0;
+    var dx = 0.0;
+    var radius = 0.0;
+    var opacity = 1.0;
+    if (pv != null) {
+      final value = (listenable as Animation<double>).value.clamp(0.0, 1.0);
+      final p = 1 - value;
+      scale = 1 - (1 - minScale) * p;
+      dx = pv.direction * (MediaQuery.sizeOf(context).width / 20 - 8) * p;
+      radius = KRadius.xl.topLeft.x * (p / cornerRamp).clamp(0.0, 1.0);
+      final at = pv.committedAt;
+      if (at != null && at > 0) {
+        opacity = 1 - KMotion.easeOut.transform((1 - value / at).clamp(0.0, 1.0));
+      }
+    }
+    return Opacity(
+      opacity: opacity,
+      child: Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.diagonal3Values(scale, scale, 1)..setTranslationRaw(dx, 0, 0),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          clipBehavior: radius > 0 ? Clip.antiAlias : Clip.none,
+          child: child,
+        ),
+      ),
+    );
   }
 }
 
@@ -181,6 +360,10 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
   double _dragFraction = 0.0;
   VoidCallback? _pendingCommitCleanup;
   late HorizontalDragGestureRecognizer _recognizer;
+
+  /// Waits for a system gesture's settle (commit or cancel) to finish, then
+  /// ends the preview.
+  AnimationStatusListener? _previewSettle;
 
   static const double _kBackGestureWidth = 28.0;
 
@@ -214,13 +397,53 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
       _pendingCommitCleanup = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => cleanup());
     }
+    _stopWatchingSettle();
+    // The tree is locked during dispose; end this route's preview after it.
+    if (identical(_backPreview.value?.route, widget.route)) {
+      final route = widget.route;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (identical(_backPreview.value?.route, route)) _backPreview.value = null;
+      });
+    }
     super.dispose();
+  }
+
+  void _stopWatchingSettle() {
+    final listener = _previewSettle;
+    if (listener == null) return;
+    _previewSettle = null;
+    widget.route.animation?.removeStatusListener(listener);
+  }
+
+  /// Ends the preview once the route has settled (back open after a
+  /// cancel, or gone after a commit).
+  void _endPreviewWhenSettled() {
+    _stopWatchingSettle();
+    final route = widget.route;
+    final anim = route.animation;
+    void end() {
+      if (identical(_backPreview.value?.route, route)) _backPreview.value = null;
+    }
+
+    if (anim == null || !anim.isAnimating) {
+      end();
+      return;
+    }
+    late final AnimationStatusListener listener;
+    listener = (AnimationStatus status) {
+      if (status.isAnimating) return;
+      anim.removeStatusListener(listener);
+      if (identical(_previewSettle, listener)) _previewSettle = null;
+      end();
+    };
+    _previewSettle = listener;
+    anim.addStatusListener(listener);
   }
 
   // Touch drag gesture handlers (in-app edge swipe)
 
   void _handlePointerDown(PointerDownEvent event) {
-    if (_systemActive || _touchActive || _pendingCommitCleanup != null) return;
+    if (_systemActive || _touchActive || _pendingCommitCleanup != null || _previewSettle != null) return;
     if (widget.route.isCurrent && widget.route.popGestureEnabled) {
       _recognizer.addPointer(event);
     }
@@ -322,6 +545,8 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
       return false;
     }
     _systemActive = true;
+    _stopWatchingSettle();
+    _backPreview.value = _BackPreview(route, backEvent.swipeEdge == SwipeEdge.right ? -1.0 : 1.0);
     route.handleStartBackGesture(progress: 1 - backEvent.progress);
     return true;
   }
@@ -338,14 +563,26 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
   void handleCancelBackGesture() {
     if (!_systemActive) return;
     _systemActive = false;
+    // Eases back open (and ends the user gesture once there).
     widget.route.handleCancelBackGesture();
+    _endPreviewWhenSettled();
   }
 
   @override
   void handleCommitBackGesture() {
     if (!_systemActive) return;
     _systemActive = false;
-    widget.route.handleCommitBackGesture();
+    // Not route.handleCommitBackGesture(): in Flutter 3.41 it restarts the
+    // reverse from the upper bound (routes.dart, _handleDragEnd), which
+    // snaps the page back to fully shown and replays the whole pop. Pop
+    // from wherever the finger let go instead, as the edge swipe does.
+    final at = widget.route.animation?.value ?? 1.0;
+    final preview = _backPreview.value;
+    if (preview != null && identical(preview.route, widget.route)) {
+      _backPreview.value = preview.commit(at);
+    }
+    _commitTouchBackGesture();
+    _endPreviewWhenSettled();
   }
 
   @override
@@ -394,36 +631,72 @@ PageRoute<T> kRiseRoute<T>({
         : KMotion.page - const Duration(milliseconds: 40),
     transitionsBuilder: (ctx, anim, sec, child) {
       if (KMotion.reduced(ctx)) return child;
-      final rise = anim.drive(
-        Tween(begin: const Offset(0, 0.08), end: Offset.zero).chain(
-          CurveTween(
-            curve: _Directional(KMotion.sheetCurve, KMotion.accelerate, anim),
-          ),
-        ),
-      );
-      return FadeTransition(
-        opacity: anim.drive(
-          CurveTween(curve: const Interval(0, 0.5, curve: KMotion.easeOut)),
-        ),
-        child: SlideTransition(position: rise, child: child),
-      );
+      return _RiseTransition(animation: anim, child: child);
     },
   );
 }
 
-/// Uses [forward] while [animation] runs forward and [reverse] on the way
-/// back, without registering a status listener per build (unlike
-/// CurvedAnimation).
-class _Directional extends Curve {
-  const _Directional(this.forward, this.reverse, this.animation);
-  final Curve forward;
-  final Curve reverse;
+/// [kRiseRoute]'s move: rises 8% on the sheet spring while it fades up; on
+/// the way back it drops away (KMotion.accelerate run backwards lands
+/// softly) and is gone by halfway. The curves are chosen once per run, so a
+/// push interrupted by back reverses from where it is instead of jumping to
+/// the other curve.
+class _RiseTransition extends StatefulWidget {
+  const _RiseTransition({required this.animation, required this.child});
+
   final Animation<double> animation;
+  final Widget child;
+
+  static const _fade = Interval(0, 0.5, curve: KMotion.easeOut);
 
   @override
-  double transform(double t) => animation.status == AnimationStatus.reverse
-      ? reverse.transform(t)
-      : forward.transform(t);
+  State<_RiseTransition> createState() => _RiseTransitionState();
+}
+
+class _RiseTransitionState extends State<_RiseTransition> {
+  late CurvedAnimation _rise;
+  late CurvedAnimation _fade;
+  late Animation<Offset> _offset;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RiseTransition old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation) {
+      _unbind();
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _unbind();
+    super.dispose();
+  }
+
+  void _bind() {
+    _rise = CurvedAnimation(parent: widget.animation, curve: KMotion.sheetCurve, reverseCurve: KMotion.accelerate);
+    _fade = CurvedAnimation(
+      parent: widget.animation,
+      curve: _RiseTransition._fade,
+      reverseCurve: const FlippedCurve(_RiseTransition._fade),
+    );
+    _offset = _rise.drive(Tween(begin: const Offset(0, 0.08), end: Offset.zero));
+  }
+
+  void _unbind() {
+    _rise.dispose();
+    _fade.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _fade, child: SlideTransition(position: _offset, child: widget.child));
 }
 
 /// Route that fades through (no spatial relationship): auth to app, etc.

@@ -140,6 +140,8 @@ A container exists **only** when enclosing information improves comprehension or
 Values below are `KPalette.dark` in `lib/config/app_theme.dart`, the source of truth.
 - **Canvas is Graphite (`#0B0B0C`)**, a neutral near-black rather than true black: it keeps most of the OLED saving and the deep contrast while letting surface steps and soft black shadows read.
 - **Elevation is shown by surface steps, hairlines and `KShade` depth:** surface `#111112` (sheets, bars), card `#161617`, raised `#1F1F20` (inputs, pressed rows), border `#2B2B2C`, divider `#202021`. Shadows are pure black and only add depth; there is never a glow.
+- **Empty tracks stay visible:** the ring and bar track `#323234` is 1.41:1 on the card (a quiet groove, not a line), so a morning with nothing logged still shows the rings. Paper's track `#DFDED8` is 1.35:1 on a white card.
+- **One scrim** behind sheets and dialogs: 60% black on Graphite, 45% on Paper (figure and ground).
 - **Text is bone, not pure white,** to avoid glare: primary `#F2F1EC`, secondary `#A6A5A0`, muted `#7B7A76`.
 - **Accents are lifted** so they read on Graphite: ember `#FF6A3D`, protein sage `#79D49B`, goal brass `#E0B65C`. Text on an ember fill is graphite (`KColor.onAccent`).
 
@@ -233,6 +235,7 @@ Longer durations (route transitions, ring fills, a celebration) are allowed only
 - Respect the system reduce-motion setting fully.
 - Skeleton shimmer becomes a static muted fill.
 - Route and sheet transitions become instant or a cross-fade under 100ms.
+- A press shows as a 6% tint of the foreground over the target (no squash); toasts fade in and out within 120ms; the dock never shrinks.
 - Smooth scrolling becomes instant jumps.
 - Endless loops (ambient effects, pulses) do not start.
 - Haptics and sound still fire, so feedback survives on other channels.
@@ -524,7 +527,8 @@ This table tracked where the design system contradicted the principles above. It
 | Glass | `KGlass` is near-opaque; real blur only with `frosted: true` | 1.2 bans glass as default styling | Resolved |
 | Gradient text | `KGradientText` still exists in `lib/ui/k_widgets.dart`, used by no screen | 3.3 bans gradient-filled text | Open: delete it |
 | Touch targets | 48dp; the `IconButton` theme is 48x48 with a padded tap target (`main.dart`) | 10.1: 48dp, primary 56dp | Resolved (2026-12-20) |
-| Motion durations | `standard 280`, `emphasized 460` (dock morph, reveals), `slow 720` (rings) | 6.2: interaction feedback 150 to 200ms, panels 180 to 220ms | Open: keep long durations to non-blocking moments (routes, ring fills, celebrations) |
+| Motion durations | `standard 280`, `emphasized 460` (reveals, the odometer, the theme switch), `slow 720` (rings); tab switch `tab 140` opacity only; dock shrink 280 / grow 140; dock pill on a spring (~320 ms); `KReveal` cascades land in ~0.55 s | 6.2: interaction feedback 150 to 200ms, panels 180 to 220ms | Open: keep long durations to non-blocking moments (routes, ring fills, celebrations) |
+| Sheet motion | `sheetSpring` damping ratio 0.85, settles in ~300 ms (was 0.92 over 500 ms); exit 240 ms; blur only while the sheet moves | 6.2: panels 180 to 220ms | Exception kept on purpose: a 300 ms spring entrance is above the panel budget but lands visually by ~200 ms (the overshoot is clamped), and nothing waits on it (2026-12-21) |
 | Light theme | Paper palette, hand-tuned for every meaning colour (4.3) | Section 4 requires hand-tuned light and dark | Resolved |
 | Fonts | Inter, Inter Tight and Bricolage Grotesque bundled in `assets/fonts`; no `google_fonts` | 3.3: fonts bundled, no runtime fetch | Resolved |
 | System chrome | `KThemeScope` sets status and navigation bar icon brightness from the active palette | 4.4: follows active theme | Resolved |

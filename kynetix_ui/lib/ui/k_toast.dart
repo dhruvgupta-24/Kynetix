@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -16,10 +17,13 @@ import '../widgets/k_success_check.dart';
 //   trigger: showKToast (a save, an undoable delete, a failure)
 //   change:  enters with a fade, a 12 px rise and a 0.96 to 1 scale; leaves
 //            faster with a fade and a small drop
-//   duration role: 260 ms in (KMotion.easeOut), 180 ms out, 140 ms when
-//            replaced
+//   duration role: KMotion.standard in (easeOut), KMotion.quick out,
+//            KMotion.instant when replaced
 //   haptic:  none here; the caller fires one on its commit frame
-//   reduced motion: fade only
+//   reduced motion: fade only, KMotion.instant each way
+//
+// A swipe that dismisses carries the card on ~120 px the way it was thrown
+// while it fades, instead of fading where the finger let go.
 //
 // Stays 4 s, or 8 s when it carries an action. With a screen reader on, a
 // toast with an action stays until it is acted on or dismissed. Swipe it
@@ -149,8 +153,8 @@ class _KToastViewState extends State<_KToastView>
 
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 260),
-    reverseDuration: const Duration(milliseconds: 180),
+    duration: KMotion.standard,
+    reverseDuration: KMotion.quick,
   );
   late final Animation<double> _t = CurvedAnimation(
     parent: _ctrl,
@@ -168,6 +172,12 @@ class _KToastViewState extends State<_KToastView>
       }));
   Offset _snapFrom = Offset.zero;
 
+  /// Set when a swipe dismissed the toast: the way it was thrown (unit).
+  Offset _thrown = Offset.zero;
+
+  /// How far a dismissing swipe carries the card on while it fades.
+  static const double _carry = 120;
+
   Timer? _timer;
   bool _started = false;
   bool _reduced = false;
@@ -178,6 +188,12 @@ class _KToastViewState extends State<_KToastView>
     _reduced = KMotion.reduced(context);
     if (_started) return;
     _started = true;
+    // Reduced motion: a short fade each way (within 120 ms), no movement.
+    if (_reduced) {
+      _ctrl
+        ..duration = KMotion.instant
+        ..reverseDuration = KMotion.instant;
+    }
     _ctrl.forward();
     _arm();
   }
@@ -201,7 +217,7 @@ class _KToastViewState extends State<_KToastView>
 
   void _exit({required bool fast}) {
     _timer?.cancel();
-    if (fast) _ctrl.reverseDuration = const Duration(milliseconds: 140);
+    if (fast || _reduced) _ctrl.reverseDuration = KMotion.instant;
     _ctrl.reverse().whenCompleteOrCancel(widget.handle.remove);
   }
 
@@ -225,6 +241,11 @@ class _KToastViewState extends State<_KToastView>
     final v = d.velocity.pixelsPerSecond;
     final away = _drag.dy > 36 || _drag.dx.abs() > 80 || v.dy > 600 || v.dx.abs() > 700;
     if (away) {
+      // Down or sideways: the way the finger threw it, or else pulled it.
+      final fling = Offset(v.dx, math.max(v.dy, 0));
+      final pull = Offset(_drag.dx, math.max(_drag.dy, 0));
+      final dir = fling.distance > 200 ? fling : pull;
+      _thrown = dir.distance > 0 ? dir / dir.distance : const Offset(0, 1);
       widget.handle.close(KToastClose.swipe);
       return;
     }
@@ -268,7 +289,11 @@ class _KToastViewState extends State<_KToastView>
               return Opacity(
                 opacity: opacity,
                 child: Transform.translate(
-                  offset: _drag + Offset(0, (1 - t) * 12),
+                  // A thrown card keeps going while it fades; otherwise it
+                  // drops a little as it leaves.
+                  offset: _thrown == Offset.zero
+                      ? _drag + Offset(0, (1 - t) * 12)
+                      : _drag + _thrown * (_carry * (1 - t)),
                   child: Transform.scale(scale: 0.96 + 0.04 * t, child: child),
                 ),
               );

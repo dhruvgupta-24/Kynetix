@@ -11,8 +11,10 @@ import '../ui/k_format.dart';
 import '../ui/k_icons.dart';
 import '../ui/k_loaders.dart';
 import '../ui/k_motion.dart';
+import '../ui/k_shake.dart';
 import '../ui/k_surfaces.dart';
 import '../ui/k_transitions.dart';
+import '../ui/k_widgets.dart';
 
 // The design system: one import gives screens tokens, motion, surfaces,
 // transitions and animated primitives.
@@ -109,6 +111,10 @@ class KPalette {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// The dim behind sheets and dialogs (figure and ground): 60% black on
+  /// Graphite, 45% on Paper, so the layer on top stands alone.
+  Color get scrim => Color.fromRGBO(0, 0, 0, isDark ? 0.60 : 0.45);
+
   /// Graphite, Bone, Ember.
   static const dark = KPalette(
     brightness: Brightness.dark,
@@ -140,7 +146,9 @@ class KPalette {
     textDisabled: Color(0xFF4A4A48),
     onAccent: Color(0xFF0B0B0C),
     shadow: Color(0xFF000000),
-    track: Color(0xFF232324),
+    // 1.41:1 on card: an empty ring still reads as a groove (#232324 was
+    // 1.15:1, so a morning with nothing logged showed a number in a void).
+    track: Color(0xFF323234),
     auroraStrength: 0,
   );
 
@@ -174,7 +182,8 @@ class KPalette {
     textDisabled: Color(0xFFBEBDB7),
     onAccent: Color(0xFFFFFFFF),
     shadow: Color(0xFF000000),
-    track: Color(0xFFE6E5DF),
+    // 1.35:1 on a white card (was 1.26:1).
+    track: Color(0xFFDFDED8),
     auroraStrength: 0,
   );
 }
@@ -255,6 +264,9 @@ abstract class KColor {
 
   /// Unfilled part of rings and progress bars.
   static Color get track => _p.track;
+
+  /// The dim behind sheets and dialogs (one strength for both).
+  static Color get scrim => _p.scrim;
 
   // ── Data series, as tints of the three colours ──
   /// Carbs: the accent, softened.
@@ -604,16 +616,23 @@ abstract final class KShade {
     );
   }
 
-  /// A groove: the unfilled part of a ring or bar, shaded under its top lip
-  /// and lighter where the light reaches the floor. [base] is the flat track.
+  /// A groove: the unfilled part of a ring or bar, lit from above: on
+  /// Graphite the floor catches a little light and the top lip is never
+  /// darker than the track itself (a darker lip made the top of a ring,
+  /// where the calories start, vanish into the card); on Paper the lip
+  /// shades the top. [base] is the flat track.
   static Shader groove(Rect rect, Color base) {
-    final top = Color.lerp(base, KColor.palette.shadow, KColor.isDark ? 0.0 : 0.04)!;
+    final a = base.a;
+    final colors = KColor.isDark
+        ? [base, Color.lerp(base, KColor.fg, 0.04)!.withValues(alpha: math.min(1, a * 1.45))]
+        : [
+            Color.lerp(base, KColor.palette.shadow, 0.04)!.withValues(alpha: math.min(1, a * 1.5)),
+            base.withValues(alpha: a * 0.85),
+          ];
     return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: KColor.isDark
-          ? [base.withValues(alpha: base.a * 0.55), base.withValues(alpha: math.min(1, base.a * 1.45))]
-          : [top.withValues(alpha: math.min(1, base.a * 1.5)), base.withValues(alpha: base.a * 0.7)],
+      colors: colors,
     ).createShader(rect);
   }
 
@@ -676,8 +695,12 @@ abstract class KShadow {
 // Press = squash on finger-down (easeOut, ~120 ms, starts the same frame),
 // release on a real spring (KMotion.pressSpring: slight lift, no wobble).
 // Both are interruptible: a new touch mid-release picks up from wherever the
-// card is. Optional `haptic` fires a selection tick on commit;
-// `semanticLabel` makes the target speak as a button.
+// card is. A quick tap in a scroll view arrives as down and up together, so
+// it plays a short press-in (KMotion.tap) before the release; the tap itself
+// fires at once. Reduced motion keeps the press without movement: a 6% tint
+// of the foreground over the target, clipped to `borderRadius`, on the same
+// clock. Optional `haptic` fires a selection tick on commit; `semanticLabel`
+// makes the target speak as a button.
 
 class Pressable extends StatefulWidget {
   final Widget child;
@@ -689,6 +712,8 @@ class Pressable extends StatefulWidget {
 
   /// Press-down duration (release always runs on the spring).
   final Duration duration;
+
+  /// The target's shape, for the press tint under reduced motion.
   final BorderRadius borderRadius;
   final bool haptic;
   final bool downHaptic;
@@ -732,16 +757,30 @@ class _PressableState extends State<Pressable>
     if (!mounted || _isDown) return;
     _isDown = true;
     if (widget.downHaptic) KHaptics.tap();
-    if (KMotion.reduced(context)) return;
+    // Reduced motion runs the same clock; it shows as a tint, not a squash.
     _press.animateTo(1, duration: widget.duration, curve: KMotion.easeOut);
   }
 
-  void _up() {
+  /// The finger lifted ([committed]: a tap) or the touch was cancelled.
+  void _up({required bool committed}) {
     if (!_isDown) return;
     _isDown = false;
     if (!mounted) return;
+    // Inside a scroll view a tap shorter than the tap-down delay reports
+    // down and up in the same event, so the release would start from rest
+    // and no press would show. Catch up with a short press-in first.
+    if (committed && _press.value < 0.5) {
+      _press.animateTo(1, duration: KMotion.tap, curve: KMotion.easeOut).then((_) {
+        if (mounted && !_isDown) _release();
+      });
+      return;
+    }
+    _release();
+  }
+
+  void _release() {
     if (KMotion.reduced(context)) {
-      _press.value = 0;
+      _press.animateTo(0, duration: widget.duration, curve: KMotion.easeOut);
       return;
     }
     _press.animateWith(
@@ -752,19 +791,25 @@ class _PressableState extends State<Pressable>
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null || widget.onLongPress != null;
+    final reduced = KMotion.reduced(context);
+    // Same tree either way (only the inputs change), so a reduced-motion
+    // switch never remounts the child.
     Widget out = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: enabled ? (_) => _down() : null,
       onTapUp: enabled
           ? (_) {
-              _up();
+              _up(committed: true);
               if (widget.haptic) KHaptics.select();
               widget.onTap?.call();
             }
           : null,
-      onTapCancel: enabled ? () => _up() : null,
+      onTapCancel: enabled ? () => _up(committed: false) : null,
       onLongPress: widget.onLongPress,
-      child: ScaleTransition(scale: _scale, child: widget.child),
+      child: CustomPaint(
+        foregroundPainter: reduced ? _PressTint(_press, widget.borderRadius, KColor.fg) : null,
+        child: ScaleTransition(scale: reduced ? kAlwaysCompleteAnimation : _scale, child: widget.child),
+      ),
     );
     if (widget.semanticLabel != null) {
       out = Semantics(
@@ -796,6 +841,29 @@ class _PressScale extends Animation<double>
 
   @override
   double get value => 1.0 - (1.0 - _target()) * parent.value;
+}
+
+/// The press under reduced motion: a 6% foreground tint in the target's
+/// shape, as deep as the press (0 rest, 1 held). Colour only, no movement.
+class _PressTint extends CustomPainter {
+  _PressTint(this.press, this.radius, this.color) : super(repaint: press);
+
+  final Animation<double> press;
+  final BorderRadius radius;
+  final Color color;
+  final Paint _paint = Paint();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = press.value.clamp(0.0, 1.0);
+    if (v <= 0 || size.isEmpty) return;
+    _paint.color = color.withValues(alpha: color.a * 0.06 * v);
+    canvas.drawRRect(radius.toRRect(Offset.zero & size), _paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PressTint old) =>
+      old.press != press || old.radius != radius || old.color != color;
 }
 
 // ─── KCard ────────────────────────────────────────────────────────────────────
@@ -942,7 +1010,7 @@ class KSectionTitle extends StatelessWidget {
 //   idle     label (and optional icon), tappable.
 //   loading  the spinner leads the label; taps are ignored.
 //   success  the label cross-fades to a check mark that draws itself
-//            (~300 ms) beside [successLabel] ("Logged"). One success haptic
+//            (KMotion.standard) beside [successLabel] ("Logged"). One success haptic
 //            fires on the frame it switches. Taps are ignored until the
 //            caller sets the state back to idle.
 
@@ -968,6 +1036,10 @@ class KButton extends StatefulWidget {
   /// Explicit state. When null it is derived from [success] and [loading].
   final KButtonState? state;
 
+  /// Fire the commit haptic on tap. Turn it off for a flow that already
+  /// fires its own on the same frame (one haptic per commit).
+  final bool haptic;
+
   const KButton({
     super.key,
     required this.label,
@@ -980,6 +1052,7 @@ class KButton extends StatefulWidget {
     this.success = false,
     this.successLabel,
     this.state,
+    this.haptic = true,
   });
 
   /// The state this button shows.
@@ -1000,7 +1073,7 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
   // succeed, and they should not carry a ticker for it.
   AnimationController? _done;
 
-  static const _successDuration = Duration(milliseconds: 300);
+  static const _successDuration = KMotion.standard;
 
   AnimationController _ensureDone(double value) =>
       _done ??= AnimationController(
@@ -1086,7 +1159,12 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        AnimatedSwitcher(
+        // The leading slot eases its width, so a label without an icon
+        // slides over smoothly when the spinner arrives (it used to jump
+        // 13 px in one frame).
+        KEaseSize(
+          duration: KMotion.quick,
+          child: AnimatedSwitcher(
           duration: KMotion.of(context, KMotion.quick),
           switchInCurve: KMotion.easeOut,
           child: loading
@@ -1102,6 +1180,7 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
                       child: Icon(w.icon, size: 19, color: fg),
                     )
                   : const SizedBox.shrink(key: ValueKey('n')),
+          ),
         ),
         // At large text sizes a label wraps (up to three lines) and the pill
         // grows (minHeight, not a fixed height), so the action stays readable
@@ -1198,7 +1277,7 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
         onTap: (state != KButtonState.idle || w.onTap == null)
             ? null
             : () {
-                KHaptics.commit();
+                if (w.haptic) KHaptics.commit();
                 w.onTap!();
               },
         borderRadius: KRadius.pill,
@@ -1479,6 +1558,9 @@ class _GradientCircularProgressPainter extends CustomPainter {
 }
 
 // ─── KAnimatedCount ──────────────────────────────────────────────────────────
+// A number that counts to its new value when it changes (KMotion.standard,
+// from whatever is on screen). It shows its value at once on first mount,
+// and screen readers only ever hear the settled value.
 
 class KAnimatedCount extends StatefulWidget {
   final num value;
@@ -1506,56 +1588,40 @@ class KAnimatedCount extends StatefulWidget {
 
 class _KAnimatedCountState extends State<KAnimatedCount>
     with SingleTickerProviderStateMixin {
+  // A count runs from [_from] to [_to] as the controller goes 0 to 1.
   late final AnimationController _controller;
-  late Animation<double> _animation;
-  double _oldValue = 0.0;
+  late double _from;
+  late double _to;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 800),
-    );
-    _animation = _controller.drive(
-      Tween<double>(begin: 0.0, end: widget.value.toDouble())
-          .chain(CurveTween(curve: Curves.easeOutCubic)),
-    );
-    _oldValue = widget.value.toDouble();
+    // The first frame shows the value itself: no count-up on every mount
+    // (tab returns, rebuilt lists), which also kept a screen reader from
+    // ever catching a half-counted number.
+    _from = _to = widget.value.toDouble();
+    _controller = AnimationController(vsync: this, duration: KMotion.standard, value: 1);
   }
 
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _controller.duration = KMotion.of(
-      context,
-      const Duration(milliseconds: 800),
-    );
-    if (!_started) {
-      _started = true;
-      if (_controller.duration == Duration.zero) {
-        _controller.value = 1.0;
-      } else {
-        _controller.forward();
-      }
-    }
-  }
+  /// The number on screen right now.
+  double get _shown => _from + (_to - _from) * KMotion.easeOut.transform(_controller.value);
 
   @override
   void didUpdateWidget(covariant KAnimatedCount oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      _oldValue = oldWidget.value.toDouble();
-      // `drive` keeps no listener on the controller, so replacing the
-      // animation on every value change leaks nothing.
-      _animation = _controller.drive(
-        Tween<double>(begin: _oldValue, end: widget.value.toDouble())
-            .chain(CurveTween(curve: Curves.easeOutCubic)),
-      );
-      _controller.reset();
-      _controller.forward();
+    final next = widget.value.toDouble();
+    if (next == _to) return;
+    // Count from what is on screen, so a change mid-count carries on from
+    // there instead of jumping back to the old target.
+    _from = _shown;
+    _to = next;
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) {
+      _controller.value = 1;
+    } else {
+      _controller
+        ..duration = d
+        ..forward(from: 0);
     }
   }
 
@@ -1565,22 +1631,23 @@ class _KAnimatedCountState extends State<KAnimatedCount>
     super.dispose();
   }
 
+  String _format(double v) {
+    final text = widget.decimalPlaces == 0
+        ? (widget.thousandsSeparator ? thousands(v) : v.round().toString())
+        : v.toStringAsFixed(widget.decimalPlaces);
+    return '${widget.prefix}$text${widget.suffix}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, child) {
-        final current = _animation.value;
-        final text = widget.decimalPlaces == 0
-            ? (widget.thousandsSeparator
-                  ? thousands(current)
-                  : current.round().toString())
-            : current.toStringAsFixed(widget.decimalPlaces);
-        return Text(
-          '${widget.prefix}$text${widget.suffix}',
-          style: widget.style,
-        );
-      },
+    // Screen readers get the settled value only, never the moving digits.
+    return Semantics(
+      label: _format(_to),
+      excludeSemantics: true,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) => Text(_format(_shown), style: widget.style),
+      ),
     );
   }
 }
@@ -1666,75 +1733,58 @@ class KEmptyState extends StatelessWidget {
 }
 
 // ─── KErrorCard ──────────────────────────────────────────────────────────────
+// A failure the user didn't act on (a load that failed in the background)
+// just appears, like any card. Only a retry the user tapped that failed
+// again earns the short sideways "no" (KShake), via [shake]. Under reduced
+// motion the shake is skipped; the words carry it.
 
 class KErrorCard extends StatefulWidget {
   final String title;
   final String message;
   final VoidCallback? onRetry;
 
+  /// Shake once when the card appears with this set, and again each time
+  /// it turns true. Set it only when a retry the user tapped has failed
+  /// again.
+  final bool shake;
+
   const KErrorCard({
     super.key,
     required this.title,
     required this.message,
     this.onRetry,
+    this.shake = false,
   });
 
   @override
   State<KErrorCard> createState() => _KErrorCardState();
 }
 
-class _KErrorCardState extends State<KErrorCard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _shakeController;
-  late final Animation<double> _shakeAnimation;
+class _KErrorCardState extends State<KErrorCard> {
+  final _shaker = GlobalKey<KShakeState>();
 
   @override
   void initState() {
     super.initState();
-    _shakeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 400),
-    );
-    _shakeAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween<double>(begin: 0.0, end: 8.0), weight: 1),
-      TweenSequenceItem(tween: Tween<double>(begin: 8.0, end: -8.0), weight: 2),
-      TweenSequenceItem(tween: Tween<double>(begin: -8.0, end: 6.0), weight: 2),
-      TweenSequenceItem(tween: Tween<double>(begin: 6.0, end: -4.0), weight: 2),
-      TweenSequenceItem(tween: Tween<double>(begin: -4.0, end: 0.0), weight: 1),
-    ]).animate(CurvedAnimation(parent: _shakeController, curve: Curves.easeIn));
-  }
-
-  bool _played = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_played) return;
-    _played = true;
-    // Rejection is acknowledged once; under reduced motion it's message-only.
-    if (KMotion.reduced(context)) {
-      _shakeController.value = 1.0;
-    } else {
-      _shakeController.forward();
-    }
+    if (widget.shake) _shakeAfterFrame();
   }
 
   @override
-  void dispose() {
-    _shakeController.dispose();
-    super.dispose();
+  void didUpdateWidget(covariant KErrorCard old) {
+    super.didUpdateWidget(old);
+    if (widget.shake && !old.shake) _shakeAfterFrame();
   }
+
+  // After the frame, so the card is on screen (and laid out) when it moves.
+  // No haptic here: the caller fires its reject on the failure itself.
+  void _shakeAfterFrame() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _shaker.currentState?.shake(haptic: false);
+      });
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _shakeAnimation,
-      builder: (context, child) {
-        return Transform.translate(
-          offset: Offset(_shakeAnimation.value, 0),
-          child: child,
-        );
-      },
+    return KShake(
+      key: _shaker,
       child: KCard(
         color: KColor.danger.withValues(alpha: 0.08),
         border: Border.all(

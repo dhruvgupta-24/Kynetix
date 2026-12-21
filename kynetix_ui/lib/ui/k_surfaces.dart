@@ -37,9 +37,11 @@ class _AuroraPalette {
 // Ambient light field: three very soft radial glows on the page background.
 //
 // Performance: the field is painted into its own RepaintBoundary and only
-// repaints while it is changing — the one-shot tone crossfade when you move
+// repaints while it is changing: the one-shot tone crossfade when you move
 // between worlds (during which the glows also glide to a new resting place),
-// or a theme switch. There is no endless ticker: an always-running drift
+// or a theme switch. With auroraStrength 0 (both shipping palettes) there is
+// no crossfade at all, so a tab switch costs no aurora frames.
+// There is no endless ticker: an always-running drift
 // forced the whole screen (and the dock's backdrop) to be re-composited ~24
 // times a second, forever, which competed with scrolling on mid-range phones.
 // At rest the aurora costs nothing per frame. Pure gradients, no blur filters.
@@ -85,9 +87,18 @@ class _KAuroraState extends State<KAurora> with SingleTickerProviderStateMixin {
     _morph = AnimationController(vsync: this, duration: KMotion.slow, value: 1);
   }
 
+  /// Whether there is a light field to paint. Graphite and Paper set
+  /// auroraStrength to 0, so the aurora is just the static ground.
+  bool get _lit => widget.intensity * KColor.palette.auroraStrength > 0;
+
   @override
   void didUpdateWidget(covariant KAurora old) {
     super.didUpdateWidget(old);
+    if (old.tone != widget.tone && !_lit) {
+      // Nothing to morph: no 720 ms of full-screen repaints on a tab switch.
+      _from = _to = _AuroraPalette.of(widget.tone);
+      return;
+    }
     if (old.tone != widget.tone) {
       final t = KMotion.emphasizedCurve.transform(_morph.value);
       _from = _AuroraPalette.lerp(_from, _to, t);
@@ -134,6 +145,7 @@ class _KAuroraState extends State<KAurora> with SingleTickerProviderStateMixin {
                 intensity: widget.intensity,
                 palette: KColor.palette,
                 dpr: MediaQuery.devicePixelRatioOf(context),
+                lit: _lit,
               ),
             ),
           ),
@@ -154,7 +166,10 @@ class _AuroraPainter extends CustomPainter {
     required this.intensity,
     required this.palette,
     required this.dpr,
-  }) : super(repaint: Listenable.merge([morph, _Grain.ready]));
+    // Unlit, the morph never runs and must not wake the painter: the ground
+    // repaints only for a theme change or when the grain tile lands.
+    required bool lit,
+  }) : super(repaint: lit ? Listenable.merge([morph, _Grain.ready]) : _Grain.ready);
 
   final KPalette palette;
   final double dpr;

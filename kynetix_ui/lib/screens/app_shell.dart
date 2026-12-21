@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'birthday_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,12 +54,13 @@ class AppShell extends StatefulWidget {
       return;
     }
     KHaptics.select();
-    // A frequent action: quick (kit: scroll-to-top within 300 ms).
+    // Programmatic scroll is an occasional surface: within 300 ms, eased
+    // out so it answers at once and lands softly.
     final d = KMotion.of(context, KMotion.standard);
     if (d == Duration.zero) {
       controller.jumpTo(0);
     } else {
-      controller.animateTo(0, duration: d, curve: KMotion.emphasizedCurve);
+      controller.animateTo(0, duration: d, curve: KMotion.easeOut);
     }
   }
 
@@ -119,7 +121,10 @@ class AppShellState extends State<AppShell> {
     go();
   }
 
-  void _expandDock() => _compact.value = false;
+  void _expandDock() {
+    _dockRule.reset();
+    _compact.value = false;
+  }
 
   @override
   void dispose() {
@@ -471,8 +476,10 @@ class AppShellState extends State<AppShell> {
     // Runs after a short delay from the resume dialog: the shell may be gone
     // (e.g. signed out) by then.
     if (!mounted) return;
+    // A session closes with an X, so it rises like the other full-screen
+    // layers instead of pushing in sideways.
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      kRiseRoute<void>(
         builder: (_) => WorkoutSessionScreen(
           splitDay: splitDay,
           date: draft.date,
@@ -560,13 +567,13 @@ class AppShellState extends State<AppShell> {
   void switchToTab(int index) {
     if (!mounted) return;
     if (index == _tab) {
-      _compact.value = false;
+      _expandDock();
       AppShell.tabReselected.value = -1;
       AppShell.tabReselected.value = index;
       return;
     }
     KHaptics.select();
-    _compact.value = false;
+    _expandDock();
     setState(() => _tab = index);
     AppShell.currentTab.value = index;
     AnalyticsService.instance.track('screen_view', {'tab': const ['nutrition', 'train', 'kyno', 'profile'][index.clamp(0, 3)]});
@@ -575,12 +582,17 @@ class AppShellState extends State<AppShell> {
   // ── The island follows the scroll ─────────────────────────────────────────
   // Scrolling down a tab shrinks the dock to the open tab; scrolling up, or
   // reaching the top, grows it back. Only vertical scrolls of the page itself
-  // count (not horizontal strips or nested lists).
+  // count (not horizontal strips or nested lists). The thresholds are
+  // distances travelled since the scroll last changed direction (16 px down
+  // to shrink, 12 px up to grow), never per-update deltas, so a 144 Hz phone
+  // (smaller steps per frame) behaves exactly like a 60 Hz one. Reduced
+  // motion keeps the full dock: nothing changes size under the content.
 
   // A notifier, not State: a threshold crossing rebuilds only the dock, never
   // the shell, the aurora or the tabs. ValueNotifier ignores same-value sets,
   // so scroll updates that don't cross a threshold cost nothing.
   final _compact = ValueNotifier<bool>(false);
+  final _dockRule = DockScrollRule();
 
   // Another screen on top (a pushed page or sheet) owns the scroll; its
   // movement, or the dashboard settling underneath it, must not shrink the
@@ -588,7 +600,7 @@ class AppShellState extends State<AppShell> {
   Animation<double>? _coverAnim;
 
   void _onCovered(AnimationStatus status) {
-    if (status == AnimationStatus.dismissed) _compact.value = false;
+    if (status == AnimationStatus.dismissed) _expandDock();
   }
 
   @override
@@ -604,11 +616,15 @@ class AppShellState extends State<AppShell> {
   bool _onScroll(ScrollNotification n) {
     if (n.depth != 0 || n.metrics.axis != Axis.vertical || n is! ScrollUpdateNotification) return false;
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    final d = n.scrollDelta ?? 0;
-    final px = n.metrics.pixels;
-    final now = _compact.value;
-    final next = px < 80 ? false : (d > 6 ? true : (d < -6 ? false : now));
-    if (next != now) _compact.value = next;
+    if (KMotion.reduced(context)) {
+      _compact.value = false;
+      return false;
+    }
+    _compact.value = _dockRule.next(
+      compact: _compact.value,
+      delta: n.scrollDelta ?? 0,
+      pixels: n.metrics.pixels,
+    );
     return false;
   }
 
@@ -664,16 +680,55 @@ class AppShellState extends State<AppShell> {
   }
 }
 
+/// When the dock shrinks to the open tab. Thresholds are distances scrolled
+/// since the last change of direction, never one update's delta: per-frame
+/// deltas shrink as the refresh rate rises (a 6 px-per-update rule needed
+/// ~860 px/s at 144 Hz but ~360 px/s at 60 Hz).
+@visibleForTesting
+class DockScrollRule {
+  /// Scrolled this far toward the end of the page in one direction: shrink.
+  static const double shrinkAfter = 16;
+
+  /// Scrolled this far back toward the top in one direction: grow.
+  static const double growAfter = 12;
+
+  /// Near the top of the page the dock is always full.
+  static const double topZone = 80;
+
+  // Signed distance since the last change of direction (positive = down).
+  double _run = 0;
+
+  /// Forget the current run (the dock was expanded another way).
+  void reset() => _run = 0;
+
+  /// The dock's state after one scroll update of [delta] px that left the
+  /// page at [pixels]; [compact] is the state before it.
+  bool next({required bool compact, required double delta, required double pixels}) {
+    if (delta == 0) return compact;
+    _run = (delta > 0) == (_run > 0) ? _run + delta : delta;
+    if (pixels < topZone) return false;
+    if (_run >= shrinkAfter) return true;
+    if (_run <= -growAfter) return false;
+    return compact;
+  }
+}
+
 // ─── _FadeThroughTabs ─────────────────────────────────────────────────────────
-// IndexedStack semantics (every tab keeps its state) with a fade-through
-// between tabs: the old tab fades out fast, the new one fades in while
-// settling from 98% scale. Inactive tabs are offstage with tickers muted, so
-// their animations don't run in the background.
+// IndexedStack semantics (every tab keeps its state) with a short cross-fade
+// between tabs (KMotion.tab, opacity only, no delay): switching tabs happens
+// all day, so it barely animates. The old tab is gone in the first ~45%.
+// Inactive tabs are offstage with tickers muted, so their animations don't
+// run in the background.
 //
-// Cost: the transitions are FadeTransition / ScaleTransition driven straight
-// by the controller, so a frame only updates an opacity and a transform layer
-// over each tab's cached RepaintBoundary. Nothing rebuilds per frame; the
-// tree only rebuilds when a switch starts and when it ends.
+// Cost: the transitions are FadeTransitions driven straight by the
+// controller, so a frame only updates an opacity over each tab's cached
+// RepaintBoundary. Nothing rebuilds per frame; the tree only rebuilds when
+// a switch starts and when it ends.
+
+/// The shell's tab stack on its own, for widget tests.
+@visibleForTesting
+Widget debugShellTabs({required int index, required List<Widget> children}) =>
+    _FadeThroughTabs(index: index, children: children);
 
 class _FadeThroughTabs extends StatefulWidget {
   const _FadeThroughTabs({required this.index, required this.children});
@@ -692,12 +747,8 @@ class _FadeThroughTabsState extends State<_FadeThroughTabs>
     value: 1,
   )..addStatusListener(_onStatus);
 
-  // The incoming tab: fades in after a short beat, scales 0.98 to 1.
-  static const _inFade = Interval(0.18, 1, curve: KMotion.easeOut);
-  late final Animation<double> _inOpacity = _ctrl.drive(CurveTween(curve: _inFade));
-  late final Animation<double> _inScale = _ctrl.drive(
-    Tween(begin: 0.98, end: 1.0).chain(CurveTween(curve: KMotion.easeOut)),
-  );
+  // The incoming tab: fades in at once. No scale, no delay.
+  late final Animation<double> _inOpacity = _ctrl.drive(CurveTween(curve: KMotion.easeOut));
 
   // The outgoing tab: gone in the first ~45%, so the two never read as a
   // double exposure. Starts from whatever opacity it had (a switch can
@@ -761,17 +812,14 @@ class _FadeThroughTabsState extends State<_FadeThroughTabs>
           ignoring: !active,
           child: ExcludeSemantics(
             excluding: !active,
-            child: ScaleTransition(
-              scale: active ? _inScale : kAlwaysCompleteAnimation,
-              child: FadeTransition(
-                opacity: active
-                    ? _inOpacity
-                    : (leaving ? _outOpacity : kAlwaysDismissedAnimation),
-                // Each tab paints into its own layer, so the fade only
-                // re-composites it, and repaints inside one tab never dirty
-                // the shell.
-                child: RepaintBoundary(child: child),
-              ),
+            child: FadeTransition(
+              opacity: active
+                  ? _inOpacity
+                  : (leaving ? _outOpacity : kAlwaysDismissedAnimation),
+              // Each tab paints into its own layer, so the fade only
+              // re-composites it, and repaints inside one tab never dirty
+              // the shell.
+              child: RepaintBoundary(child: child),
             ),
           ),
         ),
@@ -810,7 +858,7 @@ Widget debugShellDock({
       action: action,
     );
 
-class _KDock extends StatelessWidget {
+class _KDock extends StatefulWidget {
   const _KDock({
     required this.currentIndex,
     required this.onTap,
@@ -828,6 +876,9 @@ class _KDock extends StatelessWidget {
 
   /// Optional primary action shown as a round button right of the island.
   final VoidCallback? action;
+
+  @override
+  State<_KDock> createState() => _KDockState();
 
   static const _items = [
     _NavItemData(icon: KIcons.plate, label: 'Nutrition'),
@@ -864,69 +915,6 @@ class _KDock extends StatelessWidget {
       );
 
   static double _glyphWidth(_NavItemData item) => item.kind == _NavKind.avatar ? 32 : 22;
-
-  @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    final dur = KMotion.of(context, KMotion.emphasized);
-    const curve = KMotion.emphasizedCurve;
-    // Content dissolves into the page colour before it reaches the island,
-    // so nothing reads through the gaps around the floating chrome.
-    final screenW = MediaQuery.sizeOf(context).width;
-    final hPad = screenW < 370 ? 12.0 : 20.0;
-    // Each tab's name measured once per build at the user's text size (and
-    // bold text setting, as Text applies it), never clamped. The layout
-    // widens the open pill to fit it, and drops the name to the icon alone
-    // only when even that can't fit: nothing is ever cut off.
-    final scaler = MediaQuery.textScalerOf(context);
-    final base = DefaultTextStyle.of(context).style.merge(labelStyle(KColor.textPrimary));
-    final style = MediaQuery.boldTextOf(context) ? base.merge(const TextStyle(fontWeight: FontWeight.bold)) : base;
-    final labels = <Size>[];
-    for (final item in _items) {
-      final tp = TextPainter(
-        text: TextSpan(text: item.label, style: style),
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout();
-      labels.add(tp.size);
-      tp.dispose();
-    }
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [KColor.bg.withValues(alpha: 0), KColor.bg.withValues(alpha: 0.85), KColor.bg],
-          stops: const [0, 0.45, 1],
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(hPad, 16, hPad, bottom + 12),
-        child: SizedBox(
-          height: _height,
-          child: LayoutBuilder(
-            builder: (context, box) => TweenAnimationBuilder<double>(
-              tween: Tween(end: currentIndex.toDouble()),
-              duration: dur,
-              curve: curve,
-              builder: (context, sel, _) => TweenAnimationBuilder<double>(
-                tween: Tween(end: compact ? 1 : 0),
-                duration: dur,
-                curve: curve,
-                builder: (context, shrink, _) => TweenAnimationBuilder<double>(
-                  tween: Tween(end: action == null ? 0 : 1),
-                  duration: dur,
-                  curve: curve,
-                  builder: (context, act, _) => _frame(box.maxWidth, sel, shrink, act, labels),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   /// How much of tab [i]'s name shows when it is [f] open. The tab being
   /// left lets go of its name early, the tab being opened unrolls its name
@@ -1043,6 +1031,7 @@ class _KDock extends StatelessWidget {
                 child: Stack(
                   children: [
                     Positioned(
+                      key: const ValueKey('dock-pill'),
                       left: pillL,
                       top: _inset,
                       bottom: _inset,
@@ -1060,6 +1049,11 @@ class _KDock extends StatelessWidget {
                     for (var i = 0; i < n; i++)
                       if (widths[i] > 0.5)
                         Positioned(
+                          // Keyed: as the island shrinks, tabs drop out of
+                          // this list, and without keys the survivors would
+                          // be matched by position and their avatar or
+                          // Kyno's mark remounted.
+                          key: ValueKey('dock-item-$i'),
                           left: lefts[i],
                           top: _inset,
                           bottom: _inset,
@@ -1100,6 +1094,115 @@ class _KDock extends StatelessWidget {
       ],
     );
   }
+}
+
+// The pill rides one spring (stiffness 380, damping ratio 0.8, ~320 ms to
+// settle) that keeps its velocity when retargeted, like KSegmented's thumb:
+// a second tap mid-glide carries on instead of restarting from rest.
+class _KDockState extends State<_KDock> with SingleTickerProviderStateMixin {
+  static final SpringDescription _spring =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 380, ratio: 0.8);
+  static const Tolerance _rest = Tolerance(distance: 0.002, velocity: 0.05);
+
+  // Which tab the pill is on, in tab units (fractional mid-glide).
+  late final AnimationController _sel;
+
+  @override
+  void initState() {
+    super.initState();
+    _sel = AnimationController.unbounded(vsync: this, value: widget.currentIndex.toDouble());
+  }
+
+  @override
+  void didUpdateWidget(covariant _KDock old) {
+    super.didUpdateWidget(old);
+    if (old.currentIndex == widget.currentIndex) return;
+    final target = widget.currentIndex.toDouble();
+    if (KMotion.reduced(context)) {
+      _sel.value = target;
+      return;
+    }
+    // Stops once it is within 0.2% of a tab and slower than 0.05 tabs/s
+    // (well under a pixel): no frames are spent creeping the last hair.
+    _sel.animateWith(SpringSimulation(_spring, _sel.value, target, _sel.velocity, tolerance: _rest));
+  }
+
+  @override
+  void dispose() {
+    _sel.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    // Content dissolves into the page colour before it reaches the island,
+    // so nothing reads through the gaps around the floating chrome.
+    final screenW = MediaQuery.sizeOf(context).width;
+    final hPad = screenW < 370 ? 12.0 : 20.0;
+    // Each tab's name measured once per build at the user's text size (and
+    // bold text setting, as Text applies it), never clamped. The layout
+    // widens the open pill to fit it, and drops the name to the icon alone
+    // only when even that can't fit: nothing is ever cut off.
+    final scaler = MediaQuery.textScalerOf(context);
+    final base = DefaultTextStyle.of(context).style.merge(_KDock.labelStyle(KColor.textPrimary));
+    final style = MediaQuery.boldTextOf(context) ? base.merge(const TextStyle(fontWeight: FontWeight.bold)) : base;
+    final labels = <Size>[];
+    for (final item in _KDock._items) {
+      final tp = TextPainter(
+        text: TextSpan(text: item.label, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      labels.add(tp.size);
+      tp.dispose();
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [KColor.bg.withValues(alpha: 0), KColor.bg.withValues(alpha: 0.85), KColor.bg],
+          stops: const [0, 0.45, 1],
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(hPad, 16, hPad, bottom + 12),
+        child: SizedBox(
+          height: _KDock._height,
+          child: LayoutBuilder(
+            builder: (context, box) => AnimatedBuilder(
+              animation: _sel,
+              // Shrinking gets out of the content's way at the standard
+              // pace; growing back answers a scroll up or a tap faster.
+              builder: (context, _) => TweenAnimationBuilder<double>(
+                tween: Tween(end: w.compact ? 1 : 0),
+                duration: KMotion.of(context, w.compact ? KMotion.standard : KMotion.tab),
+                curve: KMotion.easeOut,
+                builder: (context, shrink, _) => TweenAnimationBuilder<double>(
+                  tween: Tween(end: w.action == null ? 0 : 1),
+                  duration: KMotion.of(context, KMotion.standard),
+                  curve: KMotion.easeOut,
+                  // The spring may pass its target by a hair; the layout
+                  // never reads past the first or last tab.
+                  builder: (context, act, _) => w._frame(
+                    box.maxWidth,
+                    _sel.value.clamp(0.0, _KDock._items.length - 1.0),
+                    shrink,
+                    act,
+                    labels,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
 }
 
 /// Round ember button beside the island (Nutrition: "Log a meal").
@@ -1188,7 +1291,8 @@ class _NavItem extends StatelessWidget {
     final base = Color.lerp(KColor.textSecondary, KColor.onInk, openness)!;
     final color = base.withValues(alpha: base.a * fade);
     final Widget glyph = switch (data.kind) {
-      _NavKind.kyno => KynoMark(size: 22, outlined: true, alive: true, selected: selected, color: color),
+      // On screen all day: Kyno hops when its tab opens, and otherwise rests.
+      _NavKind.kyno => KynoMark(size: 22, outlined: true, alive: true, idle: false, selected: selected, color: color),
       // A photo can't take a colour, so the avatar alone keeps an Opacity
       // (32 px, and only while the island shrinks). It wears today's rings;
       // const, so the dock's per-frame rebuilds skip it entirely.
@@ -1200,7 +1304,7 @@ class _NavItem extends StatelessWidget {
     };
     Widget item = Pressable(
       scale: 0.92,
-      duration: const Duration(milliseconds: 70),
+      duration: KMotion.tap,
       onTap: onTap,
       // Mid-slide only: at rest the layout gives the name all the room it
       // needs (or leaves it out), so nothing is ever clipped.
@@ -1250,6 +1354,9 @@ class _NavItem extends StatelessWidget {
       button: true,
       selected: selected,
       label: data.label,
+      // excludeSemantics drops the Pressable's own tap action, so expose it
+      // here: TalkBack and Switch Access must be able to open the tab.
+      onTap: onTap,
       excludeSemantics: true,
       child: item,
     );

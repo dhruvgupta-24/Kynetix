@@ -13,6 +13,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
+import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
@@ -60,6 +63,18 @@ class MainActivity : FlutterFragmentActivity() {
             intro.skipEntirely()
             markSplashGone()
         }
+    }
+
+    // FlutterFragment only reports the final back press, so on Android 14+
+    // Dart never saw a back swipe's progress and could not draw the
+    // predictive back preview. The stock fragment is built as usual (same
+    // arguments, so the engine setup is unchanged) and swapped for a
+    // subclass that also forwards the gesture. Below Android 14 there is no
+    // gesture progress to forward, so the stock fragment is kept.
+    override fun createFlutterFragment(): FlutterFragment {
+        val stock = super.createFlutterFragment()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return stock
+        return PredictiveBackFlutterFragment().also { it.arguments = stock.arguments }
     }
 
     override fun onPostResume() {
@@ -277,6 +292,93 @@ class MainActivity : FlutterFragmentActivity() {
         if (action != null && channel != null) {
             channel.invokeMethod("onAction", action)
             pendingAction = null
+        }
+    }
+}
+
+/**
+ * A FlutterFragment that forwards Android 14+ predictive back gestures to
+ * the engine's backgesture channel (start, progress, cancel, commit), the
+ * way FlutterActivity does on its own. The stock fragment's back callback
+ * only implements handleOnBackPressed, so with FlutterFragmentActivity
+ * (needed by the health plugin) the framework only ever heard the final
+ * press.
+ *
+ * A second callback is registered after the stock one, so it takes
+ * priority, and it is enabled exactly when the stock one is (Flutter has a
+ * route to pop). Fallbacks keep the stock path: a back with no gesture
+ * started (a button press, Android 13 and lower, no engine) goes through
+ * onBackPressed() like before; a gesture Dart declines (a route without a
+ * preview) still pops, because the engine turns an unhandled commit into
+ * a normal pop.
+ */
+class PredictiveBackFlutterFragment : FlutterFragment() {
+
+    private var gestureStarted = false
+
+    private val forwarder = object : OnBackPressedCallback(false) {
+        override fun handleOnBackStarted(backEvent: BackEventCompat) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+            val channel = flutterEngine?.backGestureChannel ?: return
+            gestureStarted = true
+            channel.startBackGesture(backEvent.toBackEvent())
+        }
+
+        override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || !gestureStarted) return
+            flutterEngine?.backGestureChannel?.updateBackGestureProgress(backEvent.toBackEvent())
+        }
+
+        override fun handleOnBackCancelled() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || !gestureStarted) return
+            gestureStarted = false
+            flutterEngine?.backGestureChannel?.cancelBackGesture()
+        }
+
+        override fun handleOnBackPressed() {
+            val started = gestureStarted
+            gestureStarted = false
+            if (started && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val channel = flutterEngine?.backGestureChannel
+                if (channel != null) {
+                    channel.commitBackGesture()
+                    return
+                }
+            }
+            // What the stock callback would have done.
+            onBackPressed()
+        }
+    }
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        // After super, which registered the stock callback: later callbacks
+        // win while enabled, and both follow this fragment's lifecycle.
+        requireActivity().onBackPressedDispatcher.addCallback(this, forwarder)
+        forwarder.isEnabled = backCallbackState
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // The stock callback's state may have been restored.
+        forwarder.isEnabled = backCallbackState
+    }
+
+    override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean) {
+        super.setFrameworkHandlesBack(frameworkHandlesBack)
+        forwarder.isEnabled = backCallbackState
+    }
+
+    override fun popSystemNavigator(): Boolean {
+        // The stock fragment steps its own callback aside and re-dispatches
+        // back to the activity (leave the app). This one must step aside
+        // too, or the re-dispatch would land here and loop.
+        val wasEnabled = forwarder.isEnabled
+        forwarder.isEnabled = false
+        try {
+            return super.popSystemNavigator()
+        } finally {
+            forwarder.isEnabled = wasEnabled
         }
     }
 }

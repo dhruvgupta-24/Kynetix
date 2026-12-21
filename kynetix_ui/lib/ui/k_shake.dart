@@ -7,7 +7,7 @@ import 'k_motion.dart';
 // ─── KShake ───────────────────────────────────────────────────────────────────
 // The out-of-range nudge: a value was rejected, so the field gives a short
 // sideways "no" next to its error text. A decaying sine (stiff, barely
-// damped spring), about 6 px and 400 ms, then still. Translation only, so
+// damped spring), about 6 px over KMotion.standard, then still. Translation only, so
 // nothing relayouts. Reduced motion skips the movement; the haptic and the
 // error text still say it.
 //
@@ -50,7 +50,7 @@ class KShake extends StatefulWidget {
 }
 
 class KShakeState extends State<KShake> with SingleTickerProviderStateMixin {
-  static const _duration = Duration(milliseconds: 400);
+  static const _duration = KMotion.standard;
 
   late final AnimationController _c = AnimationController(vsync: this, duration: _duration);
 

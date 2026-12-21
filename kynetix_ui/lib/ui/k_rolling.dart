@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -5,14 +7,17 @@ import '../config/app_theme.dart';
 
 /// A number whose digits roll like an odometer when it changes.
 ///
-/// Each digit is its own clipped column of 0 to 9 sliding under a window, so
-/// only the digits that changed move, with an ease-out over ~450 ms. Tabular
-/// figures keep every digit the same width; when the digit count changes the
-/// box eases to its new width instead of jumping, and a new leading digit
-/// rolls up from 0. In a slot narrower than the number it scales down
-/// instead of overflowing. A rebuild with the same text does nothing. Under reduced
-/// motion the new value just appears. Screen readers get the whole number
-/// once, never the rolling glyphs.
+/// Each digit is its own clipped column sliding under a window, so only the
+/// digits that changed move, with an ease-out over KMotion.emphasized. Like
+/// a real odometer, every changed digit rolls the way the number moved (up
+/// for an increase, down for a decrease), on a strip that holds 0-9 twice,
+/// so 9 to 0 on the way up is one step, never a spin back through every
+/// digit. Tabular figures keep every digit the same width; when the digit
+/// count changes the box eases to its new width instead of jumping, and a
+/// new leading digit rolls up from 0. The number scales with the user's
+/// text size (no FittedBox): give it room. A rebuild with the same text
+/// does nothing. Under reduced motion the new value just appears. Screen
+/// readers get the whole number once, never the rolling glyphs.
 class KRollingNumber extends StatefulWidget {
   final String text;
   final TextStyle style;
@@ -57,7 +62,7 @@ class KRollingNumber extends StatefulWidget {
 
   /// The roll: long enough to read the digits pass, short enough to feel
   /// like an answer to the tap that changed it.
-  static const Duration rollDuration = Duration(milliseconds: 450);
+  static const Duration rollDuration = KMotion.emphasized;
   static const Curve rollCurve = Curves.easeOutCubic;
 
   static String thousandsOf(int v) {
@@ -87,6 +92,21 @@ class _KRollingNumberState extends State<KRollingNumber> {
   // from 0 rather than popping in.
   bool _shown = false;
 
+  // Which way the last change went: +1 up (or unknown), -1 down.
+  int _direction = 1;
+
+  static final RegExp _notNumber = RegExp(r'[^0-9.\-]');
+  static num? _valueOf(String s) => num.tryParse(s.replaceAll(_notNumber, ''));
+
+  @override
+  void didUpdateWidget(covariant KRollingNumber old) {
+    super.didUpdateWidget(old);
+    if (old.text == widget.text) return;
+    final from = _valueOf(old.text);
+    final to = _valueOf(widget.text);
+    _direction = from != null && to != null && to < from ? -1 : 1;
+  }
+
   @override
   Widget build(BuildContext context) {
     // Measure and draw with the same, fully resolved style.
@@ -102,38 +122,81 @@ class _KRollingNumberState extends State<KRollingNumber> {
       child: Semantics(
         label: widget.semanticsLabel ?? text,
         excludeSemantics: true,
-        // Too wide for its slot (big text, a narrow ring): shrink to fit
-        // rather than overflow, the way a scaleDown FittedBox would.
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: widget.alignment,
-          child: AnimatedSize(
-            duration: d,
-            curve: KRollingNumber.rollCurve,
-            alignment: widget.alignment,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                for (var i = 0; i < n; i++)
-                  // Keyed from the right so adding a digit on the left doesn't
-                  // make every other column roll.
-                  _isDigit(text.codeUnitAt(i))
-                      ? _DigitColumn(
-                          key: ValueKey('d${n - i}'),
-                          digit: text.codeUnitAt(i) - 48,
-                          style: st,
-                          duration: d,
-                          fromZero: newFromZero,
-                        )
-                      : Text(text[i], key: ValueKey('c${n - i}${text[i]}'), style: st),
-              ],
-            ),
-          ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // The number scales with the user's text size, never shrinks
+            // below its normal size and is never cut. A hero number may cap
+            // its own growth: in a slot too narrow for the full scale it
+            // grows as far as the slot allows; in a slot too narrow even at
+            // its normal size it overhangs the slot instead of breaking the
+            // layout.
+            final scaler = MediaQuery.textScalerOf(context);
+            final size = st.fontSize ?? 14;
+            final want = scaler.scale(size) / size;
+            var fitted = scaler;
+            if (want > 1 && box.maxWidth.isFinite) {
+              final natural = _naturalWidth(text, st);
+              if (natural * want > box.maxWidth) {
+                fitted = TextScaler.linear(math.max(1.0, box.maxWidth / natural));
+              }
+            }
+            return OverflowBox(
+              fit: OverflowBoxFit.deferToChild,
+              maxWidth: double.infinity,
+              alignment: widget.alignment,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: fitted),
+                child: KEaseSize(
+                  duration: widget.duration ?? KRollingNumber.rollDuration,
+                  curve: KRollingNumber.rollCurve,
+                  alignment: widget.alignment,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      for (var i = 0; i < n; i++)
+                        // Keyed from the right so adding a digit on the left
+                        // doesn't make every other column roll.
+                        _isDigit(text.codeUnitAt(i))
+                            ? _DigitColumn(
+                                key: ValueKey('d${n - i}'),
+                                digit: text.codeUnitAt(i) - 48,
+                                style: st,
+                                duration: d,
+                                fromZero: newFromZero,
+                                direction: _direction,
+                              )
+                            : Text(text[i], key: ValueKey('c${n - i}${text[i]}'), style: st),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
+  }
+
+  // Width of [text] at its normal size (tabular digits, no text scaling).
+  String? _measuredText;
+  TextStyle? _measuredStyle;
+  double _natural = 0;
+
+  double _naturalWidth(String text, TextStyle style) {
+    if (text == _measuredText && style == _measuredStyle) return _natural;
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+      maxLines: 1,
+    )..layout();
+    _natural = tp.width;
+    tp.dispose();
+    _measuredText = text;
+    _measuredStyle = style;
+    return _natural;
   }
 
   static bool _isDigit(int c) => c >= 48 && c <= 57;
@@ -144,18 +207,76 @@ class _DigitColumn extends StatefulWidget {
   final TextStyle style;
   final Duration duration;
   final bool fromZero;
-  const _DigitColumn({super.key, required this.digit, required this.style, required this.duration, this.fromZero = false});
+
+  /// +1 rolls up (toward higher digits), -1 rolls down.
+  final int direction;
+  const _DigitColumn({
+    super.key,
+    required this.digit,
+    required this.style,
+    required this.duration,
+    this.fromZero = false,
+    this.direction = 1,
+  });
 
   @override
   State<_DigitColumn> createState() => _DigitColumnState();
 }
 
-class _DigitColumnState extends State<_DigitColumn> {
+class _DigitColumnState extends State<_DigitColumn> with SingleTickerProviderStateMixin {
   // Glyph metrics, measured once per style / text scale, not every build.
   TextStyle? _measuredStyle;
   TextScaler? _measuredScaler;
   double _w = 0, _h = 0, _baseline = 0;
   Widget? _strip;
+
+  // Where the strip sits, in cells: 0-9 then 0-9 again, so a roll can pass
+  // 9 -> 0 going up, or 0 -> 9 going down, without reversing. At rest it is
+  // the digit itself (0-9).
+  late final AnimationController _pos;
+
+  @override
+  void initState() {
+    super.initState();
+    _pos = AnimationController.unbounded(vsync: this, value: widget.fromZero ? 0 : widget.digit.toDouble());
+    if (widget.fromZero && widget.digit != 0) _roll(widget.digit, 1);
+  }
+
+  @override
+  void didUpdateWidget(covariant _DigitColumn old) {
+    super.didUpdateWidget(old);
+    if (old.digit != widget.digit) _roll(widget.digit, widget.direction);
+  }
+
+  @override
+  void dispose() {
+    _pos.dispose();
+    super.dispose();
+  }
+
+  void _roll(int digit, int direction) {
+    if (widget.duration == Duration.zero) {
+      _pos.value = digit.toDouble();
+      return;
+    }
+    // Re-centre on the copy of the current glyph that leaves room to roll
+    // the chosen way (cell k and k + 10 show the same digit), then roll
+    // forward or back to the new one.
+    final double start;
+    final double target;
+    if (direction >= 0) {
+      start = _pos.value % 10;
+      target = start + (digit - start) % 10;
+    } else {
+      start = _pos.value % 10 + 10;
+      target = start - (start - digit) % 10;
+    }
+    _pos.value = start;
+    if (target == start) return;
+    _pos.animateTo(target, duration: widget.duration, curve: KRollingNumber.rollCurve).then((_) {
+      if (mounted) _pos.value = target % 10;
+    });
+  }
 
   void _measure(TextScaler scaler) {
     if (_measuredStyle == widget.style && _measuredScaler == scaler) return;
@@ -171,12 +292,12 @@ class _DigitColumnState extends State<_DigitColumn> {
     tp.dispose();
     _measuredStyle = widget.style;
     _measuredScaler = scaler;
-    // The 0 to 9 strip is laid out once and only translated while rolling.
+    // The doubled 0 to 9 strip is laid out once and only translated.
     _strip = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (var n = 0; n <= 9; n++)
-          SizedBox(width: _w, height: _h, child: Text('$n', style: widget.style, maxLines: 1, softWrap: false)),
+        for (var n = 0; n < 20; n++)
+          SizedBox(width: _w, height: _h, child: Text('${n % 10}', style: widget.style, maxLines: 1, softWrap: false)),
       ],
     );
   }
@@ -195,15 +316,11 @@ class _DigitColumnState extends State<_DigitColumn> {
             alignment: Alignment.topCenter,
             minHeight: 0,
             maxHeight: double.infinity,
-            child: TweenAnimationBuilder<double>(
-              // `begin` is read once, at mount; later changes of `end` roll
-              // from wherever the column is now.
-              tween: Tween(begin: widget.fromZero ? 0.0 : null, end: widget.digit.toDouble()),
-              duration: widget.duration,
-              curve: KRollingNumber.rollCurve,
+            child: AnimatedBuilder(
+              animation: _pos,
               child: _strip,
-              builder: (context, v, strip) => Transform.translate(
-                offset: Offset(0, -v * h),
+              builder: (context, strip) => Transform.translate(
+                offset: Offset(0, -_pos.value * h),
                 child: strip,
               ),
             ),

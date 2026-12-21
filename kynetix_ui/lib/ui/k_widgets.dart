@@ -56,7 +56,7 @@ class KRing extends StatelessWidget {
               progress: v,
               colors: colors,
               stroke: stroke,
-              track: trackColor ?? KColor.fg.withValues(alpha: KColor.isDark ? 0.07 : 0.06),
+              track: trackColor ?? KColor.track,
               lap: colors.isNotEmpty && colors.first == KColor.ink ? KColor.bg : KColor.ink,
             ),
             child: child,
@@ -184,7 +184,7 @@ class KBar extends StatelessWidget {
               painter: _BarPainter(
                 progress: v,
                 fill: colors.isEmpty ? KColor.ink : colors.first,
-                track: trackColor ?? KColor.fg.withValues(alpha: KColor.isDark ? 0.07 : 0.06),
+                track: trackColor ?? KColor.track,
               ),
             ),
           ),
@@ -225,11 +225,15 @@ class _BarPainter extends CustomPainter {
 
 // ─── showKSheet ───────────────────────────────────────────────────────────────
 // Bottom sheet with the app's sheet chrome. Enters on KMotion.sheetSpring
-// (firm landing, no visible bounce), leaves quickly on an accelerating curve.
+// (firm landing, no visible bounce), leaves quicker than it came.
 // Figure / ground: the scene behind softly blurs (sigma 0 to 6) and dims
-// (52% dark, 26% light) as the sheet rises, both driven by the route's own
-// animation, so dragging the sheet down un-blurs the page with the finger.
-// Reduced motion: no animation, and a static light blur.
+// (KColor.scrim: 60% dark, 45% light, the same as dialogs) as the sheet
+// rises, both driven by the route's own animation, so dragging the sheet
+// down un-blurs the page with the finger. Once the sheet has settled the
+// live blur is swapped for the plain dim: a BackdropFilter re-blurs the
+// whole screen on every frame anything animates inside the sheet (a
+// spinner, a list scroll). The blur comes back the moment a drag or the
+// exit moves the sheet. Reduced motion: no animation, plain dim.
 // Every sheet draws its own handle (KDragHandle / KSheetHeader), so none is
 // added here.
 
@@ -254,7 +258,7 @@ Future<T?> showKSheet<T>({
       isDismissible: isDismissible,
       enableDrag: enableDrag,
       backgroundColor: backgroundColor ?? KColor.surface,
-      modalBarrierColor: Colors.black.withValues(alpha: KColor.isDark ? 0.52 : 0.26),
+      modalBarrierColor: KColor.scrim,
       barrierLabel: MaterialLocalizations.of(context).scrimLabel,
       barrierOnTapHint: MaterialLocalizations.of(context)
           .scrimOnTapHint(MaterialLocalizations.of(context).bottomSheetLabel),
@@ -263,7 +267,7 @@ Future<T?> showKSheet<T>({
           ? AnimationStyle.noAnimation
           : AnimationStyle(
               duration: KMotion.sheetDuration,
-              reverseDuration: const Duration(milliseconds: 240),
+              reverseDuration: KMotion.sheetExitDuration,
               curve: KMotion.sheetCurve,
               reverseCurve: KMotion.accelerate,
             ),
@@ -290,27 +294,16 @@ class _KSheetRoute<T> extends ModalBottomSheetRoute<T> {
 
   final bool reducedMotion;
 
-  /// Blur at rest, in logical px.
+  /// Blur at full height, in logical px.
   static const _sigma = 6.0;
-
-  /// Static blur under reduced motion: present, but lighter.
-  static const _reducedSigma = 3.0;
 
   @override
   Widget buildModalBarrier() {
     // The stock barrier (tap to dismiss, semantics, animated dim) on top of
-    // a blur of whatever is behind the route.
+    // a blur of whatever is behind the route, while the sheet moves.
     final barrier = super.buildModalBarrier();
     final anim = animation;
-    if (reducedMotion || anim == null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          const _SheetBlur(sigma: _reducedSigma),
-          barrier,
-        ],
-      );
-    }
+    if (reducedMotion || anim == null) return barrier;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -319,8 +312,10 @@ class _KSheetRoute<T> extends ModalBottomSheetRoute<T> {
           builder: (context, _) => _SheetBlur(
             // The route animation is the sheet's position, so the blur
             // tracks a drag too. Easing in late keeps the first frames of
-            // the rise cheap.
-            sigma: _sigma * Curves.easeOut.transform(anim.value.clamp(0.0, 1.0)),
+            // the rise cheap. At rest (completed) there is no filter.
+            sigma: anim.status == AnimationStatus.completed
+                ? 0
+                : _sigma * Curves.easeOut.transform(anim.value.clamp(0.0, 1.0)),
           ),
         ),
         barrier,
@@ -346,6 +341,48 @@ class _SheetBlur extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ─── KEaseSize ────────────────────────────────────────────────────────────────
+// Size easing that is safe at any duration. AnimatedSize restarts its
+// controller inside layout, so a zero duration (what KMotion.of returns
+// under reduced motion) notifies during layout and asserts in debug. Here a
+// zero duration becomes a one-microsecond run: the swap lands on the next
+// frame, effectively instant, and the widget tree keeps one shape whether
+// or not motion is reduced (nothing below is remounted when it changes).
+
+class KEaseSize extends StatelessWidget {
+  const KEaseSize({
+    super.key,
+    required this.child,
+    this.duration = KMotion.standard,
+    this.curve = KMotion.easeOut,
+    this.alignment = Alignment.center,
+    this.clipBehavior = Clip.hardEdge,
+  });
+
+  final Widget child;
+
+  /// A motion token; resolved through [KMotion.of], so reduced motion swaps
+  /// sizes at once.
+  final Duration duration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+
+  static const Duration _instant = Duration(microseconds: 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final d = KMotion.of(context, duration);
+    return AnimatedSize(
+      duration: d == Duration.zero ? _instant : d,
+      curve: curve,
+      alignment: alignment,
+      clipBehavior: clipBehavior,
+      child: child,
     );
   }
 }
@@ -529,12 +566,17 @@ class KTextAction extends StatelessWidget {
     required this.onTap,
     this.icon,
     this.semanticLabel,
+    this.haptic = true,
     Color? color,
   }) : _color = color;
   final String label;
   final IconData? icon;
   final VoidCallback? onTap;
   final String? semanticLabel;
+
+  /// Fire a selection haptic on tap. Turn it off for plain navigation (a
+  /// link to another screen is not a selection).
+  final bool haptic;
   final Color? _color;
   Color get color => _color ?? KColor.textPrimary;
 
@@ -545,7 +587,7 @@ class KTextAction extends StatelessWidget {
       onTap: onTap == null
           ? null
           : () {
-              KHaptics.select();
+              if (haptic) KHaptics.select();
               onTap!();
             },
       semanticLabel: semanticLabel ?? label,

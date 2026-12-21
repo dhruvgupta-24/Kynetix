@@ -205,7 +205,8 @@ class KDot extends StatelessWidget {
 /// its head and now and then looks up as if thinking, with the antenna
 /// lagging behind each move. [selected] going true earns a happy squint and
 /// a small hop. Moves are short tweens with still holds between them, so no
-/// frame is drawn while Kyno just looks at you. Reduced motion keeps it still.
+/// frame is drawn while Kyno just looks at you. No move overshoots. Reduced
+/// motion keeps it still.
 class KynoMark extends StatelessWidget {
   const KynoMark({
     super.key,
@@ -213,6 +214,7 @@ class KynoMark extends StatelessWidget {
     this.outlined = false,
     this.alive = false,
     this.selected = false,
+    this.idle = true,
     Color? color,
   }) : _color = color;
 
@@ -220,6 +222,16 @@ class KynoMark extends StatelessWidget {
   final bool outlined;
   final bool alive;
   final bool selected;
+
+  /// Whether an [alive] mark idles (blinks, glances, tilts) between moments.
+  /// Off in the dock, which is on screen all day: there Kyno only hops when
+  /// its tab opens, then settles back to looking at you.
+  final bool idle;
+
+  /// Lets a widget test run the marks' motion. `KMotion.ambientAllowed` is
+  /// always false under `flutter test`; reduced motion still wins.
+  @visibleForTesting
+  static bool debugForceAlive = false;
   final Color? _color;
   Color get color => _color ?? KColor.ink;
 
@@ -227,7 +239,14 @@ class KynoMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final knock = color == KColor.ink ? KColor.onInk : KColor.ink;
     if (alive) {
-      return _AliveKynoMark(size: size, color: color, knock: knock, outlined: outlined, selected: selected);
+      return _AliveKynoMark(
+        size: size,
+        color: color,
+        knock: knock,
+        outlined: outlined,
+        selected: selected,
+        idle: idle,
+      );
     }
     return ExcludeSemantics(
       child: RepaintBoundary(
@@ -268,11 +287,12 @@ class _AliveKynoMark extends StatefulWidget {
     required this.knock,
     required this.outlined,
     required this.selected,
+    required this.idle,
   });
 
   final double size;
   final Color color, knock;
-  final bool outlined, selected;
+  final bool outlined, selected, idle;
 
   @override
   State<_AliveKynoMark> createState() => _AliveKynoMarkState();
@@ -290,13 +310,12 @@ class _AliveKynoMarkState extends State<_AliveKynoMark> with TickerProviderState
   final _rng = math.Random();
   _MarkPose _from = _MarkPose.rest;
   _MarkPose _to = _MarkPose.rest;
-  Curve _curve = KMotion.easeOut;
   Timer? _next;
   Timer? _nextBlink;
   bool _live = false;
 
   _MarkPose get _pose {
-    final base = _MarkPose.lerp(_from, _to, _curve.transform(_move.value));
+    final base = _MarkPose.lerp(_from, _to, KMotion.easeOut.transform(_move.value));
     // The hop: up and back down, with a happy squint that lets go near the
     // end of it.
     final h = _hop.value;
@@ -313,12 +332,11 @@ class _AliveKynoMarkState extends State<_AliveKynoMark> with TickerProviderState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final live = KMotion.ambientAllowed(context);
+    final live = KynoMark.debugForceAlive ? !KMotion.reduced(context) : KMotion.ambientAllowed(context);
     if (live == _live) return;
     _live = live;
     if (live) {
-      _schedule(const Duration(milliseconds: 1200));
-      _scheduleBlink();
+      _startIdle();
     } else {
       _stop();
     }
@@ -327,12 +345,26 @@ class _AliveKynoMarkState extends State<_AliveKynoMark> with TickerProviderState
   @override
   void didUpdateWidget(_AliveKynoMark old) {
     super.didUpdateWidget(old);
-    // Opening Kyno's tab makes it happy to see you.
+    // Opening Kyno's tab makes it happy to see you (idle or not).
     if (_live && widget.selected && !old.selected) {
       _hop.forward(from: 0);
       _goTo(const _MarkPose(lookY: -0.2), const Duration(milliseconds: 320));
       _schedule(const Duration(milliseconds: 1400));
     }
+    if (old.idle != widget.idle && _live) {
+      if (widget.idle) {
+        _startIdle();
+      } else {
+        _nextBlink?.cancel();
+        _blink.value = 0;
+      }
+    }
+  }
+
+  void _startIdle() {
+    if (!widget.idle) return;
+    _schedule(const Duration(milliseconds: 1200));
+    _scheduleBlink();
   }
 
   void _stop() {
@@ -346,10 +378,9 @@ class _AliveKynoMarkState extends State<_AliveKynoMark> with TickerProviderState
     _move.value = 1;
   }
 
-  void _goTo(_MarkPose target, Duration d, {Curve curve = KMotion.easeOut}) {
+  void _goTo(_MarkPose target, Duration d) {
     _from = _pose;
     _to = target;
-    _curve = curve;
     _move.duration = d;
     _move.forward(from: 0);
   }
@@ -360,9 +391,14 @@ class _AliveKynoMarkState extends State<_AliveKynoMark> with TickerProviderState
   }
 
   /// Picks Kyno's next small move. Mostly it rests and glances; the bigger
-  /// beats are rare, so it reads as calm and attentive, never twitchy.
+  /// beats are rare, so it reads as calm and attentive, never twitchy. A
+  /// mark that doesn't idle just settles back to rest and stops.
   void _act() {
     if (!mounted || !_live) return;
+    if (!widget.idle) {
+      if (!_to.isRest) _goTo(_MarkPose.rest, const Duration(milliseconds: 380));
+      return;
+    }
     final roll = _rng.nextDouble();
     final side = _rng.nextBool() ? 1.0 : -1.0;
     Duration hold;
@@ -375,8 +411,8 @@ class _AliveKynoMarkState extends State<_AliveKynoMark> with TickerProviderState
       _goTo(_MarkPose(lookX: 0.55 * side, lookY: -0.9, tilt: -0.07 * side), const Duration(milliseconds: 460));
       hold = Duration(milliseconds: 1300 + _rng.nextInt(900));
     } else if (roll < 0.74) {
-      // Curious: a slow head tilt with a little settle, eyes follow.
-      _goTo(_MarkPose(lookX: 0.3 * side, tilt: 0.2 * side), const Duration(milliseconds: 520), curve: Curves.easeOutBack);
+      // Curious: a slow head tilt, eyes follow. Eased out, no overshoot.
+      _goTo(_MarkPose(lookX: 0.3 * side, tilt: 0.2 * side), const Duration(milliseconds: 520));
       hold = Duration(milliseconds: 1100 + _rng.nextInt(900));
     } else if (roll < 0.78) {
       // A pleased little squint, now and then.

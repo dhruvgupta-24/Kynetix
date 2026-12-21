@@ -79,7 +79,9 @@ class _AuthGateState extends State<AuthGate> {
             child = const AuthScreen(key: ValueKey('auth-gate-signed-out'));
           }
         }
-        return _GateSwitcher(child: child);
+        // Sign-in is a destination; the signed-in gate is not (it shows its
+        // own loader until the profile is ready, and lands the app itself).
+        return _GateSwitcher(lands: child is AuthScreen, child: child);
       },
     );
   }
@@ -88,8 +90,14 @@ class _AuthGateState extends State<AuthGate> {
 // ─── Gate cross-fade ──────────────────────────────────────────────────────────
 // Moment: context switch. Trigger: auth/profile state resolves. Change: the
 // old surface fades out while the new one fades in over the shared ink base.
-// Duration: emphasized in, instant out. Haptic: none (no user action).
-// Reduced motion: instant swap.
+// Duration: emphasized in, instant out; instant while the launch intro still
+// covers the app. Haptic: none (no user action). Reduced motion: instant swap.
+//
+// Cold start: the launch intro lifts once the innermost gate has drawn a
+// real destination (appLanded), in one fade from the wordmark to that
+// screen. Under the intro the app's tickers are paused, so a cross-fade
+// there would sit on its first frame and the intro would lift onto empty
+// ground; until the intro lifts, the gate swaps at once.
 
 /// True once the gate shows a real destination (sign-in, onboarding, the
 /// app) rather than its loader. The launch intro waits for it, so it lifts
@@ -101,19 +109,32 @@ final ValueNotifier<bool> appLanded = ValueNotifier(false);
 /// prompt, waits for it.
 final ValueNotifier<bool> introRevealed = ValueNotifier(false);
 
+/// The gate's cross-fade on its own, for widget tests: [destination] says
+/// whether [child] is a real screen (it lands the app) or a loader / nested
+/// gate (it doesn't).
+@visibleForTesting
+Widget debugGateSwitcher({required Widget child, required bool destination}) =>
+    _GateSwitcher(lands: destination, child: child);
+
 class _GateSwitcher extends StatelessWidget {
-  const _GateSwitcher({required this.child});
+  const _GateSwitcher({required this.child, required this.lands});
   final Widget child;
+
+  /// Whether [child] is where the user is going (sign-in, onboarding, the
+  /// app, an error with a way out), so the launch intro may lift onto it.
+  /// A loader is not, and neither is the signed-in gate. Only the innermost
+  /// gate lands the app, so the intro lifts once, onto a drawn screen.
+  final bool lands;
 
   @override
   Widget build(BuildContext context) {
-    if (!appLanded.value && child is! _BrandLoader) {
+    if (lands && !appLanded.value) {
       WidgetsBinding.instance.addPostFrameCallback((_) => appLanded.value = true);
     }
     return ColoredBox(
       color: KColor.bg,
       child: AnimatedSwitcher(
-        duration: KMotion.of(context, KMotion.emphasized),
+        duration: introRevealed.value ? KMotion.of(context, KMotion.emphasized) : Duration.zero,
         // Outgoing surface is removed at once: after sign-out the old
         // AppShell must not rebuild with a null profile mid-fade.
         reverseDuration: Duration.zero,
@@ -680,6 +701,7 @@ class _LoggedInGateState extends State<_LoggedInGate> {
         onConsent: _consented == true ? null : _recordOnboardingConsent,
       );
     }
-    return _GateSwitcher(child: child);
+    // The innermost gate: everything but its loader is a destination.
+    return _GateSwitcher(lands: child is! _BrandLoader, child: child);
   }
 }

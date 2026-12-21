@@ -10,6 +10,10 @@ import 'k_motion.dart';
 // delay lives inside a single AnimationController (via Interval), so there
 // are no Timers, which keeps it safe for widget tests and hot reload.
 //
+// Defaults follow the stagger rules: a 12 px rise over KMotion.standard,
+// 55 ms between items, and only the first six items wait (index capped at
+// 5), so the last delay is 275 ms and the whole cascade lands in ~0.55 s.
+//
 // Transform and opacity only: no layout work per frame. Once settled the
 // opacity is 1 and no layer is pushed.
 //
@@ -27,12 +31,12 @@ class KReveal extends StatefulWidget {
     required this.child,
     this.index = 0,
     this.delay = Duration.zero,
-    this.duration = KMotion.emphasized,
+    this.duration = KMotion.standard,
     this.stagger = KMotion.stagger,
-    this.rise = 18,
+    this.rise = 12,
     this.slideX = 0,
     this.fromScale = 1.0,
-    this.maxIndex = 10,
+    this.maxIndex = 5,
     this.curve = KMotion.decelerate,
     this.enabled = true,
     this.replayKey,
@@ -103,10 +107,10 @@ class _KRevealState extends State<KReveal> with SingleTickerProviderStateMixin {
     final ctrl = _ctrl ??= AnimationController(vsync: this);
     ctrl.duration = total;
     final start = lead.inMicroseconds / total.inMicroseconds;
-    _anim = CurvedAnimation(
-      parent: ctrl,
-      curve: Interval(start, 1.0, curve: widget.curve),
-    );
+    // `drive`, not a CurvedAnimation: a new CurvedAnimation per replay left
+    // its status listener on the controller every time. A curve that only
+    // runs forward needs no listener at all.
+    _anim = ctrl.drive(CurveTween(curve: Interval(start, 1.0, curve: widget.curve)));
     ctrl.forward(from: 0);
   }
 
@@ -153,7 +157,7 @@ List<Widget> kStagger(
   List<Widget> children, {
   Duration delay = Duration.zero,
   Duration stagger = KMotion.stagger,
-  double rise = 18,
+  double rise = 12,
   double fromScale = 1.0,
 }) {
   return [

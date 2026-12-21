@@ -115,6 +115,7 @@ class KDabbaRings extends StatefulWidget {
     this.sweepIn = true,
     this.duration,
     this.curve,
+    this.sealed = false,
   }) : _track = track;
 
   final List<KRingSpec> rings;
@@ -134,6 +135,12 @@ class KDabbaRings extends StatefulWidget {
   /// once, when the rings first show.
   final Curve? curve;
 
+  /// The brass seal: one 1 px stroke in the goal colour cutting across the
+  /// rings at 12 o'clock, for a day that met its targets. It draws itself
+  /// in (KMotion.emphasized) the first time it turns true, and is simply
+  /// there after that, under reduced motion, or on a settled copy.
+  final bool sealed;
+
   /// The same rings, already drawn: what a Hero flight carries, so the
   /// shuttle never replays the sweep mid-air.
   KDabbaRings settled() => KDabbaRings(
@@ -144,6 +151,7 @@ class KDabbaRings extends StatefulWidget {
         sweepIn: false,
         duration: duration,
         curve: curve,
+        sealed: sealed,
         child: child,
       );
 
@@ -170,7 +178,7 @@ class KDabbaRings extends StatefulWidget {
   State<KDabbaRings> createState() => _KDabbaRingsState();
 }
 
-class _KDabbaRingsState extends State<KDabbaRings> with SingleTickerProviderStateMixin {
+class _KDabbaRingsState extends State<KDabbaRings> with TickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(vsync: this);
   late final CurvedAnimation _curve = CurvedAnimation(parent: _ctrl, curve: widget.curve ?? KMotion.emphasizedCurve);
 
@@ -178,6 +186,31 @@ class _KDabbaRingsState extends State<KDabbaRings> with SingleTickerProviderStat
   List<double> _from = const [];
   List<double> _to = const [];
   bool _started = false;
+
+  // The seal's draw-in (0 none, 1 drawn). Created the first time the seal
+  // is needed, never in dispose.
+  AnimationController? _seal;
+  bool _sealSeen = false;
+
+  void _syncSeal({required bool animate}) {
+    if (!widget.sealed) {
+      _seal?.value = 0;
+      return;
+    }
+    final c = _seal ??= AnimationController(vsync: this, duration: KMotion.emphasized);
+    if (_sealSeen) {
+      c.value = 1; // drawn in before: just there
+      return;
+    }
+    _sealSeen = true;
+    final d = KMotion.of(context, KMotion.emphasized);
+    if (!animate || d == Duration.zero) {
+      c.value = 1;
+    } else {
+      c.duration = d;
+      c.forward(from: 0);
+    }
+  }
 
   static List<double> _progressOf(List<KRingSpec> rings) => [
         for (final r in rings) r.progress.isFinite ? r.progress : 0.0,
@@ -188,6 +221,7 @@ class _KDabbaRingsState extends State<KDabbaRings> with SingleTickerProviderStat
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
+    _syncSeal(animate: widget.sweepIn);
     _to = _progressOf(widget.rings);
     final d = KMotion.of(context, widget.duration ?? KMotion.slow);
     if (!widget.sweepIn || d == Duration.zero) {
@@ -204,6 +238,7 @@ class _KDabbaRingsState extends State<KDabbaRings> with SingleTickerProviderStat
   @override
   void didUpdateWidget(covariant KDabbaRings old) {
     super.didUpdateWidget(old);
+    if (old.sealed != widget.sealed) _syncSeal(animate: true);
     final next = _progressOf(widget.rings);
     if (listEquals(next, _to)) return;
     // Start from what is on screen right now, so a change mid-sweep
@@ -232,6 +267,7 @@ class _KDabbaRingsState extends State<KDabbaRings> with SingleTickerProviderStat
 
   @override
   void dispose() {
+    _seal?.dispose();
     _curve.dispose();
     _ctrl.dispose();
     super.dispose();
@@ -255,6 +291,8 @@ class _KDabbaRingsState extends State<KDabbaRings> with SingleTickerProviderStat
             track: widget._track ?? KColor.track,
             lapColor: KColor.ink,
             lapOnInk: KColor.bg,
+            seal: widget.sealed ? _seal : null,
+            sealColor: KColor.goal,
           ),
           child: child == null ? null : Center(child: child),
         ),
@@ -277,7 +315,9 @@ class _RingsPainter extends CustomPainter {
     required this.track,
     required this.lapColor,
     required this.lapOnInk,
-  }) : super(repaint: t);
+    this.seal,
+    required this.sealColor,
+  }) : super(repaint: seal == null ? t : Listenable.merge([t, seal]));
   final List<Color> colors;
   final List<double> from;
   final List<double> to;
@@ -287,18 +327,25 @@ class _RingsPainter extends CustomPainter {
   final Color lapColor;
   final Color lapOnInk;
 
+  /// The seal's draw-in, or null when the day isn't sealed.
+  final Animation<double>? seal;
+  final Color sealColor;
+
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final gap = stroke * 0.42;
     final k = t.value;
     var outer = size.shortestSide / 2;
+    // The innermost edge any ring reached, for the seal.
+    var innermost = outer;
     final base = Paint()..style = PaintingStyle.stroke;
     for (var i = 0; i < colors.length; i++) {
       final w = stroke * (i == 0 ? 1.0 : 0.78);
       final radius = outer - w / 2;
       outer = radius - w / 2 - gap;
       if (radius <= w) break;
+      innermost = radius - w / 2;
       // The tin's groove: shaded under its top lip.
       base
         ..strokeWidth = w
@@ -330,6 +377,22 @@ class _RingsPainter extends CustomPainter {
         canvas.drawArc(rect, -math.pi / 2, math.max(extra * 2 * math.pi, 0.08), false, base);
       }
     }
+    // The brass seal: one hairline cutting across every ring at 12 o'clock,
+    // drawn in from the outer edge.
+    final drawn = seal?.value ?? 0;
+    if (drawn > 0) {
+      final top = c.dy - size.shortestSide / 2;
+      final bottom = c.dy - innermost;
+      canvas.drawLine(
+        Offset(c.dx, top),
+        Offset(c.dx, top + (bottom - top) * drawn.clamp(0.0, 1.0)),
+        base
+          ..shader = null
+          ..strokeWidth = 1
+          ..strokeCap = StrokeCap.butt
+          ..color = sealColor,
+      );
+    }
   }
 
   @override
@@ -339,6 +402,8 @@ class _RingsPainter extends CustomPainter {
       old.track != track ||
       old.lapColor != lapColor ||
       old.lapOnInk != lapOnInk ||
+      old.seal != seal ||
+      old.sealColor != sealColor ||
       !listEquals(old.colors, colors) ||
       !listEquals(old.from, from) ||
       !listEquals(old.to, to);

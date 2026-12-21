@@ -363,14 +363,16 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
       // The sheet's lip catches the light on Graphite, so it reads as a
       // layer above the dimmed page rather than a hole in it.
       shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+        borderRadius: BorderRadius.vertical(top: KRadius.xl.topLeft),
         side: BorderSide(color: dark ? p.fg.withValues(alpha: 0.11) : hair),
       ),
-      modalBarrierColor: Colors.black.withValues(alpha: dark ? 0.6 : 0.32),
+      // One scrim for sheets and dialogs (figure and ground).
+      modalBarrierColor: p.scrim,
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
+      barrierColor: p.scrim,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: KRadius.xl,
@@ -396,7 +398,7 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: p.textPrimary,
-      linearTrackColor: hair,
+      linearTrackColor: p.track,
       circularTrackColor: Colors.transparent,
     ),
     switchTheme: SwitchThemeData(
@@ -412,7 +414,7 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: p.textPrimary,
-      inactiveTrackColor: hair,
+      inactiveTrackColor: p.track,
       thumbColor: p.textPrimary,
       overlayColor: p.textPrimary.withValues(alpha: 0.1),
     ),

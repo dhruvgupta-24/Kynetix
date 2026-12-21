@@ -92,13 +92,23 @@ class _KSegmentedState<T> extends State<KSegmented<T>>
 
   static const double _pad = 4;
 
-  late int _index = _indexOf(widget.value);
+  late int _index;
 
-  // Thumb position in segment-index units (0 = first segment).
-  late final AnimationController _thumb = AnimationController.unbounded(
-    vsync: this,
-    value: _index < 0 ? 0 : _index.toDouble(),
-  );
+  // Thumb position in segment-index units (0 = first segment). Created in
+  // initState, never lazily: with an outside [KSegmented.position] driver
+  // nothing reads it, and a lazy controller would first be built (asking
+  // for a ticker) inside dispose(), which asserts.
+  late final AnimationController _thumb;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = _indexOf(widget.value);
+    _thumb = AnimationController.unbounded(
+      vsync: this,
+      value: _index < 0 ? 0 : _index.toDouble(),
+    );
+  }
 
   int _indexOf(T v) => widget.segments.indexWhere((s) => s.value == v);
 

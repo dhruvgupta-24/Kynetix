@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../config/app_theme.dart';
@@ -18,7 +20,7 @@ import '../config/app_theme.dart';
 /// larger moment, or leave [progress] null and it plays on its own the first
 /// time it is shown, calling [onDrawn] when the stroke is complete.
 class KSuccessCheck extends StatefulWidget {
-  static const drawDuration = Duration(milliseconds: 300);
+  static const drawDuration = KMotion.standard;
 
   final double size;
   final Color color;
@@ -153,10 +155,12 @@ class _CheckPainter extends CustomPainter {
 /// The "it worked" face of a primary action: the ink pill the button was,
 /// now holding a drawn check and a short past-tense label ("Logged").
 ///
-/// Plays once: the check draws (~300 ms), the label settles in beside it,
-/// the state holds for a beat, then [onFinished] fires so the caller can
-/// close the screen. Under reduced motion the end state shows at once and
-/// [onFinished] follows on the next frame. Never fires a haptic itself.
+/// Plays once: the check draws (KSuccessCheck.drawDuration), the label
+/// settles in beside it, the state holds for [hold] (zero is fine), then
+/// [onFinished] fires so the caller can close the screen. A tap, or back
+/// while the caller holds the route, skips straight to the end: nobody has
+/// to wait out a success. Under reduced motion the end state shows at once
+/// and [onFinished] follows on the next frame. Never fires a haptic itself.
 class KSuccessPill extends StatefulWidget {
   final String label;
   final VoidCallback? onFinished;
@@ -180,6 +184,7 @@ class _KSuccessPillState extends State<KSuccessPill> with SingleTickerProviderSt
   late final Animation<double> _draw;
   late final Animation<double> _label;
   bool _started = false;
+  bool _finished = false;
 
   @override
   void initState() {
@@ -188,7 +193,12 @@ class _KSuccessPillState extends State<KSuccessPill> with SingleTickerProviderSt
     _c = AnimationController(vsync: this, duration: total);
     final drawEnd = KSuccessCheck.drawDuration.inMicroseconds / total.inMicroseconds;
     _draw = CurvedAnimation(parent: _c, curve: Interval(0, drawEnd, curve: KMotion.emphasizedCurve));
-    _label = CurvedAnimation(parent: _c, curve: Interval(drawEnd * 0.35, drawEnd * 1.2, curve: KMotion.decelerate));
+    _label = CurvedAnimation(
+      parent: _c,
+      // Capped at the end of the run, so a zero (or short) hold still
+      // makes a valid interval.
+      curve: Interval(drawEnd * 0.35, math.min(1.0, drawEnd * 1.2), curve: KMotion.decelerate),
+    );
   }
 
   @override
@@ -198,14 +208,23 @@ class _KSuccessPillState extends State<KSuccessPill> with SingleTickerProviderSt
     _started = true;
     if (KMotion.reduced(context)) {
       _c.value = 1;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) widget.onFinished?.call();
-      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
     } else {
-      _c.forward().then((_) {
-        if (mounted) widget.onFinished?.call();
-      });
+      _c.forward().then((_) => _finish());
     }
+  }
+
+  void _finish() {
+    if (!mounted || _finished) return;
+    _finished = true;
+    widget.onFinished?.call();
+  }
+
+  /// A tap or a back press: show the end state and finish now.
+  void _skip() {
+    if (_finished) return;
+    _c.value = 1;
+    _finish();
   }
 
   @override
@@ -218,42 +237,51 @@ class _KSuccessPillState extends State<KSuccessPill> with SingleTickerProviderSt
   Widget build(BuildContext context) {
     final bg = widget.color ?? KColor.ink;
     final fg = bg == KColor.ember ? KColor.onAccent : KColor.onInk;
-    return Semantics(
-      liveRegion: true,
-      label: widget.label,
-      excludeSemantics: true,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 56),
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-        decoration: BoxDecoration(color: bg, borderRadius: KRadius.pill),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            KSuccessCheck(size: 22, color: fg, progress: _draw),
-            const SizedBox(width: 8),
-            Flexible(
-              child: FadeTransition(
-                opacity: _label,
-                child: SlideTransition(
-                  position: Tween(begin: const Offset(-0.08, 0), end: Offset.zero).animate(_label),
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: KText.family,
-                      color: fg,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
-                    ),
+    final pill = Container(
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+      decoration: BoxDecoration(color: bg, borderRadius: KRadius.pill),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          KSuccessCheck(size: 22, color: fg, progress: _draw),
+          const SizedBox(width: 8),
+          Flexible(
+            child: FadeTransition(
+              opacity: _label,
+              child: SlideTransition(
+                position: Tween(begin: const Offset(-0.08, 0), end: Offset.zero).animate(_label),
+                // Wraps at large text sizes rather than cutting the word.
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontFamily: KText.family,
+                    color: fg,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
+    );
+    // Back while the caller holds the route (PopScope(canPop: false) during
+    // the moment) finishes it now; if the caller lets the route go, the
+    // pop simply happens.
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _skip();
+      },
+      child: Semantics(
+        liveRegion: true,
+        label: widget.label,
+        excludeSemantics: true,
+        onTap: _skip,
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: _skip, child: pill),
       ),
     );
   }

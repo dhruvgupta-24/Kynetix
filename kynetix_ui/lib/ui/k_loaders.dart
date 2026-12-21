@@ -23,6 +23,7 @@
 //  KShimmer*      calm static skeleton with a slow opacity pulse (1.8s);
 //                 KSkeletonSwitcher cross-fades it to content.
 
+import 'dart:async' show Timer;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -626,6 +627,10 @@ class _SpinnerPainter extends CustomPainter {
 // ─── KLoadingLabel ────────────────────────────────────────────────────────────
 // Crossfades through loader lines, one every 2.8s. Static (first line) when
 // motion is off. Screen readers get the first line only, so it isn't chatty.
+//
+// Cost: the fade is a FadeTransition driven by the loop, so through the
+// 2.8 s dwell (opacity steady at 1) nothing rebuilds or repaints; the text
+// itself rebuilds only when the line changes.
 
 class KLoadingLabel extends StatefulWidget {
   const KLoadingLabel({
@@ -652,6 +657,20 @@ class _KLoadingLabelState extends State<KLoadingLabel>
   @override
   double get rest => 0.0;
 
+  int _index = 0;
+  late Animation<double> _fade = loop.drive(_LineFade(_n));
+
+  @override
+  void initState() {
+    super.initState();
+    loop.addListener(_onTick);
+  }
+
+  void _onTick() {
+    final i = (loop.value * _n).floor() % _n;
+    if (i != _index) setState(() => _index = i);
+  }
+
   @override
   void syncLoop() {
     if (widget.messages.length < 2) {
@@ -666,6 +685,8 @@ class _KLoadingLabelState extends State<KLoadingLabel>
   void didUpdateWidget(covariant KLoadingLabel old) {
     super.didUpdateWidget(old);
     if (!listEquals(old.messages, widget.messages)) {
+      _fade = loop.drive(_LineFade(_n));
+      _index = 0;
       loop.value = rest;
       syncLoop();
     }
@@ -677,40 +698,38 @@ class _KLoadingLabelState extends State<KLoadingLabel>
     if (messages.isEmpty) return const SizedBox.shrink();
     final style =
         widget.style ?? KText.bodyMedium.copyWith(color: KColor.textSecondary);
-
-    Widget line(String text) =>
-        Text(text, style: style, textAlign: widget.textAlign);
+    final i = running ? _index.clamp(0, messages.length - 1) : 0;
 
     return Semantics(
       container: true,
       label: messages.first,
       child: ExcludeSemantics(
-        // Own layer: the line's per-frame fade never repaints the panel.
+        // Own layer: the line's fade never repaints the panel.
         child: RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: loop,
-            builder: (context, _) {
-              if (!running) return line(messages.first);
-              final phase = loop.value * messages.length;
-              final i = phase.floor() % messages.length;
-              final u = phase - phase.floor();
-              const edge = 0.11; // ~300ms fade each side of a 2.8s dwell
-              final o = u < edge
-                  ? u / edge
-                  : (u > 1 - edge ? (1 - u) / edge : 1.0);
-              final eased = Curves.easeOut.transform(o.clamp(0.0, 1.0));
-              return Opacity(
-                opacity: eased,
-                child: Transform.translate(
-                  offset: Offset(0, (1 - eased) * (u < 0.5 ? 4 : -4)),
-                  child: line(messages[i]),
-                ),
-              );
-            },
+          child: FadeTransition(
+            opacity: running ? _fade : kAlwaysCompleteAnimation,
+            child: Text(messages[i], style: style, textAlign: widget.textAlign),
           ),
         ),
       ),
     );
+  }
+}
+
+/// A line's opacity through the loop: up over the first ~300 ms of its
+/// 2.8 s slot, steady, down over the last ~300 ms.
+class _LineFade extends Animatable<double> {
+  const _LineFade(this.n);
+  final int n;
+
+  static const _edge = 0.11; // ~300 ms each side of a 2.8 s dwell
+
+  @override
+  double transform(double t) {
+    final phase = t * n;
+    final u = phase - phase.floor();
+    final o = u < _edge ? u / _edge : (u > 1 - _edge ? (1 - u) / _edge : 1.0);
+    return Curves.easeOut.transform(o.clamp(0.0, 1.0));
   }
 }
 
@@ -919,14 +938,24 @@ class _Breath extends Animatable<double> {
 }
 
 /// Cross-fades from a skeleton to the real content when [loading] turns
-/// false (and back, if it turns true again). Instant under reduced motion.
-class KSkeletonSwitcher extends StatelessWidget {
+/// false (and back, if it turns true again), without flashing:
+///  * a load shorter than [delay] (200 ms) never shows the skeleton: its
+///    space is held by an invisible skeleton (or the content already shown,
+///    for a refresh) until then;
+///  * once shown, the skeleton stays at least [minShown] (400 ms), so it
+///    never blinks on and off;
+///  * the height eases between skeleton and content (AnimatedSize) instead
+///    of jumping.
+/// The fades are instant under reduced motion; the timing rules still hold.
+class KSkeletonSwitcher extends StatefulWidget {
   const KSkeletonSwitcher({
     super.key,
     required this.loading,
     required this.skeleton,
     required this.child,
     this.duration = KMotion.standard,
+    this.delay = const Duration(milliseconds: 200),
+    this.minShown = const Duration(milliseconds: 400),
   });
 
   final bool loading;
@@ -934,19 +963,109 @@ class KSkeletonSwitcher extends StatelessWidget {
   final Widget child;
   final Duration duration;
 
-  static Widget _stackTop(Widget? current, List<Widget> previous) =>
-      Stack(alignment: Alignment.topCenter, children: [...previous, ?current]);
+  /// How long a load may take before the skeleton appears.
+  final Duration delay;
+
+  /// The shortest time a skeleton stays once it has appeared.
+  final Duration minShown;
+
+  @override
+  State<KSkeletonSwitcher> createState() => _KSkeletonSwitcherState();
+}
+
+enum _SkeletonFace { waiting, skeleton, content }
+
+class _KSkeletonSwitcherState extends State<KSkeletonSwitcher> {
+  late _SkeletonFace _face;
+  Timer? _timer;
+  bool _minShownDone = true;
+  bool _hadContent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.loading) {
+      _wait();
+    } else {
+      _face = _SkeletonFace.content;
+      _hadContent = true;
+    }
+  }
+
+  void _wait() {
+    _face = _SkeletonFace.waiting;
+    _timer?.cancel();
+    _timer = Timer(widget.delay, () {
+      if (!mounted || !widget.loading) return;
+      setState(() => _face = _SkeletonFace.skeleton);
+      _minShownDone = false;
+      _timer = Timer(widget.minShown, () {
+        _minShownDone = true;
+        if (mounted && !widget.loading) {
+          setState(() => _showContent());
+        }
+      });
+    });
+  }
+
+  void _showContent() {
+    _timer?.cancel();
+    _timer = null;
+    _face = _SkeletonFace.content;
+    _hadContent = true;
+  }
+
+  @override
+  void didUpdateWidget(covariant KSkeletonSwitcher old) {
+    super.didUpdateWidget(old);
+    if (old.loading == widget.loading) return;
+    if (!widget.loading) {
+      // A skeleton that is up waits out its minimum; otherwise straight in.
+      if (_face != _SkeletonFace.skeleton || _minShownDone) _showContent();
+    } else if (_face == _SkeletonFace.content) {
+      _wait();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  // The incoming face sizes the box; the outgoing one fades over it without
+  // holding the old height, so AnimatedSize can ease straight to the new one.
+  static Widget _stackTop(Widget? current, List<Widget> previous) => Stack(
+        alignment: Alignment.topCenter,
+        children: [
+          for (final p in previous) Positioned(top: 0, left: 0, right: 0, child: p),
+          ?current,
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: KMotion.of(context, duration),
-      switchInCurve: KMotion.easeOut,
-      switchOutCurve: Curves.easeIn,
-      layoutBuilder: _stackTop,
-      child: loading
-          ? KeyedSubtree(key: const ValueKey('k-skeleton'), child: skeleton)
-          : KeyedSubtree(key: const ValueKey('k-content'), child: child),
+    final Widget face = switch (_face) {
+      _SkeletonFace.waiting when _hadContent => KeyedSubtree(key: const ValueKey('k-content'), child: widget.child),
+      // Holds the skeleton's space, unseen and unspoken, until the delay.
+      _SkeletonFace.waiting => KeyedSubtree(
+          key: const ValueKey('k-waiting'),
+          child: ExcludeSemantics(
+            child: IgnorePointer(child: Opacity(opacity: 0, child: widget.skeleton)),
+          ),
+        ),
+      _SkeletonFace.skeleton => KeyedSubtree(key: const ValueKey('k-skeleton'), child: widget.skeleton),
+      _SkeletonFace.content => KeyedSubtree(key: const ValueKey('k-content'), child: widget.child),
+    };
+    return KEaseSize(
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: KMotion.of(context, widget.duration),
+        switchInCurve: KMotion.easeOut,
+        switchOutCurve: Curves.easeIn,
+        layoutBuilder: _stackTop,
+        child: face,
+      ),
     );
   }
 }

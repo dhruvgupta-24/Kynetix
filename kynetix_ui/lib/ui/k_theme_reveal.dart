@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -8,16 +7,18 @@ import 'package:flutter/widgets.dart';
 import '../config/app_theme.dart';
 
 // ─── KThemeReveal ─────────────────────────────────────────────────────────────
-// Theme switch as a circular reveal. When KThemeController is about to flip
-// light / dark, the current frame is snapshotted, the new palette is applied
-// underneath, and the snapshot is laid on top with a circular hole that grows
-// from the last touch point to the farthest corner. Then the snapshot is
-// dropped.
+// Theme switch as the logo's cut (the Shear: the wordmark cut through, top
+// half set forward). When KThemeController is about to flip light / dark,
+// the current frame is snapshotted, the new palette is applied underneath,
+// and the snapshot is laid on top, split at the height of the last touch:
+// the top half slides out to the left, the bottom half to the right
+// (KMotion.emphasized, easeOut), uncovering the new theme along the cut.
+// Then the snapshot is dropped.
 //
 // No flicker: the snapshot is in place in the same frame the new palette
-// first paints. Cost: one full-screen image draw clipped by a circle for
-// ~560 ms; nothing runs when idle. Reduced motion, or a failed snapshot,
-// switches instantly.
+// first paints. Cost: the same single snapshot as before, drawn twice
+// (once per half, each clipped to a rectangle) while it moves; nothing runs
+// when idle. Reduced motion, or a failed snapshot, switches instantly.
 
 class KThemeReveal extends StatefulWidget {
   const KThemeReveal({super.key, required this.child});
@@ -29,7 +30,7 @@ class KThemeReveal extends StatefulWidget {
 
 class _KThemeRevealState extends State<KThemeReveal>
     with SingleTickerProviderStateMixin {
-  static const _duration = Duration(milliseconds: 560);
+  static const _duration = KMotion.emphasized;
 
   final _boundary = GlobalKey();
   late final AnimationController _ctrl;
@@ -38,7 +39,9 @@ class _KThemeRevealState extends State<KThemeReveal>
   /// Last pointer-down, in global (= this widget's) coordinates.
   Offset? _tap;
   ui.Image? _image;
-  Offset _center = Offset.zero;
+
+  /// Where the snapshot is cut: the height of the last touch.
+  double _cutY = 0;
 
   @override
   void initState() {
@@ -92,7 +95,7 @@ class _KThemeRevealState extends State<KThemeReveal>
         return;
       }
       final size = ro.size;
-      _center = _tap ?? size.center(Offset.zero);
+      _cutY = (_tap ?? size.center(Offset.zero)).dy.clamp(0.0, size.height);
       setState(() => _image = img);
       _ctrl.forward(from: 0);
     } catch (_) {
@@ -114,7 +117,7 @@ class _KThemeRevealState extends State<KThemeReveal>
             Positioned.fill(
               child: IgnorePointer(
                 child: CustomPaint(
-                  painter: _RevealPainter(image: img, center: _center, t: _t),
+                  painter: _ShearPainter(image: img, cutY: _cutY, t: _t),
                 ),
               ),
             ),
@@ -124,47 +127,41 @@ class _KThemeRevealState extends State<KThemeReveal>
   }
 }
 
-/// The old frame with a circular hole of growing radius at [center].
-class _RevealPainter extends CustomPainter {
-  _RevealPainter({required this.image, required this.center, required this.t})
+/// The old frame cut at [cutY]: the top half slides out to the left, the
+/// bottom half to the right, as [t] runs 0 to 1.
+@visibleForTesting
+CustomPainter debugShearPainter({required ui.Image image, required double cutY, required Animation<double> t}) =>
+    _ShearPainter(image: image, cutY: cutY, t: t);
+
+class _ShearPainter extends CustomPainter {
+  _ShearPainter({required this.image, required this.cutY, required this.t})
       : super(repaint: t);
 
   final ui.Image image;
-  final Offset center;
+  final double cutY;
   final Animation<double> t;
+
+  final Paint _paint = Paint()..filterQuality = FilterQuality.low;
 
   @override
   void paint(Canvas canvas, Size size) {
-    var far = 0.0;
-    for (final c in [
-      Offset.zero,
-      Offset(size.width, 0),
-      Offset(0, size.height),
-      Offset(size.width, size.height),
-    ]) {
-      far = math.max(far, (c - center).distance);
-    }
-    final r = far * t.value;
-    final rect = Offset.zero & size;
+    final dx = size.width * t.value;
+    final src = Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble());
+    final frame = Offset.zero & size;
+    final cut = cutY.clamp(0.0, size.height);
+    // Top half, out to the left.
     canvas.save();
-    if (r > 0) {
-      canvas.clipPath(
-        Path()
-          ..fillType = PathFillType.evenOdd
-          ..addRect(rect)
-          ..addOval(Rect.fromCircle(center: center, radius: r)),
-      );
-    }
-    canvas.drawImageRect(
-      image,
-      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
-      rect,
-      Paint()..filterQuality = FilterQuality.low,
-    );
+    canvas.clipRect(Rect.fromLTWH(0, 0, size.width, cut));
+    canvas.drawImageRect(image, src, frame.shift(Offset(-dx, 0)), _paint);
+    canvas.restore();
+    // Bottom half, out to the right.
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, cut, size.width, size.height - cut));
+    canvas.drawImageRect(image, src, frame.shift(Offset(dx, 0)), _paint);
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _RevealPainter o) =>
-      !identical(o.image, image) || o.center != center || o.t != t;
+  bool shouldRepaint(covariant _ShearPainter o) =>
+      !identical(o.image, image) || o.cutY != cutY || o.t != t;
 }

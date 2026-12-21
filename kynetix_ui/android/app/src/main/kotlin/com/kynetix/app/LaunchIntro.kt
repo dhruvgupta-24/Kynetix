@@ -5,11 +5,9 @@ import android.graphics.Color
 import android.graphics.drawable.Animatable2
 import android.graphics.drawable.AnimatedVectorDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -87,15 +85,8 @@ class LaunchIntro(private val activity: Activity) {
         if (started) return
         started = true
         d.start()
-        // A light tick as the blade starts across the word.
-        handler.postDelayed({
-            val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.CONFIRM
-            } else {
-                HapticFeedbackConstants.VIRTUAL_KEY
-            }
-            overlay?.performHapticFeedback(feedback)
-        }, 960L)
+        // No haptic here: a launch is not a commit, and a native buzz would
+        // bypass the app's Haptics switch (KHaptics is the only gate).
         // The animation callback can be skipped when animations are off.
         handler.postDelayed({ if (!animationDone) { animationDone = true; maybeFinish() } }, 2400L)
     }

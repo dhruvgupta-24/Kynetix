@@ -22,10 +22,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 //   emphasized 460 ms  reveals and the dock's island morph
 //   slow       720 ms  rings, charts, numbers settling
 //
-// Purpose-built roles: [press] (finger down), [tab] (tab fade-through),
-// [page] (route push / pop). Curves: [easeOut] is the default for anything
-// entering or responding; [accelerate] for things leaving. Springs
-// ([pressSpring], [sheetSpring]) drive release and sheet motion.
+// Purpose-built roles: [press] (finger down), [tap] (a quick tap's press),
+// [tab] (tab cross-fade), [page] (route push / pop). Curves: [easeOut] is
+// the default for anything entering or responding; [accelerate] for things
+// leaving. Springs ([pressSpring], [sheetSpring]) drive release and sheet
+// motion.
 // [overshoot] and [spring] are for celebrations only (PRs, a finished
 // workout), never for routine UI.
 //
@@ -45,8 +46,15 @@ abstract class KMotion {
   /// Finger-down squash on a pressable.
   static const press = Duration(milliseconds: 120);
 
-  /// Tab fade-through in the app shell.
-  static const tab = Duration(milliseconds: 220);
+  /// A press that has to catch up: a quick tap in a scroll view reports its
+  /// down and up together, so it plays this short press-in before the
+  /// release. Also the dock's tab press, which is tapped all day.
+  static const tap = Duration(milliseconds: 70);
+
+  /// Tab switch in the app shell: a plain cross-fade, opacity only, under
+  /// the 150 ms ceiling for something done all day. Also the dock growing
+  /// back.
+  static const tab = Duration(milliseconds: 140);
 
   /// Route push / pop (shared-axis slide + fade).
   static const page = Duration(milliseconds: 300);
@@ -76,17 +84,22 @@ abstract class KMotion {
   static const SpringDescription pressSpring =
       SpringDescription(mass: 1, stiffness: 320, damping: 30.41);
 
-  /// Sheets and raised layers: ~450 ms response, bounce under 0.1 (damping
-  /// ratio 0.92), so a sheet lands firmly without bouncing.
+  /// Sheets and raised layers: damping ratio 0.85 (stiffness 876, damping
+  /// 50.3), inside the 0.7-0.85 spring band, settling within 0.1% in
+  /// ~300 ms. Its 0.6% overshoot is clamped by [sheetCurve], so a sheet
+  /// lands firmly without bouncing.
   static const SpringDescription sheetSpring =
-      SpringDescription(mass: 1, stiffness: 195, damping: 25.69);
+      SpringDescription(mass: 1, stiffness: 876, damping: 50.3);
 
   /// [sheetSpring] as a curve for APIs that take a duration and a curve
   /// (AnimationStyle, implicit animations). Pair it with [sheetDuration].
   static final Curve sheetCurve = KSpringSimulationCurve(sheetSpring, sheetDuration);
 
   /// Time [sheetSpring] needs to settle within 0.1%.
-  static const sheetDuration = Duration(milliseconds: 500);
+  static const sheetDuration = Duration(milliseconds: 300);
+
+  /// A sheet leaving: shorter than it took to arrive.
+  static const sheetExitDuration = Duration(milliseconds: 240);
 
   /// True when the platform asks for reduced motion.
   static bool reduced(BuildContext context) =>
