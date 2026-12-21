@@ -3,7 +3,19 @@ import '../config/app_theme.dart';
 import '../services/hypertrophy_volume_service.dart';
 
 /// A card on the Train dashboard visualizing weekly direct and compound-assist
-/// hypertrophy volume against evidence-based landmarks (10–20 sets/week).
+/// hypertrophy volume against evidence-based landmarks (10 to 20 sets/week).
+///
+/// Zones are told by the word first: "Optimal" carries a check, "High volume"
+/// a rising arrow, a low count reads as "(low)". All of it is ink; colour
+/// never carries the zone (the protein colour means protein only).
+///
+/// Moment declaration: show all / show less
+///   trigger: tapping "Show all N muscles" (or the chevron beside it)
+///   change:  the list grows or shrinks in place (AnimatedSize), the chevron
+///            turns half a turn
+///   duration role: standard, KMotion.easeOut
+///   haptic:  KHaptics.select, once, on the tap (KTextAction fires it)
+///   reduced motion: the list and the chevron jump to their end state
 class WeeklyHypertrophyCard extends StatefulWidget {
   final WeeklyHypertrophyReport report;
 
@@ -12,12 +24,17 @@ class WeeklyHypertrophyCard extends StatefulWidget {
     required this.report,
   });
 
+  /// How many muscles show before "Show all".
+  static const int collapsedCount = 4;
+
   @override
   State<WeeklyHypertrophyCard> createState() => _WeeklyHypertrophyCardState();
 }
 
 class _WeeklyHypertrophyCardState extends State<WeeklyHypertrophyCard> {
   bool _expanded = false;
+
+  void _toggle() => setState(() => _expanded = !_expanded);
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +54,9 @@ class _WeeklyHypertrophyCardState extends State<WeeklyHypertrophyCard> {
         padding: const EdgeInsets.all(KSpacing.md),
         child: Row(
           children: [
-            Icon(Icons.fitness_center_rounded, size: 20, color: KColor.textSecondary),
+            ExcludeSemantics(
+              child: Icon(Icons.fitness_center_rounded, size: 20, color: KColor.textSecondary),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -55,7 +74,11 @@ class _WeeklyHypertrophyCardState extends State<WeeklyHypertrophyCard> {
     }
 
     final muscles = report.muscles;
-    final displayMuscles = _expanded ? muscles : muscles.take(4).toList();
+    final canExpand = muscles.length > WeeklyHypertrophyCard.collapsedCount;
+    final displayMuscles = _expanded || !canExpand
+        ? muscles
+        : muscles.take(WeeklyHypertrophyCard.collapsedCount).toList();
+    final d = KMotion.of(context, KMotion.standard);
 
     return Container(
       decoration: BoxDecoration(
@@ -70,85 +93,105 @@ class _WeeklyHypertrophyCardState extends State<WeeklyHypertrophyCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Summary Header Row
-          Row(
+          // ── Summary header: wraps the chip under the line at large text.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: KSpacing.sm,
+            runSpacing: 6,
             children: [
-              Icon(
-                Icons.analytics_outlined,
-                size: 18,
-                color: KColor.ink,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${report.totalWorkingSets} working sets this week',
-                  style: KText.caption.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: KColor.textPrimary,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.analytics_outlined,
+                      size: 18,
+                      color: KColor.ink,
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '${report.totalWorkingSets} working sets this week',
+                      style: KText.caption.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: KColor.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               if (report.musclesInOptimalZone > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                  decoration: BoxDecoration(
-                    color: KColor.protein.withValues(alpha: isDark ? 0.16 : 0.12),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: KColor.protein.withValues(alpha: isDark ? 0.35 : 0.25),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    '${report.musclesInOptimalZone} in optimal zone',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: KColor.protein,
-                    ),
-                  ),
+                _ZoneChip(
+                  icon: Icons.check_rounded,
+                  label: '${report.musclesInOptimalZone} in optimal zone',
                 ),
             ],
           ),
           const SizedBox(height: 14),
 
-          // ── Muscles Progress List
-          for (var i = 0; i < displayMuscles.length; i++) ...[
-            _MuscleVolumeRow(item: displayMuscles[i]),
-            if (i < displayMuscles.length - 1) const SizedBox(height: 12),
-          ],
+          // ── Muscles: grows and shrinks in place instead of snapping.
+          AnimatedSize(
+            duration: d,
+            curve: KMotion.easeOut,
+            alignment: Alignment.topCenter,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < displayMuscles.length; i++) ...[
+                  _MuscleVolumeRow(
+                    key: ValueKey('hv-${displayMuscles[i].muscle}'),
+                    item: displayMuscles[i],
+                  ),
+                  if (i < displayMuscles.length - 1) const SizedBox(height: 12),
+                ],
+              ],
+            ),
+          ),
 
-          // ── Expand / Collapse Button
-          if (muscles.length > 4) ...[
-            const SizedBox(height: 10),
+          // ── Show all / show less: a 48dp text action and its chevron.
+          if (canExpand) ...[
+            const SizedBox(height: 4),
             Center(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _expanded ? 'Show less' : 'Show all ${muscles.length} muscles',
-                        style: KText.caption.copyWith(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: KColor.ink,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: KTextAction(
+                      _expanded ? 'Show less' : 'Show all ${muscles.length} muscles',
+                      onTap: _toggle,
+                    ),
+                  ),
+                  // The chevron toggles too; KTextAction already speaks the
+                  // action, so it stays out of the semantics tree.
+                  ExcludeSemantics(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        KHaptics.select();
+                        _toggle();
+                      },
+                      child: SizedBox(
+                        width: 32,
+                        height: 48,
+                        child: Center(
+                          child: AnimatedRotation(
+                            turns: _expanded ? 0.5 : 0,
+                            duration: d,
+                            curve: KMotion.easeOut,
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 20,
+                              color: KColor.textPrimary,
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        _expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                        size: 16,
-                        color: KColor.ink,
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ],
@@ -158,29 +201,75 @@ class _WeeklyHypertrophyCardState extends State<WeeklyHypertrophyCard> {
   }
 }
 
+/// A quiet hairline tag: an ink glyph and the word. No tint.
+class _ZoneChip extends StatelessWidget {
+  const _ZoneChip({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: KColor.fg.withValues(alpha: KColor.isDark ? 0.18 : 0.16),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ExcludeSemantics(child: Icon(icon, size: 13, color: KColor.textPrimary)),
+          const SizedBox(width: 3),
+          Flexible(
+            child: Text(
+              label,
+              style: KText.label.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: KColor.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _MuscleVolumeRow extends StatelessWidget {
   final MuscleVolumeProgress item;
 
-  const _MuscleVolumeRow({required this.item});
+  const _MuscleVolumeRow({super.key, required this.item});
 
   @override
   Widget build(BuildContext context) {
     final isDark = KColor.isDark;
 
-    final (zoneColor, zoneBadge) = switch (item.zone) {
+    // The word carries the zone; the glyph backs it up. Ink throughout, a
+    // low count recedes to secondary.
+    final (zoneColor, zoneIcon, zoneBadge) = switch (item.zone) {
       HypertrophyZone.optimal => (
-        KColor.protein,
+        KColor.ink,
+        Icons.check_rounded,
         'Optimal',
       ),
       HypertrophyZone.underStimulated => (
         KColor.textSecondary,
+        null,
         item.effectiveSets == 0 ? '0 sets' : '${item.setsDisplay} (low)',
       ),
       HypertrophyZone.highVolume => (
-        KColor.fat,
+        KColor.ink,
+        Icons.trending_up_rounded,
         'High volume',
       ),
     };
+    final badgeText = item.zone == HypertrophyZone.underStimulated
+        ? KColor.textSecondary
+        : KColor.textPrimary;
 
     // Calculate proportions for direct vs compound assist bars
     final totalRatio = (item.effectiveSets / item.optimalCeiling).clamp(0.0, 1.0);
@@ -190,46 +279,62 @@ class _MuscleVolumeRow extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Title & Status
+        // Name (wraps) with the direct + assist split under it; the zone on
+        // the right. Nothing is cut off at large text.
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text(
-                item.muscle,
-                style: KText.body.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13.5,
-                  color: KColor.textPrimary,
-                ),
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.muscle,
+                    style: KText.body.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5,
+                      color: KColor.textPrimary,
+                      height: 1.3,
+                    ),
+                  ),
+                  if (item.indirectSets > 0)
+                    Text(
+                      '${_fmt(item.directSets)} dir + ${_fmt(item.indirectSets)} ast',
+                      style: KText.caption.copyWith(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: KColor.textSecondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(width: 6),
-            if (item.indirectSets > 0)
-              Text(
-                '(${_fmt(item.directSets)} dir + ${_fmt(item.indirectSets)} ast)',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: KColor.textSecondary,
-                ),
-              ),
             const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: zoneColor.withValues(alpha: isDark ? 0.16 : 0.10),
+                color: item.zone == HypertrophyZone.underStimulated
+                    ? Colors.transparent
+                    : KColor.fg.withValues(alpha: isDark ? 0.08 : 0.06),
                 borderRadius: BorderRadius.circular(4),
               ),
-              child: Text(
-                zoneBadge,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: zoneColor,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (zoneIcon != null) ...[
+                    ExcludeSemantics(child: Icon(zoneIcon, size: 12, color: badgeText)),
+                    const SizedBox(width: 3),
+                  ],
+                  Text(
+                    zoneBadge,
+                    style: KText.label.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: badgeText,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
