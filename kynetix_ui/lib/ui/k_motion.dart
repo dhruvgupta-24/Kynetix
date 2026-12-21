@@ -45,6 +45,11 @@ abstract class KMotion {
   /// Finger-down squash on a pressable.
   static const press = Duration(milliseconds: 120);
 
+  /// A press that has to catch up: a quick tap in a scroll view reports its
+  /// down and up together, so it plays this short press-in before the
+  /// release. Also the dock's tab press, which is tapped all day.
+  static const tap = Duration(milliseconds: 70);
+
   /// Tab fade-through in the app shell.
   static const tab = Duration(milliseconds: 220);
 

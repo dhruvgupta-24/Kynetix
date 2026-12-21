@@ -676,8 +676,12 @@ abstract class KShadow {
 // Press = squash on finger-down (easeOut, ~120 ms, starts the same frame),
 // release on a real spring (KMotion.pressSpring: slight lift, no wobble).
 // Both are interruptible: a new touch mid-release picks up from wherever the
-// card is. Optional `haptic` fires a selection tick on commit;
-// `semanticLabel` makes the target speak as a button.
+// card is. A quick tap in a scroll view arrives as down and up together, so
+// it plays a short press-in (KMotion.tap) before the release; the tap itself
+// fires at once. Reduced motion keeps the press without movement: a 6% tint
+// of the foreground over the target, clipped to `borderRadius`, on the same
+// clock. Optional `haptic` fires a selection tick on commit; `semanticLabel`
+// makes the target speak as a button.
 
 class Pressable extends StatefulWidget {
   final Widget child;
@@ -689,6 +693,8 @@ class Pressable extends StatefulWidget {
 
   /// Press-down duration (release always runs on the spring).
   final Duration duration;
+
+  /// The target's shape, for the press tint under reduced motion.
   final BorderRadius borderRadius;
   final bool haptic;
   final bool downHaptic;
@@ -732,16 +738,30 @@ class _PressableState extends State<Pressable>
     if (!mounted || _isDown) return;
     _isDown = true;
     if (widget.downHaptic) KHaptics.tap();
-    if (KMotion.reduced(context)) return;
+    // Reduced motion runs the same clock; it shows as a tint, not a squash.
     _press.animateTo(1, duration: widget.duration, curve: KMotion.easeOut);
   }
 
-  void _up() {
+  /// The finger lifted ([committed]: a tap) or the touch was cancelled.
+  void _up({required bool committed}) {
     if (!_isDown) return;
     _isDown = false;
     if (!mounted) return;
+    // Inside a scroll view a tap shorter than the tap-down delay reports
+    // down and up in the same event, so the release would start from rest
+    // and no press would show. Catch up with a short press-in first.
+    if (committed && _press.value < 0.5) {
+      _press.animateTo(1, duration: KMotion.tap, curve: KMotion.easeOut).then((_) {
+        if (mounted && !_isDown) _release();
+      });
+      return;
+    }
+    _release();
+  }
+
+  void _release() {
     if (KMotion.reduced(context)) {
-      _press.value = 0;
+      _press.animateTo(0, duration: widget.duration, curve: KMotion.easeOut);
       return;
     }
     _press.animateWith(
@@ -752,19 +772,25 @@ class _PressableState extends State<Pressable>
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null || widget.onLongPress != null;
+    final reduced = KMotion.reduced(context);
+    // Same tree either way (only the inputs change), so a reduced-motion
+    // switch never remounts the child.
     Widget out = GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: enabled ? (_) => _down() : null,
       onTapUp: enabled
           ? (_) {
-              _up();
+              _up(committed: true);
               if (widget.haptic) KHaptics.select();
               widget.onTap?.call();
             }
           : null,
-      onTapCancel: enabled ? () => _up() : null,
+      onTapCancel: enabled ? () => _up(committed: false) : null,
       onLongPress: widget.onLongPress,
-      child: ScaleTransition(scale: _scale, child: widget.child),
+      child: CustomPaint(
+        foregroundPainter: reduced ? _PressTint(_press, widget.borderRadius, KColor.fg) : null,
+        child: ScaleTransition(scale: reduced ? kAlwaysCompleteAnimation : _scale, child: widget.child),
+      ),
     );
     if (widget.semanticLabel != null) {
       out = Semantics(
@@ -796,6 +822,29 @@ class _PressScale extends Animation<double>
 
   @override
   double get value => 1.0 - (1.0 - _target()) * parent.value;
+}
+
+/// The press under reduced motion: a 6% foreground tint in the target's
+/// shape, as deep as the press (0 rest, 1 held). Colour only, no movement.
+class _PressTint extends CustomPainter {
+  _PressTint(this.press, this.radius, this.color) : super(repaint: press);
+
+  final Animation<double> press;
+  final BorderRadius radius;
+  final Color color;
+  final Paint _paint = Paint();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = press.value.clamp(0.0, 1.0);
+    if (v <= 0 || size.isEmpty) return;
+    _paint.color = color.withValues(alpha: color.a * 0.06 * v);
+    canvas.drawRRect(radius.toRRect(Offset.zero & size), _paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PressTint old) =>
+      old.press != press || old.radius != radius || old.color != color;
 }
 
 // ─── KCard ────────────────────────────────────────────────────────────────────
