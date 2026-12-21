@@ -4050,6 +4050,73 @@ class _StatChip extends StatelessWidget {
   );
 }
 
+// ─── SessionHero ──────────────────────────────────────────────────────────────
+// One session's shared element. The date block on a history row and the
+// "Last workout" chip on Train fly into the date line at the top of
+// [SessionDetailPage] (and back on pop). While flying, the two faces
+// cross-fade inside the moving box, each scaled down to fit it, so neither is
+// squeezed into the other's shape.
+//
+// The child is laid out unconstrained while it flies, so it must not hold an
+// Expanded or Flexible: use a single Text (it still wraps in place) or a
+// min-size Row of fixed pieces.
+//
+// Moment declaration: session continuity
+//   trigger: opening a session from history or from Train's last workout
+//   change:  the date flies from the row into the detail page's header
+//   duration role: the route's own (KMotion.page)
+//   haptic:  none (the tap that opened it is the commit)
+//   reduced motion: the route is instant, so there is no flight
+class SessionHero extends StatelessWidget {
+  const SessionHero({super.key, required this.sessionId, required this.child});
+
+  final String sessionId;
+  final Widget child;
+
+  /// The tag both ends share.
+  static Object tagFor(String sessionId) => 'session-$sessionId';
+
+  @override
+  Widget build(BuildContext context) {
+    return Hero(
+      tag: tagFor(sessionId),
+      flightShuttleBuilder: _shuttle,
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+  }
+
+  static Widget _shuttle(
+    BuildContext flightContext,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext fromContext,
+    BuildContext toContext,
+  ) {
+    final from = (fromContext.widget as Hero).child;
+    final to = (toContext.widget as Hero).child;
+    // [animation] is how present the detail page is: 0 to 1 on the push, back
+    // to 0 on the pop, so the detail face always rides it.
+    final push = direction == HeroFlightDirection.push;
+    final detail = push ? to : from;
+    final origin = push ? from : to;
+    Widget face(Widget c) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: c,
+        );
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FadeTransition(opacity: ReverseAnimation(animation), child: face(origin)),
+          FadeTransition(opacity: animation, child: face(detail)),
+        ],
+      ),
+    );
+  }
+}
+
 // ─── Session Detail & Edit Page ───────────────────────────────────────────────
 
 class SessionDetailPage extends StatefulWidget {
@@ -4621,20 +4688,17 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
 
   void _openEditSessionScreen() async {
     final toaster = KToaster.of(context);
+    // The editor saves (once) and returns the saved session; a null result
+    // is a discard.
     final updated = await Navigator.of(context).push<WorkoutSession>(
       kRiseRoute<WorkoutSession>(
         builder: (_) => _EditSessionScreen(session: _currentSession),
       ),
     );
-    if (updated != null) {
-      await widget.service.saveSession(updated);
-      if (!mounted) return;
-      setState(() {
-        _currentSession = updated;
-      });
-      KHaptics.success();
-      toaster.show('Changes saved.', kind: KToastKind.success);
-    }
+    if (updated == null || !mounted) return;
+    setState(() => _currentSession = updated);
+    KHaptics.success();
+    toaster.show('Changes saved.', kind: KToastKind.success);
   }
 }
 
@@ -4750,31 +4814,74 @@ class _EditSessionScreen extends StatefulWidget {
   State<_EditSessionScreen> createState() => _EditSessionScreenState();
 }
 
+/// One exercise card in the editor. Its [id] never changes while the editor
+/// is open, so its fields stay with it when a card above it goes. [original]
+/// keeps what the editor doesn't show (skips, substitutions, notes, the
+/// exact set grouping) so saving never drops it.
+class _EditExerciseRow {
+  _EditExerciseRow(this.id, this.original, this.originalSets, this.sets);
+  final int id;
+  final ExerciseEntry original;
+  final List<SetEntry> originalSets;
+  final List<_EditSetRow> sets;
+  bool leaving = false;
+
+  Exercise get exercise => original.exercise;
+  Iterable<_EditSetRow> get liveSets => sets.where((s) => !s.leaving);
+}
+
+/// One set row: a stable [id] for its fields' keys and the set it edits.
+/// [leaving] while it animates out; it is no longer part of the session.
+class _EditSetRow {
+  _EditSetRow(this.id, this.value, {this.entering = false});
+  final int id;
+  SetEntry value;
+  final bool entering;
+  bool leaving = false;
+
+  /// The number its row shows; frozen while it folds away.
+  int number = 0;
+}
+
+/// "62.5", "60": a number for a field, without a trailing ".0".
+String _fieldNum(num v) =>
+    v == v.truncateToDouble() ? v.toStringAsFixed(0) : v.toString();
+
 class _EditSessionScreenState extends State<_EditSessionScreen> {
   late final TextEditingController _durationCtrl;
   late final TextEditingController _notesCtrl;
-  late List<Exercise> _exercises;
-  late List<List<SetEntry>> _editableSets;
-  late List<String?> _exerciseNotes;
+  late final List<_EditExerciseRow> _rows;
   late DateTime _date;
+  int _nextId = 0;
   bool _enableRpeTracking = false;
   bool _saving = false;
+
+  int _newId() => _nextId++;
 
   @override
   void initState() {
     super.initState();
+    // No duration logged stays none: an empty field with a hint, never a
+    // made-up number that would then be saved as if it were true.
     _durationCtrl = TextEditingController(
-      text: widget.session.durationMinutes?.toString() ?? '45',
+      text: widget.session.durationMinutes?.toString() ?? '',
     );
     _notesCtrl = TextEditingController(text: widget.session.notes ?? '');
     _date = widget.session.date;
     _loadRpeSetting();
 
-    _exercises = widget.session.entries.map((e) => e.exercise).toList();
-    _exerciseNotes = widget.session.entries.map((e) => e.notes).toList();
-    _editableSets = widget.session.entries
-        .map((e) => List<SetEntry>.from(e.sets))
-        .toList();
+    _rows = [
+      for (final e in widget.session.entries)
+        () {
+          final sets = e.sets;
+          return _EditExerciseRow(
+            _newId(),
+            e,
+            sets,
+            [for (final s in sets) _EditSetRow(_newId(), s)],
+          );
+        }(),
+    ];
   }
 
   void _loadRpeSetting() async {
@@ -4793,13 +4900,92 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
     super.dispose();
   }
 
+  /// The session as the rows show it. An exercise whose sets weren't touched
+  /// keeps its exact grouping (drop sets stay under their set); a skipped
+  /// one stays skipped only while it still has no sets.
   List<ExerciseEntry> _buildEntries() {
-    return List.generate(_exercises.length, (i) {
-      return ExerciseEntry(
-        exercise: _exercises[i],
-        sets: _editableSets[i],
-        notes: _exerciseNotes[i],
+    final out = <ExerciseEntry>[];
+    for (final r in _rows) {
+      if (r.leaving) continue;
+      final sets = [for (final s in r.liveSets) s.value];
+      final o = r.original;
+      final untouched = sets.length == r.originalSets.length &&
+          Iterable<int>.generate(sets.length)
+              .every((i) => identical(sets[i], r.originalSets[i]));
+      final skipped = o.isSkipped && sets.isEmpty;
+      out.add(ExerciseEntry(
+        exercise: o.exercise,
+        logicalSets: untouched ? o.logicalSets : null,
+        sets: untouched ? null : sets,
+        notes: o.notes,
+        isSkipped: skipped,
+        skipReason: skipped ? o.skipReason : null,
+        isSubstitution: o.isSubstitution,
+        substitutedForExerciseId: o.substitutedForExerciseId,
+        substitutedForExerciseName: o.substitutedForExerciseName,
+        isTemporaryAddition: o.isTemporaryAddition,
+      ));
+    }
+    return out;
+  }
+
+  // Each edit keeps everything the row doesn't show: a timed hold's seconds,
+  // a cardio set's metres, a bodyweight set's belt load.
+  static SetEntry _edited(
+    SetEntry s, {
+    double? weight,
+    double? externalLoadKg,
+    int? reps,
+    double? Function()? rpe,
+    SetType? setType,
+  }) =>
+      SetEntry(
+        weight: weight ?? s.weight,
+        reps: reps ?? s.reps,
+        rpe: rpe != null ? rpe() : s.rpe,
+        setType: setType ?? s.setType,
+        durationSeconds: s.durationSeconds,
+        distanceMeters: s.distanceMeters,
+        externalLoadKg: externalLoadKg ?? s.externalLoadKg,
       );
+
+  void _removeSet(_EditExerciseRow row, _EditSetRow set) {
+    KHaptics.select();
+    // Reduced motion: gone at once. Otherwise it leaves the session now and
+    // its row folds away (see _SizeFade), then drops out of the list.
+    if (KMotion.reduced(context)) {
+      setState(() => row.sets.remove(set));
+    } else {
+      setState(() => set.leaving = true);
+    }
+  }
+
+  void _removeExercise(_EditExerciseRow row) {
+    KHaptics.select();
+    if (KMotion.reduced(context)) {
+      setState(() => _rows.remove(row));
+    } else {
+      setState(() => row.leaving = true);
+    }
+  }
+
+  void _addSet(_EditExerciseRow row) {
+    KHaptics.select();
+    setState(() {
+      final live = row.liveSets.toList();
+      final last = live.isNotEmpty ? live.last.value : const SetEntry(weight: 20, reps: 10);
+      row.sets.add(_EditSetRow(
+        _newId(),
+        SetEntry(
+          weight: last.weight,
+          reps: last.reps,
+          setType: SetType.normal,
+          durationSeconds: last.durationSeconds,
+          distanceMeters: last.distanceMeters,
+          externalLoadKg: last.externalLoadKg,
+        ),
+        entering: true,
+      ));
     });
   }
 
@@ -4954,7 +5140,7 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
                   keyboardType: TextInputType.number,
                   style: _num(14),
                   cursorColor: KColor.ink,
-                  decoration: _fieldDecoration(suffix: 'min'),
+                  decoration: _fieldDecoration(hint: 'Not logged', suffix: 'min'),
                 ),
                 const SizedBox(height: KSpacing.lg),
                 Text('Session notes', style: _formLabel),
@@ -4974,232 +5160,216 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
           ),
           const SizedBox(height: KSpacing.xxl),
 
-          // Exercise Sets editor
+          // Exercise Sets editor. Cards and set rows are keyed by ids that
+          // never change while the editor is open, so a field always edits
+          // the set it shows, whatever is removed around it.
           const _SectionHeader('Sets'),
-          ...List.generate(_exercises.length, (exIdx) {
-            final exercise = _exercises[exIdx];
-            final setsList = _editableSets[exIdx];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: KSpacing.md),
-              child: KCard(
-                padding: const EdgeInsets.fromLTRB(14, 6, 6, KSpacing.md),
-                borderRadius: KRadius.lg,
-                boxShadow: const [],
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            exercise.name,
-                            style: KText.h3.copyWith(fontSize: 14),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Remove ${exercise.name}',
-                          icon: Icon(
-                            Icons.delete_outline,
-                            color: KColor.danger,
-                            size: 18,
-                          ),
-                          onPressed: () {
-                            KHaptics.select();
-                            setState(() {
-                              _exercises.removeAt(exIdx);
-                              _editableSets.removeAt(exIdx);
-                              _exerciseNotes.removeAt(exIdx);
-                            });
-                          },
-                        ),
-                      ],
+          for (final row in _rows)
+            _SizeFade(
+              key: ValueKey('exercise-${row.id}'),
+              visible: !row.leaving,
+              onGone: () => setState(() => _rows.remove(row)),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: KSpacing.md),
+                child: _exerciseCard(row),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _exerciseCard(_EditExerciseRow row) {
+    var number = 0;
+    return IgnorePointer(
+      ignoring: row.leaving,
+      child: ExcludeSemantics(
+        excluding: row.leaving,
+        child: KCard(
+          padding: const EdgeInsets.fromLTRB(14, 6, 6, KSpacing.md),
+          borderRadius: KRadius.lg,
+          boxShadow: const [],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      row.exercise.name,
+                      style: KText.h3.copyWith(fontSize: 14),
                     ),
-                    const SizedBox(height: 2),
-                    ...List.generate(setsList.length, (setIdx) {
-                      final set = setsList[setIdx];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 6.0, right: 4),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 22,
-                              height: 22,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: KColor.fg.withValues(
-                                  alpha: KColor.isDark ? 0.07 : 0.06,
-                                ),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(
-                                '${setIdx + 1}',
-                                style: _num(11, color: KColor.textSecondary),
-                              ),
-                            ),
-                            const SizedBox(width: KSpacing.sm),
-                            Expanded(
-                              child: _EditTextField(
-                                key: ValueKey('ex-$exIdx-set-$setIdx-weight'),
-                                label: 'kg',
-                                initialValue: set.weight.toString(),
-                                onChanged: (val) {
-                                  final d = double.tryParse(val) ?? 0.0;
-                                  final cur = setsList[setIdx];
-                                  setsList[setIdx] = SetEntry(
-                                    weight: d,
-                                    reps: cur.reps,
-                                    rpe: cur.rpe,
-                                    setType: cur.setType,
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: _EditTextField(
-                                key: ValueKey('ex-$exIdx-set-$setIdx-reps'),
-                                label: 'reps',
-                                initialValue: set.reps.toString(),
-                                onChanged: (val) {
-                                  final r = int.tryParse(val) ?? 0;
-                                  final cur = setsList[setIdx];
-                                  setsList[setIdx] = SetEntry(
-                                    weight: cur.weight,
-                                    reps: r,
-                                    rpe: cur.rpe,
-                                    setType: cur.setType,
-                                  );
-                                },
-                              ),
-                            ),
-                            if (_enableRpeTracking) ...[
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: _EditTextField(
-                                  key: ValueKey('ex-$exIdx-set-$setIdx-rpe'),
-                                  label: 'RPE',
-                                  initialValue: set.rpe?.toString() ?? '',
-                                  onChanged: (val) {
-                                    final r = double.tryParse(val);
-                                    final cur = setsList[setIdx];
-                                    setsList[setIdx] = SetEntry(
-                                      weight: cur.weight,
-                                      reps: cur.reps,
-                                      rpe: r,
-                                      setType: cur.setType,
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
-                            const SizedBox(width: 4),
-                            DropdownButton<SetType>(
-                              value: set.setType,
-                              dropdownColor: KColor.surface,
-                              isDense: true,
-                              borderRadius: KRadius.sm,
-                              underline: const SizedBox.shrink(),
-                              iconSize: 18,
-                              iconEnabledColor: KColor.textMuted,
-                              style: KText.caption.copyWith(
-                                color: KColor.textPrimary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                              items: SetType.values.map((t) {
-                                return DropdownMenuItem(
-                                  value: t,
-                                  child: Text(t.shortLabel),
-                                );
-                              }).toList(),
-                              onChanged: (newType) {
-                                if (newType != null) {
-                                  KHaptics.select();
-                                  setState(() {
-                                    final cur = setsList[setIdx];
-                                    setsList[setIdx] = SetEntry(
-                                      weight: cur.weight,
-                                      reps: cur.reps,
-                                      rpe: cur.rpe,
-                                      setType: newType,
-                                    );
-                                  });
-                                }
-                              },
-                            ),
-                            IconButton(
-                              tooltip: 'Remove set ${setIdx + 1}',
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              padding: EdgeInsets.zero,
-                              icon: Icon(
-                                Icons.remove_circle_outline,
-                                color: KColor.textMuted,
-                                size: 17,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  setsList.removeAt(setIdx);
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                    const SizedBox(height: 4),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: KColor.textPrimary,
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: KRadius.pill,
-                        ),
-                        side: BorderSide(
-                          color: KColor.fg.withValues(
-                            alpha: KColor.isDark ? 0.18 : 0.2,
-                          ),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        minimumSize: const Size(0, 48),
-                      ),
-                      icon: Icon(
-                        Icons.add,
-                        size: 16,
-                        color: KColor.textPrimary,
-                      ),
-                      label: Text(
-                        'Add set',
-                        style: KText.caption.copyWith(
-                          fontSize: 13,
-                          color: KColor.textPrimary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      onPressed: () {
-                        KHaptics.select();
-                        setState(() {
-                          final lastSet = setsList.isNotEmpty
-                              ? setsList.last
-                              : const SetEntry(weight: 20, reps: 10);
-                          setsList.add(
-                            SetEntry(
-                              weight: lastSet.weight,
-                              reps: lastSet.reps,
-                              setType: SetType.normal,
-                            ),
-                          );
-                        });
-                      },
+                  ),
+                  IconButton(
+                    tooltip: 'Remove ${row.exercise.name}',
+                    icon: Icon(
+                      Icons.delete_outline,
+                      color: KColor.textSecondary,
+                      size: 18,
                     ),
-                  ],
+                    onPressed: () => _removeExercise(row),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              for (final set in row.sets)
+                _SizeFade(
+                  key: ValueKey('set-${set.id}'),
+                  visible: !set.leaving,
+                  animateIn: set.entering,
+                  onGone: () => setState(() => row.sets.remove(set)),
+                  child: _setRow(row, set, set.leaving ? set.number : ++number),
+                ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: KColor.textPrimary,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: KRadius.pill,
+                  ),
+                  side: BorderSide(
+                    color: KColor.fg.withValues(
+                      alpha: KColor.isDark ? 0.18 : 0.2,
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  minimumSize: const Size(0, 48),
+                ),
+                icon: Icon(
+                  Icons.add,
+                  size: 16,
+                  color: KColor.textPrimary,
+                ),
+                label: Text(
+                  'Add set',
+                  style: KText.caption.copyWith(
+                    fontSize: 13,
+                    color: KColor.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onPressed: () => _addSet(row),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _setRow(_EditExerciseRow row, _EditSetRow set, int number) {
+    set.number = number;
+    final s = set.value;
+    // A bodyweight set's kilos are its belt load (the plain weight is 0
+    // there and counts for nothing), so that is what its field edits.
+    final belt = s.externalLoadKg != null;
+    return IgnorePointer(
+      ignoring: set.leaving,
+      child: ExcludeSemantics(
+        excluding: set.leaving,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 6.0, right: 4),
+          child: Row(
+            children: [
+              Container(
+                width: 22,
+                height: 22,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: KColor.fg.withValues(
+                    alpha: KColor.isDark ? 0.07 : 0.06,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '$number',
+                  style: _num(11, color: KColor.textSecondary),
                 ),
               ),
-            );
-          }),
-        ],
+              const SizedBox(width: KSpacing.sm),
+              Expanded(
+                child: _EditTextField(
+                  key: ValueKey('set-${set.id}-weight'),
+                  label: 'kg',
+                  initialValue: _fieldNum(belt ? s.externalLoadKg! : s.weight),
+                  onChanged: (val) {
+                    final kg = double.tryParse(val) ?? 0.0;
+                    set.value = belt
+                        ? _edited(set.value, externalLoadKg: kg)
+                        : _edited(set.value, weight: kg);
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _EditTextField(
+                  key: ValueKey('set-${set.id}-reps'),
+                  label: 'reps',
+                  decimal: false,
+                  initialValue: '${s.reps}',
+                  onChanged: (val) =>
+                      set.value = _edited(set.value, reps: int.tryParse(val) ?? 0),
+                ),
+              ),
+              if (_enableRpeTracking) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _EditTextField(
+                    key: ValueKey('set-${set.id}-rpe'),
+                    label: 'RPE',
+                    initialValue: s.rpe == null ? '' : _fieldNum(s.rpe!),
+                    onChanged: (val) {
+                      // Cleared means no RPE, not the old one.
+                      final rpe = double.tryParse(val);
+                      set.value = _edited(set.value, rpe: () => rpe);
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(width: 4),
+              DropdownButton<SetType>(
+                value: s.setType,
+                dropdownColor: KColor.surface,
+                isDense: true,
+                borderRadius: KRadius.sm,
+                underline: const SizedBox.shrink(),
+                iconSize: 18,
+                iconEnabledColor: KColor.textMuted,
+                style: KText.caption.copyWith(
+                  color: KColor.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+                items: SetType.values.map((t) {
+                  return DropdownMenuItem(
+                    value: t,
+                    child: Text(t.shortLabel),
+                  );
+                }).toList(),
+                onChanged: (newType) {
+                  if (newType == null) return;
+                  KHaptics.select();
+                  setState(() => set.value = _edited(set.value, setType: newType));
+                },
+              ),
+              IconButton(
+                tooltip: 'Remove set $number',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 48,
+                  minHeight: 48,
+                ),
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.remove_circle_outline,
+                  color: KColor.textMuted,
+                  size: 17,
+                ),
+                onPressed: () => _removeSet(row, set),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -5237,10 +5407,12 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
     }
   }
 
+  /// The one save. A failure keeps the editor open with every edit in place,
+  /// says so once and offers to try again; the button never stays spinning.
+  /// The detail page only adopts the saved session, it doesn't save again.
   Future<void> _saveChanges() async {
     if (_saving) return;
-    setState(() => _saving = true);
-    final dur = int.tryParse(_durationCtrl.text) ?? 45;
+    final minutes = int.tryParse(_durationCtrl.text.trim());
     final updated = WorkoutSession(
       id: widget.session.id,
       date: _date,
@@ -5249,17 +5421,121 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
       wasManuallySelected: widget.session.wasManuallySelected,
       entries: _buildEntries(),
       notes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
-      durationMinutes: dur,
+      durationMinutes: minutes != null && minutes > 0 ? minutes : null,
       status: widget.session.status,
       plannedExercises: widget.session.plannedExercises,
+      lastExerciseIndex: widget.session.lastExerciseIndex,
     );
-
-    await WorkoutService.instance.saveSession(updated);
-    if (mounted) {
-      // The detail page pushed this route typed <WorkoutSession>, so the
-      // result must be the session (popping `true` would be a type error).
-      Navigator.pop(context, updated);
+    final toaster = KToaster.of(context);
+    final navigator = Navigator.of(context);
+    setState(() => _saving = true);
+    try {
+      await WorkoutService.instance.saveSession(updated);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      KHaptics.reject();
+      toaster.show(
+        "Couldn't save your changes.",
+        kind: KToastKind.error,
+        actionLabel: 'Try again',
+        onAction: _saveChanges,
+      );
+      return;
     }
+    if (!mounted) return;
+    // The detail page pushed this route typed <WorkoutSession>, so the
+    // result must be the session (popping `true` would be a type error).
+    navigator.pop(updated);
+  }
+}
+
+/// Folds a row in (size and fade) when it mounts with [animateIn], and out
+/// when [visible] turns false, then calls [onGone] so the owner drops it.
+/// Height and opacity only, eased out on the way in and accelerating out.
+/// Under reduced motion the owner removes rows directly, so nothing folds.
+class _SizeFade extends StatefulWidget {
+  const _SizeFade({
+    super.key,
+    required this.visible,
+    required this.child,
+    this.onGone,
+    this.animateIn = false,
+  });
+
+  final bool visible;
+  final bool animateIn;
+  final VoidCallback? onGone;
+  final Widget child;
+
+  @override
+  State<_SizeFade> createState() => _SizeFadeState();
+}
+
+class _SizeFadeState extends State<_SizeFade> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    value: widget.animateIn ? 0 : 1,
+  );
+  late final Animation<double> _t = CurvedAnimation(
+    parent: _ctrl,
+    curve: KMotion.easeOut,
+    reverseCurve: KMotion.accelerate,
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (widget.animateIn && widget.visible) _show();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SizeFade old) {
+    super.didUpdateWidget(old);
+    if (old.visible == widget.visible) return;
+    widget.visible ? _show() : _hide();
+  }
+
+  void _show() {
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) {
+      _ctrl.value = 1;
+      return;
+    }
+    _ctrl.animateTo(1, duration: d);
+  }
+
+  void _hide() {
+    final d = KMotion.of(context, KMotion.quick);
+    void gone() {
+      if (mounted) widget.onGone?.call();
+    }
+
+    if (d == Duration.zero) {
+      _ctrl.value = 0;
+      // Not during this build: the owner's setState comes next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => gone());
+      return;
+    }
+    _ctrl.animateBack(0, duration: d).whenCompleteOrCancel(gone);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizeTransition(
+      sizeFactor: _t,
+      axisAlignment: -1,
+      child: FadeTransition(opacity: _t, child: widget.child),
+    );
   }
 }
 
@@ -5268,11 +5544,15 @@ class _EditTextField extends StatefulWidget {
   final String initialValue;
   final ValueChanged<String> onChanged;
 
+  /// Kilos and RPE take a decimal point; reps don't.
+  final bool decimal;
+
   const _EditTextField({
     super.key,
     required this.label,
     required this.initialValue,
     required this.onChanged,
+    this.decimal = true,
   });
 
   @override
@@ -5298,7 +5578,7 @@ class _EditTextFieldState extends State<_EditTextField> {
   Widget build(BuildContext context) {
     return TextField(
       controller: _ctrl,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
       style: _num(14),
       cursorColor: KColor.ink,
       onChanged: widget.onChanged,
