@@ -275,6 +275,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   }
 
   void _startRestTimer({required Exercise forExercise, int? durationSeconds}) {
+    setState(() => _beginRest(forExercise: forExercise, durationSeconds: durationSeconds));
+  }
+
+  /// Starts the rest without a rebuild of its own, so a caller that is
+  /// already inside one setState (logging a set) changes everything in one
+  /// frame.
+  void _beginRest({required Exercise forExercise, int? durationSeconds}) {
     final seconds = durationSeconds ?? RestTimerPrefs.instance.durationFor(forExercise);
     debugPrint('[WORKOUT_TIMER] Started rest timer: ${seconds}s');
     _restTimer?.cancel();
@@ -284,9 +291,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _restTotalSeconds = seconds;
     _restEndsAt = DateTime.now().add(Duration(seconds: seconds));
     _restSecondsRemaining.value = seconds;
-    setState(() {
-      _isRestTimerActive = true;
-    });
+    _isRestTimerActive = true;
     // First rest of the account: ask for notifications once, without waiting.
     unawaited(RestTimerNotifications.instance.requestPermissionOnce());
     // One tick a second. The count is resynced from the wall-clock end time
@@ -414,6 +419,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   }
 
   void _cancelRestTimer() {
+    final wasActive = _isRestTimerActive;
+    _endRest();
+    if (wasActive) setState(() {});
+  }
+
+  /// Stops the rest without a rebuild of its own (see [_beginRest]).
+  void _endRest() {
     debugPrint('[WORKOUT_TIMER] Cancelled rest timer');
     _restTimer?.cancel();
     _restTimer = null;
@@ -423,9 +435,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     unawaited(RestTimerNotifications.instance.cancelPending());
     if (_isRestTimerActive) {
       _restSecondsRemaining.value = 0;
-      setState(() {
-        _isRestTimerActive = false;
-      });
+      _isRestTimerActive = false;
     }
   }
 
@@ -1255,7 +1265,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   // ── Logging Operations ───────────────────────────────────────────────────
 
-  Future<void> _logSet() async {
+  void _logSet() {
     final ex = _currentExercise;
     final mode = ex.effectiveExecutionMode;
     // Holds and cardio have no weight or reps dial: their sets carry no
@@ -1316,13 +1326,53 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     );
     final isPr = prResult.isPr;
 
+    // Everything the tap changes lands in one frame: the set, the rest it
+    // starts (or the rest a superset round skips) and the record strip. The
+    // haptic fires in this same handler and storage is written after the
+    // frame, so nothing felt or seen waits for a disk write.
+    late final SupersetStep supersetStep;
     setState(() {
       (_sets[ex.id] ??= []).add(newSet);
       _advanceWarmUpPlan(ex, newSet);
+
+      // Superset: mid-round, go straight to the partner exercise with no
+      // rest; the rest runs once the round closes.
+      supersetStep = SupersetAdvance.afterSet(
+        logged: ex,
+        allExercises: _sessionExercises,
+        entriesMap: {for (final e in _sessionExercises) e.id: buildEntry(e)},
+      );
+
+      // Rest on set completion, unless the next set is a drop (straight into
+      // it) or the superset round is still going.
+      final nextType = _setTypeSelections[ex.id] ?? SetType.normal;
+      if (!supersetStep.skipRest && RestTimerPrefs.shouldStartRest(nextSetType: nextType)) {
+        final remembered = RestTimerPrefs.instance.durationFor(ex);
+        _beginRest(
+          forExercise: ex,
+          // Warm-ups are light: cap their rest at a minute.
+          durationSeconds: type == SetType.warmUp ? min(remembered, 60) : remembered,
+        );
+      } else if (_isRestTimerActive) {
+        _endRest();
+      }
+
+      if (isPr) _showPr(prResult, ex.name);
     });
 
+    // Exactly one haptic per logged set: a PR is the milestone, otherwise the
+    // set itself is a commit. Never both.
+    if (isPr) {
+      KHaptics.milestone();
+    } else {
+      KHaptics.commit();
+    }
+
     _updateLiveScore();
-    await _saveRecoveryState();
+    // The draft (sets, notes, exercise list) is written after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _saveRecoveryState();
+    });
 
     String floatMsg;
     if (mode == ExerciseExecutionMode.timed) {
@@ -1342,37 +1392,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     }
 
     _spawnFloatingText(floatMsg);
-
-    // Exactly one haptic per logged set: a PR is the milestone, otherwise the
-    // set itself is a commit. Never both.
-    if (isPr) {
-      KHaptics.milestone();
-      _triggerPRNotification(prResult, ex.name);
-    } else {
-      KHaptics.commit();
-    }
-
-    // Superset: mid-round, go straight to the partner exercise with no rest;
-    // the rest runs once the round closes.
-    final supersetStep = SupersetAdvance.afterSet(
-      logged: ex,
-      allExercises: _sessionExercises,
-      entriesMap: {for (final e in _sessionExercises) e.id: buildEntry(e)},
-    );
-
-    // Rest on set completion, unless the next set is a drop (straight into
-    // it) or the superset round is still going.
-    final nextType = _setTypeSelections[ex.id] ?? SetType.normal;
-    if (!supersetStep.skipRest && RestTimerPrefs.shouldStartRest(nextSetType: nextType)) {
-      final remembered = RestTimerPrefs.instance.durationFor(ex);
-      _startRestTimer(
-        forExercise: ex,
-        // Warm-ups are light: cap their rest at a minute.
-        durationSeconds: type == SetType.warmUp ? min(remembered, 60) : remembered,
-      );
-    } else if (_isRestTimerActive) {
-      _cancelRestTimer();
-    }
 
     final nextEx = supersetStep.goTo;
     if (nextEx != null) {
@@ -1428,15 +1447,14 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     });
   }
 
-  void _triggerPRNotification(PrResult result, String exerciseName) {
+  /// Opens the record strip. Called inside the set's own setState.
+  void _showPr(PrResult result, String exerciseName) {
     _prToastTimer?.cancel();
     final copy = prBannerCopy(result, exerciseName: exerciseName);
-    setState(() {
-      _showPrToast = true;
-      _prToastTitle = copy.title;
-      _prToastMsg = copy.detail;
-      _prEpoch++;
-    });
+    _showPrToast = true;
+    _prToastTitle = copy.title;
+    _prToastMsg = copy.detail;
+    _prEpoch++;
     _prToastTimer = Timer(const Duration(milliseconds: 4500), () {
       if (mounted) {
         setState(() => _showPrToast = false);

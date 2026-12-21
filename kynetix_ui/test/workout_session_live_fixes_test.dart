@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
@@ -134,6 +135,32 @@ void main() {
       expect(find.bySemanticsLabel(RegExp('17m 00s')), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp(r'2\.50 km')), findsOneWidget);
       semantics.dispose();
+    });
+  });
+
+  group('Logging feedback never waits for storage', () {
+    testWidgets('the haptic fires in the tap handler and the draft is written after the frame', (tester) async {
+      final log = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') log.add('haptic');
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await pumpSession(tester, const [
+        Exercise(id: 'fb_press', name: 'Chest Press', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 3),
+      ], name: 'Feedback first');
+      log.clear();
+      WorkoutService.debugWriteOverride = (key, json) async => log.add('write');
+
+      await tester.tap(find.text('Log set 1'));
+      expect(log, isNotEmpty, reason: 'the tap itself must be felt');
+      expect(log.first, 'haptic', reason: 'the buzz comes before any storage write');
+
+      await tester.pump();
+      expect(log, containsAllInOrder(<String>['haptic', 'write']), reason: 'the draft still saves, right after the frame');
+      expect(find.text('Skip'), findsOneWidget, reason: 'the rest is up in the same frame as the set');
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
     });
   });
 }
