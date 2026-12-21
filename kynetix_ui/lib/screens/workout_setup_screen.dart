@@ -1,5 +1,8 @@
+import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import '../config/app_theme.dart';
+import '../ui/k_rolling.dart';
 import '../ui/k_toast.dart';
 import '../data/exercise_classification.dart';
 import '../models/workout_split.dart';
@@ -290,22 +293,39 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
           _dayExercises[wd] = [];
         }
       }
-      _step = 4;
+      _goToCustomize();
     });
   }
 
   // ── Navigation Logic ───────────────────────────────────────────────────────
+  // Steps move on a shared X axis: forward slides in from the trailing side,
+  // back plays the same transition in reverse ([_goingBack]).
+
+  bool _goingBack = false;
 
   void _goBack() {
     if (_step > 0) {
-      setState(() => _step--);
+      setState(() {
+        _goingBack = true;
+        _step--;
+      });
     }
   }
 
   void _goForward() {
     if (_step < 4) {
-      setState(() => _step++);
+      setState(() {
+        _goingBack = false;
+        _step++;
+      });
     }
+  }
+
+  /// Jumps forward to the customize step (a recommendation was taken, or
+  /// the user chose to set the days up themselves).
+  void _goToCustomize() {
+    _goingBack = false;
+    _step = 4;
   }
 
   bool _finishing = false;
@@ -355,8 +375,25 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
     );
   }
 
+  /// Removes [ex] from [weekday] at once and offers Undo, which puts it back
+  /// where it was (unless it has been added back meanwhile).
   void _removeExercise(int weekday, Exercise ex) {
-    setState(() => _dayExercises[weekday]!.remove(ex));
+    final list = _dayExercises[weekday]!;
+    final index = list.indexOf(ex);
+    if (index < 0) return;
+    setState(() => list.removeAt(index));
+    showKToast(
+      context,
+      'Removed ${ex.name}',
+      actionLabel: 'Undo',
+      onAction: () {
+        if (!mounted) return;
+        final now = _dayExercises[weekday]!;
+        if (now.any((e) => e.id == ex.id)) return;
+        KHaptics.commit();
+        setState(() => now.insert(index.clamp(0, now.length), ex));
+      },
+    );
   }
 
   void _reorderExercise(int weekday, int oldIndex, int newIndex) {
@@ -387,6 +424,24 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // System back on a later step goes to the step before, not out of setup.
+    return PopScope(
+      canPop: _step == 0 || widget.editMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goBack();
+      },
+      child: _buildPage(context),
+    );
+  }
+
+  // Moment declaration: setup step change
+  //   trigger: Continue, a recommendation pick, Back or system back
+  //   change:  shared X axis; forward slides in from the trailing side,
+  //            back plays the same transition reversed
+  //   duration role: page (300 ms)
+  //   haptic:  none here (the choice that moved it already ticked)
+  //   reduced motion: the new step appears at once
+  Widget _buildPage(BuildContext context) {
     return KPage(
       tone: KTone.train,
       intensity: 0.8,
@@ -439,23 +494,20 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
                 ),
               ),
       ),
-      body: AnimatedSwitcher(
-        duration: KMotion.of(context, KMotion.emphasized),
-        switchInCurve: KMotion.emphasizedCurve,
-        switchOutCurve: KMotion.accelerate,
-        layoutBuilder: (current, previous) => Stack(
+      body: PageTransitionSwitcher(
+        duration: KMotion.of(context, KMotion.page),
+        reverse: _goingBack,
+        layoutBuilder: (entries) => Stack(
           fit: StackFit.expand,
-          children: [...previous, ?current],
+          children: entries,
         ),
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: SlideTransition(
-            position: Tween(
-              begin: const Offset(0.06, 0),
-              end: Offset.zero,
-            ).animate(anim),
-            child: child,
-          ),
+        transitionBuilder: (child, primary, secondary) => SharedAxisTransition(
+          animation: primary,
+          secondaryAnimation: secondary,
+          transitionType: SharedAxisTransitionType.horizontal,
+          // The page's own ground shows through; no painted fill.
+          fillColor: Colors.transparent,
+          child: child,
         ),
         child: KeyedSubtree(
           key: ValueKey('step_$_step'),
@@ -530,16 +582,13 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
           'Helps us size your weight jumps and weekly volume.',
       body: ListView(
         children: [
-          for (final (i, exp) in TrainingExperience.values.indexed)
-            KReveal(
-              index: i,
-              child: _ChoiceCard(
-                icon: exp.icon,
-                label: exp.label,
-                description: exp.description,
-                selected: _experience == exp,
-                onTap: () => setState(() => _experience = exp),
-              ),
+          for (final exp in TrainingExperience.values)
+            _ChoiceCard(
+              icon: exp.icon,
+              label: exp.label,
+              description: exp.description,
+              selected: _experience == exp,
+              onTap: () => setState(() => _experience = exp),
             ),
         ],
       ),
@@ -560,15 +609,11 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
         crossAxisSpacing: KSpacing.md,
         childAspectRatio: 1.05,
         children: [
-          for (final (i, days) in [3, 4, 5, 6].indexed)
-            KReveal(
-              index: i,
-              fromScale: 0.94,
-              child: _DaysTile(
-                days: days,
-                selected: _daysPerWeek == days,
-                onTap: () => setState(() => _daysPerWeek = days),
-              ),
+          for (final days in [3, 4, 5, 6])
+            _DaysTile(
+              days: days,
+              selected: _daysPerWeek == days,
+              onTap: () => setState(() => _daysPerWeek = days),
             ),
         ],
       ),
@@ -585,16 +630,13 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
           'Shapes your exercise picks and rep ranges.',
       body: ListView(
         children: [
-          for (final (i, goal) in TrainingGoal.values.indexed)
-            KReveal(
-              index: i,
-              child: _ChoiceCard(
-                icon: goal.icon,
-                label: goal.label,
-                description: goal.description,
-                selected: _goal == goal,
-                onTap: () => setState(() => _goal = goal),
-              ),
+          for (final goal in TrainingGoal.values)
+            _ChoiceCard(
+              icon: goal.icon,
+              label: goal.label,
+              description: goal.description,
+              selected: _goal == goal,
+              onTap: () => setState(() => _goal = goal),
             ),
         ],
       ),
@@ -616,44 +658,41 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
         itemCount: splitDays.length,
         itemBuilder: (context, i) {
           final d = splitDays[i];
-          return KReveal(
-            index: i,
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                gradient: KShade.raised(KColor.card),
-                borderRadius: KRadius.md,
-                border: Border.all(color: _hairline),
-                boxShadow: KShadow.card,
-              ),
-              child: Row(
-                children: [
-                  _WeekdayBadge(label: _shortDays[d.weekday]!),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          d.name,
-                          style: KText.bodyMedium.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              gradient: KShade.raised(KColor.card),
+              borderRadius: KRadius.md,
+              border: Border.all(color: _hairline),
+              boxShadow: KShadow.card,
+            ),
+            child: Row(
+              children: [
+                _WeekdayBadge(label: _shortDays[d.weekday]!),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        d.name,
+                        style: KText.bodyMedium.copyWith(
+                          fontWeight: FontWeight.w700,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${d.exercises.length} exercises planned',
-                          style: KText.caption.copyWith(
-                            fontSize: 13,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${d.exercises.length} exercises planned',
+                        style: KText.caption.copyWith(
+                          fontSize: 13,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           );
         },
@@ -675,11 +714,7 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
           KButton(
             label: 'Set up days myself',
             outlined: true,
-            onTap: () {
-              setState(() {
-                _step = 4;
-              });
-            },
+            onTap: () => setState(_goToCustomize),
           ),
         ],
       ),
@@ -713,7 +748,16 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
               KSpacing.p,
               KSpacing.xl,
             ),
-            child: Column(children: [_buildActiveDayCard(activeWd)]),
+            child: Column(
+              children: [
+                AnimatedSize(
+                  duration: KMotion.of(context, KMotion.standard),
+                  curve: KMotion.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: _buildActiveDayCard(activeWd),
+                ),
+              ],
+            ),
           ),
         ),
 
@@ -749,87 +793,11 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
   }
 
   Widget _buildWeekdayTabs() {
-    return Container(
-      padding: const EdgeInsets.all(KSpacing.xs),
-      decoration: BoxDecoration(
-        gradient: KShade.sunken(KShade.field),
-        borderRadius: KRadius.md,
-        border: Border.all(color: _hairline),
-      ),
-      child: Row(
-        children: List.generate(7, (i) {
-          final wd = i + 1;
-          final isActive = _activeCustomizingWeekday == wd;
-          final isTraining = _selectedDays[wd] == true;
-
-          return Expanded(
-            child: Semantics(
-              button: true,
-              selected: isActive,
-              label:
-                  '${_shortDays[wd]!}, ${isTraining ? 'training day' : 'rest day'}',
-              excludeSemantics: true,
-              child: Pressable(
-                onTap: () {
-                  if (_activeCustomizingWeekday == wd) return;
-                  KHaptics.select();
-                  setState(() {
-                    _activeCustomizingWeekday = wd;
-                  });
-                },
-                child: AnimatedContainer(
-                  duration: KMotion.of(context, KMotion.standard),
-                  curve: KMotion.emphasizedCurve,
-                  constraints: const BoxConstraints(minHeight: 48),
-                  padding: const EdgeInsets.symmetric(vertical: KSpacing.sm),
-                  // Selected = ink, like every other selected state.
-                  decoration: BoxDecoration(
-                    color: isActive ? null : Colors.transparent,
-                    gradient: isActive ? KShade.convex(KColor.ink) : null,
-                    borderRadius: KRadius.sm,
-                    boxShadow: isActive ? KShadow.lifted : null,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        _shortDays[wd]!,
-                        style: KText.label.copyWith(
-                          fontSize: 12,
-                          letterSpacing: 0,
-                          fontWeight: isActive
-                              ? FontWeight.w800
-                              : FontWeight.w700,
-                          color: isActive
-                              ? KColor.onInk
-                              : (isTraining
-                                    ? KColor.textPrimary
-                                    : KColor.textMuted),
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      // Training indicator: filled dot = training, dash = rest
-                      Container(
-                        width: isTraining ? 5 : 8,
-                        height: isTraining ? 5 : 2,
-                        decoration: BoxDecoration(
-                          color: isTraining
-                              ? (isActive ? KColor.onInk : KColor.ink)
-                              : (isActive
-                                    ? KColor.onInk.withValues(alpha: 0.5)
-                                    : KColor.textDisabled),
-                          borderRadius: KRadius.pill,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        }),
-      ),
+    return _WeekdayTabs(
+      active: _activeCustomizingWeekday,
+      labels: _shortDays,
+      isTraining: (wd) => _selectedDays[wd] == true,
+      onSelect: (wd) => setState(() => _activeCustomizingWeekday = wd),
     );
   }
 
@@ -837,18 +805,30 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
     final isTraining = _selectedDays[weekday] == true;
     final exercises = _dayExercises[weekday] ?? [];
 
+    // Moment declaration: day card switch
+    //   trigger: another day picked, or the day turned training / rest
+    //   change:  a fade through (the old card is gone by halfway, then the
+    //            new one fades in) while the AnimatedSize around it eases
+    //            to the new height; the two cards never show at once
+    //   duration role: standard
+    //   haptic:  none here (the pick already ticked)
+    //   reduced motion: the new card appears at once
     return AnimatedSwitcher(
       duration: KMotion.of(context, KMotion.standard),
-      switchInCurve: KMotion.emphasizedCurve,
-      switchOutCurve: KMotion.accelerate,
-      transitionBuilder: (child, anim) => FadeTransition(
-        opacity: anim,
-        child: SizeTransition(
-          sizeFactor: anim,
-          axisAlignment: -1.0,
-          child: child,
-        ),
+      // Run backwards for the leaving card, so easeOut reads as a quick,
+      // accelerating exit over the first half.
+      switchInCurve: const Interval(0.5, 1.0, curve: KMotion.easeOut),
+      switchOutCurve: const Interval(0.5, 1.0, curve: KMotion.easeOut),
+      // Only the new card sizes the box; the old one fades out on top of it,
+      // clipped, instead of holding the height open.
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.topCenter,
+        children: [
+          for (final p in previous) Positioned(top: 0, left: 0, right: 0, child: p),
+          ?current,
+        ],
       ),
+      transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: child),
       child: Container(
         key: ValueKey('${weekday}_$isTraining'),
         padding: const EdgeInsets.all(KSpacing.xl),
@@ -916,20 +896,38 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
                 children: [
                   Expanded(child: Text('Exercises', style: _fieldLabel)),
                   const SizedBox(width: KSpacing.sm),
+                  // The count appears with a fade and a small settle; after
+                  // that its digits roll in place as exercises come and go.
                   AnimatedSwitcher(
                     duration: KMotion.of(context, KMotion.quick),
-                    transitionBuilder: (child, anim) => FadeTransition(
-                      opacity: anim,
-                      child: ScaleTransition(scale: anim, child: child),
-                    ),
+                    reverseDuration: KMotion.of(context, KMotion.instant),
+                    switchInCurve: KMotion.easeOut,
+                    switchOutCurve: KMotion.easeOut,
+                    transitionBuilder: _fadeScaleIn,
                     child: exercises.isEmpty
                         ? const SizedBox.shrink(key: ValueKey('count_none'))
-                        : Text(
-                            plural(exercises.length, 'exercise'),
-                            key: ValueKey('count_${exercises.length}'),
-                            style: KText.numSmall.copyWith(
-                              color: KColor.textSecondary,
-                              fontSize: 13,
+                        : Semantics(
+                            key: const ValueKey('count'),
+                            label: plural(exercises.length, 'exercise'),
+                            excludeSemantics: true,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                KRollingNumber(
+                                  '${exercises.length}',
+                                  style: KText.numSmall.copyWith(
+                                    color: KColor.textSecondary,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                Text(
+                                  exercises.length == 1 ? ' exercise' : ' exercises',
+                                  style: KText.numSmall.copyWith(
+                                    color: KColor.textSecondary,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                   ),
@@ -1125,9 +1123,10 @@ class _WorkoutSetupScreenState extends State<WorkoutSetupScreen> {
                       KHaptics.commit();
                       _removeExercise(weekday, ex);
                     },
+                    // A quiet control on every row: ember is for attention.
                     icon: Icon(
                       Icons.remove_circle_outline_rounded,
-                      color: KColor.danger,
+                      color: KColor.textSecondary,
                       size: 18,
                     ),
                   ),
@@ -1250,20 +1249,26 @@ class _ChoiceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void pick() {
+      if (!selected) KHaptics.select();
+      onTap();
+    }
+
     return Padding(
       padding: const EdgeInsets.only(bottom: KSpacing.md),
       child: Semantics(
+        container: true,
         button: true,
         selected: selected,
+        inMutuallyExclusiveGroup: true,
         label: '$label. $description',
+        // excludeSemantics drops the Pressable's own tap, so re-expose it.
+        onTap: pick,
         excludeSemantics: true,
         child: Pressable(
           scale: 0.98,
           borderRadius: KRadius.lg,
-          onTap: () {
-            if (!selected) KHaptics.select();
-            onTap();
-          },
+          onTap: pick,
           child: AnimatedContainer(
             duration: KMotion.of(context, KMotion.standard),
             curve: KMotion.emphasizedCurve,
@@ -1302,15 +1307,16 @@ class _ChoiceCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: KSpacing.sm),
+                // A routine pick: fade and settle from 85%, no overshoot.
                 AnimatedSwitcher(
                   duration: KMotion.of(context, KMotion.quick),
-                  transitionBuilder: (child, anim) => ScaleTransition(
-                    scale: CurvedAnimation(
-                      parent: anim,
-                      curve: KMotion.overshoot,
-                    ),
-                    child: child,
+                  switchInCurve: KMotion.easeOut,
+                  switchOutCurve: KMotion.easeOut,
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.center,
+                    children: [...previous, ?current],
                   ),
+                  transitionBuilder: _fadeScaleIn,
                   child: selected
                       ? Icon(
                           Icons.check_circle_rounded,
@@ -1347,17 +1353,23 @@ class _DaysTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void pick() {
+      if (!selected) KHaptics.select();
+      onTap();
+    }
+
     return Semantics(
+      container: true,
       button: true,
       selected: selected,
+      inMutuallyExclusiveGroup: true,
       label: '$days days per week',
+      // excludeSemantics drops the Pressable's own tap, so re-expose it.
+      onTap: pick,
       excludeSemantics: true,
       child: Pressable(
         borderRadius: KRadius.xl,
-        onTap: () {
-          if (!selected) KHaptics.select();
-          onTap();
-        },
+        onTap: pick,
         child: AnimatedContainer(
           duration: KMotion.of(context, KMotion.standard),
           curve: KMotion.emphasizedCurve,
@@ -1440,6 +1452,207 @@ class _WeekdayBadge extends StatelessWidget {
           color: KColor.textPrimary,
           fontSize: 12,
           letterSpacing: 0.2,
+        ),
+      ),
+    );
+  }
+}
+
+/// Icon and count swaps: a quick fade with a small settle from 85%, never a
+/// pop from nothing. Leaving plays it back, faster.
+Widget _fadeScaleIn(Widget child, Animation<double> anim) => FadeTransition(
+      opacity: anim,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.85, end: 1.0).animate(anim),
+        child: child,
+      ),
+    );
+
+// ─── _WeekdayTabs ─────────────────────────────────────────────────────────────
+// Seven days in a sunken track with one ink thumb that slides to the chosen
+// day on a critically damped spring (the same feel as KSegmented). A new pick
+// mid-slide retargets from wherever the thumb is, keeping its velocity, so it
+// never jumps. Each day's label and dot turn onInk exactly as the thumb
+// passes under them.
+//
+// Moment declaration: day change
+//   trigger: tapping a day other than the open one
+//   change:  the thumb slides; labels follow it
+//   duration role: spring, ~350 ms to settle
+//   haptic:  KHaptics.select, once, on the tap that changes the day
+//   reduced motion: the thumb jumps; colours still swap
+//
+// Selection is never colour alone: every day speaks its selected state, and
+// training versus rest is a dot versus a dash.
+
+class _WeekdayTabs extends StatefulWidget {
+  const _WeekdayTabs({
+    required this.active,
+    required this.labels,
+    required this.isTraining,
+    required this.onSelect,
+  });
+
+  /// The open day, 1 (Mon) to 7 (Sun).
+  final int active;
+  final Map<int, String> labels;
+  final bool Function(int weekday) isTraining;
+  final ValueChanged<int> onSelect;
+
+  @override
+  State<_WeekdayTabs> createState() => _WeekdayTabsState();
+}
+
+class _WeekdayTabsState extends State<_WeekdayTabs>
+    with SingleTickerProviderStateMixin {
+  static final SpringDescription _spring =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 380, ratio: 1);
+
+  // Thumb position in day-index units (0 = Monday).
+  late final AnimationController _thumb = AnimationController.unbounded(
+    vsync: this,
+    value: (widget.active - 1).toDouble(),
+  );
+
+  @override
+  void didUpdateWidget(covariant _WeekdayTabs old) {
+    super.didUpdateWidget(old);
+    if (old.active == widget.active) return;
+    final target = (widget.active - 1).toDouble();
+    if (KMotion.reduced(context)) {
+      _thumb.value = target;
+      return;
+    }
+    _thumb.animateWith(
+      SpringSimulation(_spring, _thumb.value, target, _thumb.velocity),
+    );
+  }
+
+  @override
+  void dispose() {
+    _thumb.dispose();
+    super.dispose();
+  }
+
+  void _select(int wd) {
+    if (wd == widget.active) return;
+    KHaptics.select();
+    widget.onSelect(wd);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(KSpacing.xs),
+      decoration: BoxDecoration(
+        gradient: KShade.sunken(KShade.field),
+        borderRadius: KRadius.md,
+        border: Border.all(color: _hairline),
+      ),
+      child: RepaintBoundary(
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final segW = box.maxWidth / 7;
+            return AnimatedBuilder(
+              animation: _thumb,
+              builder: (context, _) {
+                final pos = _thumb.value;
+                return Stack(
+                  children: [
+                    PositionedDirectional(
+                      start: pos * segW,
+                      width: segW,
+                      top: 0,
+                      bottom: 0,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: KShade.convex(KColor.ink),
+                          borderRadius: KRadius.sm,
+                          boxShadow: KShadow.lifted,
+                        ),
+                      ),
+                    ),
+                    // Every day as tall as the tallest label, so the thumb
+                    // fits whichever one it lands on.
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < 7; i++)
+                            SizedBox(
+                              width: segW,
+                              child: _day(
+                                context,
+                                i + 1,
+                                (1 - (pos - i).abs()).clamp(0.0, 1.0),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _day(BuildContext context, int wd, double cover) {
+    final selected = wd == widget.active;
+    final training = widget.isTraining(wd);
+    final label = widget.labels[wd]!;
+    final rest = training ? KColor.textPrimary : KColor.textMuted;
+    final fg = Color.lerp(rest, KColor.onInk, cover)!;
+    final dot = training
+        ? Color.lerp(KColor.ink, KColor.onInk, cover)!
+        : Color.lerp(KColor.textDisabled, KColor.onInk.withValues(alpha: 0.5), cover)!;
+    return Semantics(
+      container: true,
+      button: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      label: '$label, ${training ? 'training day' : 'rest day'}',
+      // excludeSemantics drops the Pressable's own tap, so re-expose it.
+      onTap: () => _select(wd),
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: () => _select(wd),
+        scale: 0.96,
+        borderRadius: KRadius.sm,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: KSpacing.sm),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: KText.label.copyWith(
+                    fontSize: 12,
+                    letterSpacing: 0,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                // Training indicator: filled dot = training, dash = rest.
+                Container(
+                  width: training ? 5 : 8,
+                  height: training ? 5 : 2,
+                  decoration: BoxDecoration(
+                    color: dot,
+                    borderRadius: KRadius.pill,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
