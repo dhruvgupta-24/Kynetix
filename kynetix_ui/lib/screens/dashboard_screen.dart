@@ -1793,22 +1793,44 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       );
       todayLog.gymDay = (todayLog.gymDay ?? const GymDay.unpicked()).withCarryForwardRecord(record);
     }
+    // Optimistic: the card shows the new state on this frame, with the
+    // commit haptic. The save and today's target refresh follow, and the
+    // rings move when the refreshed target lands.
+    KHaptics.commit();
+    if (mounted) setState(() => _carryTick++);
     await PersistenceService.saveDay(today);
     await NutritionTargetEngine.instance.refreshTargetForDate(today);
-    KHaptics.commit();
     if (!mounted) return;
-    setState(() => _carryTick++);
     _refresh();
   }
 
+  /// The card, or nothing. Kept in one place that eases its height and
+  /// cross-fades its text, so applying, undoing or hiding it never jumps
+  /// the page by its ~100 px.
   Widget _buildCarryForwardCard() {
+    final card = _carryForwardCard();
+    return EaseSize(
+      count: card == null ? 0 : 1,
+      child: AnimatedSwitcher(
+        duration: KMotion.of(context, KMotion.quick),
+        switchOutCurve: KMotion.accelerate,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          children: [...previous, ?current],
+        ),
+        child: card ?? const SizedBox(key: ValueKey('carry-none'), width: double.infinity),
+      ),
+    );
+  }
+
+  Widget? _carryForwardCard() {
     final todayKey = dateKey(DateTime.now());
-    if (_carryDismissed && _carryDismissedFor == todayKey) return const SizedBox.shrink();
+    if (_carryDismissed && _carryDismissedFor == todayKey) return null;
     final st = _carryState();
-    if (st == null) return const SizedBox.shrink();
+    if (st == null) return null;
     final suggested = st.suggested.round();
     final applied = st.applied.round();
-    if (suggested == 0 && applied == 0) return const SizedBox.shrink();
+    if (suggested == 0 && applied == 0) return null;
 
     String signed(int v) => '${v > 0 ? '+' : '-'}${thousands(v.abs())}';
     final over = st.diff > 0;
@@ -1832,6 +1854,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     }
 
     return Padding(
+      key: ValueKey('carry $applied $suggested'),
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, 0),
       child: Container(
         padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.md, KSpacing.sm, KSpacing.md),
@@ -2064,6 +2087,7 @@ class FuelLabel extends StatelessWidget {
     this.footer,
     this.heroTag,
     this.sweepIn = true,
+    this.centreNote,
   });
 
   /// The Hero tag that carries a day's rings from the dashboard into the
@@ -2088,6 +2112,10 @@ class FuelLabel extends StatelessWidget {
   /// Sweep the rings up from empty on first show. Off where the rings
   /// arrive by Hero, already drawn.
   final bool sweepIn;
+
+  /// Replaces the line under the centre number for a moment ("Targets
+  /// met"); it morphs in and back.
+  final String? centreNote;
 
   @override
   Widget build(BuildContext context) {
@@ -2116,8 +2144,9 @@ class FuelLabel extends StatelessWidget {
       fontWeight: FontWeight.w600,
       letterSpacing: -2.0,
       height: 1.0,
-      color: calOver ? KColor.ember : KColor.textPrimary,
     );
+    final centreColor = calOver ? KColor.ember : KColor.textPrimary;
+    final centreLabel = centreNote ?? (!hasCal ? 'kcal eaten' : (calOver ? 'kcal over' : 'kcal left'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2163,15 +2192,24 @@ class FuelLabel extends StatelessWidget {
                           ConstrainedBox(
                             // Inside the inner ring.
                             constraints: const BoxConstraints(maxWidth: 150),
-                            child: KRollingNumber.int(
-                              hasCal ? calLeft : consumedCal,
-                              style: centre,
-                              alignment: Alignment.center,
+                            // Crossing the target turns the number ember
+                            // over a quick tween, not on one frame.
+                            child: TweenAnimationBuilder<Color?>(
+                              tween: ColorTween(end: centreColor),
+                              duration: KMotion.of(context, KMotion.quick),
+                              curve: KMotion.easeOut,
+                              builder: (context, color, _) => KRollingNumber.int(
+                                hasCal ? calLeft : consumedCal,
+                                style: centre.copyWith(color: color),
+                                alignment: Alignment.center,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            !hasCal ? 'kcal eaten' : (calOver ? 'kcal over' : 'kcal left'),
+                          // "kcal left" to "kcal over" morphs only the
+                          // letters that change.
+                          KTextMorph(
+                            centreLabel,
                             style: KText.caption.copyWith(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -2200,13 +2238,24 @@ class FuelLabel extends StatelessWidget {
                       of: hasPro ? '/ $tPro g' : 'g',
                     ),
                   ),
-                  if (calOver) ...[
-                    const SizedBox(height: KSpacing.md),
-                    Text(
-                      'No stress, tomorrow\'s a fresh page.',
-                      style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.secondary),
-                    ),
-                  ],
+                  // Going over grows the card for this line instead of
+                  // jumping; it fades in at quick.
+                  EaseSize(
+                    count: calOver ? 1 : 0,
+                    child: !calOver
+                        ? const SizedBox(width: double.infinity)
+                        : RowFadeIn(
+                            key: const ValueKey('over'),
+                            play: true,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: KSpacing.md),
+                              child: Text(
+                                'No stress, tomorrow\'s a fresh page.',
+                                style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.secondary),
+                              ),
+                            ),
+                          ),
+                  ),
                 ],
               ),
             ),
