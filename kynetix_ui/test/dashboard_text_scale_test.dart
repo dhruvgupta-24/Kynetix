@@ -8,15 +8,12 @@ import 'package:kynetix/models/nutrition_result.dart';
 import 'package:kynetix/models/quick_add_item.dart';
 import 'package:kynetix/screens/app_shell.dart';
 import 'package:kynetix/screens/dashboard_screen.dart';
-import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange;
 import 'package:kynetix/services/quick_add_service.dart';
 import 'package:kynetix/services/workout_service.dart';
 
 // The Nutrition tab at text size 2.0 on a narrow phone: real words wrap,
 // nothing is cut with an ellipsis or a fade, nothing is shrunk to fit,
 // and nothing overflows.
-
-NutrientRange _r(double v) => NutrientRange(min: v, max: v);
 
 MealEntry _meal(String text, double kcal, DateTime at) => MealEntry(
       rawInput: text,
