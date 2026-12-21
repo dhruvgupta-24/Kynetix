@@ -91,19 +91,21 @@ Future<MealPhotoOutcome?> openMealPhotoFlow(
       return MealPhotoOutcome(entry: entry);
 
     case _DoneKind.review:
-      final saved = await navigator.push<dynamic>(
-        kRiseRoute<dynamic>(
-          builder: (_) => AddMealScreen(
-            section: done.section ?? sec,
-            date: date,
-            initialResult: done.result,
-            photo: done.photo,
-          ),
-        ),
-      );
+      // The editor replaced the camera in place; wait for what it returns.
+      // The editor's own button already buzzed once on the save.
+      final saved = await (done.saved ??
+          navigator.push<dynamic>(
+            kRiseRoute<dynamic>(
+              builder: (_) => AddMealScreen(
+                section: done.section ?? sec,
+                date: date,
+                initialResult: done.result,
+                photo: done.photo,
+              ),
+            ),
+          ));
       if (saved is MealEntry) {
         onChanged?.call();
-        KHaptics.success();
         toaster.show(
           'Meal logged to ${saved.section.displayName}.',
           kind: KToastKind.success,
@@ -117,21 +119,35 @@ Future<MealPhotoOutcome?> openMealPhotoFlow(
       return MealPhotoOutcome(result: done.result, text: done.text, photo: done.photo);
 
     case _DoneKind.barcode:
-      if (!context.mounted) return null;
-      final scanned = await openBarcodeFlow(
-        context,
-        date: date,
-        section: sec,
-        mode: mode == MealPhotoMode.fill ? BarcodeFlowMode.fill : BarcodeFlowMode.log,
-      );
+      // The scanner replaced the camera in place; finish its flow here.
+      final pending = done.scanned;
+      final BarcodeFlowOutcome? scanned;
+      if (pending != null) {
+        scanned = await finishBarcodeFlow(
+          pending,
+          date: date,
+          navigator: navigator,
+          toaster: toaster,
+          accessible: accessible,
+        );
+      } else {
+        if (!context.mounted) return null;
+        scanned = await openBarcodeFlow(
+          context,
+          date: date,
+          section: sec,
+          mode: mode == MealPhotoMode.fill ? BarcodeFlowMode.fill : BarcodeFlowMode.log,
+        );
+      }
       if (scanned?.entry != null) onChanged?.call();
       return MealPhotoOutcome(entry: scanned?.entry, result: scanned?.result);
 
     case _DoneKind.describe:
       if (mode == MealPhotoMode.fill) return null;
-      final saved = await navigator.push<dynamic>(
-        kRiseRoute<dynamic>(builder: (_) => AddMealScreen(section: sec, date: date)),
-      );
+      final saved = await (done.saved ??
+          navigator.push<dynamic>(
+            kRiseRoute<dynamic>(builder: (_) => AddMealScreen(section: sec, date: date)),
+          ));
       if (saved is MealEntry) {
         onChanged?.call();
         return MealPhotoOutcome(entry: saved);
@@ -143,13 +159,28 @@ Future<MealPhotoOutcome?> openMealPhotoFlow(
 enum _DoneKind { logged, review, fill, barcode, describe }
 
 class _CameraDone {
-  const _CameraDone(this.kind, {this.entry, this.result, this.text, this.photo, this.section});
+  const _CameraDone(
+    this.kind, {
+    this.entry,
+    this.result,
+    this.text,
+    this.photo,
+    this.section,
+    this.saved,
+    this.scanned,
+  });
   final _DoneKind kind;
   final MealSection? section;
   final MealEntry? entry;
   final NutritionResult? result;
   final String? text;
   final Uint8List? photo;
+
+  /// Review / describe handed over in place: what the editor returns.
+  final Future<dynamic>? saved;
+
+  /// Barcode handed over in place: what the scanner returns.
+  final Future<BarcodeFlowOutcome?>? scanned;
 }
 
 /// Where the screen is in its flow.
@@ -370,8 +401,8 @@ class _MealCameraScreenState extends State<MealCameraScreen>
     }
   }
 
+  /// Opens the system picker: a way in, so no haptic of its own.
   Future<void> _pickFromGallery() async {
-    KHaptics.select();
     Uint8List? bytes;
     final override = MealCameraScreen.debugPickPhoto;
     try {
@@ -431,7 +462,8 @@ class _MealCameraScreenState extends State<MealCameraScreen>
         _stage = _Stage.result;
       });
       _syncSpin();
-      KHaptics.success();
+      // No buzz for the answer landing: the flow keeps its two, the shutter
+      // and the log (or a reject if the read fails).
       if (KMotion.reduced(context)) {
         _settle.value = 1;
       } else {
@@ -488,8 +520,9 @@ class _MealCameraScreenState extends State<MealCameraScreen>
     }
   }
 
+  /// Back to the live camera. Silent itself: the Retake action that calls
+  /// it gives its own tick, and the back and close buttons are navigation.
   Future<void> _retake() async {
-    KHaptics.select();
     _readToken++;
     setState(() {
       _photo = null;
@@ -522,8 +555,8 @@ class _MealCameraScreenState extends State<MealCameraScreen>
   }
 
   /// The meal is guessed from the clock; a late lunch at 4 pm is still lunch.
+  /// Opening the picker is silent; the pick itself ticks once.
   Future<void> _pickSection() async {
-    KHaptics.select();
     final picked = await showKSheet<MealSection>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -562,7 +595,7 @@ class _MealCameraScreenState extends State<MealCameraScreen>
       date: widget.date,
       section: _section,
     );
-    KHaptics.success();
+    // The Log button already fired the commit on this same frame.
     Navigator.of(context).pop(_CameraDone(_DoneKind.logged, entry: entry));
   }
 
@@ -570,12 +603,53 @@ class _MealCameraScreenState extends State<MealCameraScreen>
     final result = _result;
     final reading = _reading;
     if (result == null || reading == null) return;
-    KHaptics.select();
-    Navigator.of(context).pop(
-      widget.mode == MealPhotoMode.fill
-          ? _CameraDone(_DoneKind.fill, result: result, text: reading.mealText, photo: _photo)
-          : _CameraDone(_DoneKind.review, result: result, text: reading.mealText, photo: _photo, section: _section),
+    if (widget.mode == MealPhotoMode.fill) {
+      Navigator.of(context).pop(_CameraDone(_DoneKind.fill, result: result, text: reading.mealText, photo: _photo));
+      return;
+    }
+    _handOver(
+      kRiseRoute<dynamic>(
+        builder: (_) => AddMealScreen(
+          section: _section,
+          date: widget.date,
+          initialResult: result,
+          photo: _photo,
+        ),
+      ),
+      (saved) => _CameraDone(_DoneKind.review, section: _section, saved: saved),
     );
+  }
+
+  /// Type the meal instead: the editor replaces the camera.
+  void _describe() {
+    _handOver(
+      kRiseRoute<dynamic>(builder: (_) => AddMealScreen(section: _section, date: widget.date)),
+      (saved) => _CameraDone(_DoneKind.describe, saved: saved),
+    );
+  }
+
+  /// Scan a pack instead: the scanner replaces the camera.
+  void _openScanner() {
+    final scanner = barcodeScannerRoute(
+      date: widget.date,
+      section: _section,
+      mode: widget.mode == MealPhotoMode.fill ? BarcodeFlowMode.fill : BarcodeFlowMode.log,
+    );
+    unawaited(Navigator.of(context).pushReplacement<BarcodeFlowOutcome, _CameraDone>(
+      scanner,
+      result: _CameraDone(_DoneKind.barcode, scanned: scanner.popped),
+    ));
+  }
+
+  /// The next screen rises over the camera, which closes under it once it
+  /// has landed, so the page behind never flashes between the two. The flow
+  /// that opened the camera gets [done] at once and waits on the new
+  /// screen's result from there.
+  void _handOver(Route<dynamic> next, _CameraDone Function(Future<dynamic> saved) done) {
+    unawaited(Navigator.of(context).pushReplacement<dynamic, _CameraDone>(
+      next,
+      result: done(next.popped),
+    ));
   }
 
   /// Foods Kyno flagged as unsure, by the name the pipeline used.
@@ -608,104 +682,55 @@ class _MealCameraScreenState extends State<MealCameraScreen>
             builder: (context, constraints) {
               final size = constraints.biggest;
               final pad = MediaQuery.paddingOf(context);
-              return AnimatedBuilder(
-                animation: _settle,
-                builder: (context, _) {
-                  final plate = _PlateGeometry.of(size, pad, _settle.value);
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _placedSurface(size, pad),
-                      if (_stage != _Stage.noCamera)
-                        IgnorePointer(
-                          child: _PlateGuide(
-                            plate: plate,
-                            stage: _stage,
-                            spin: _spin,
-                          ),
-                        ),
-                      if (_focusAt != null && _stage == _Stage.live)
-                        _FocusRing(key: ValueKey(_focusTick), at: _focusAt!),
-                      if (_stage == _Stage.noCamera)
-                        _NoCamera(
-                          denied: _cameraDenied,
-                          onOpenSettings: () async {
-                            final toaster = KToaster.of(context);
-                            final ok = await BarcodeAppSettings.open();
-                            if (!ok) toaster.show(BarcodeAppSettings.manualPath);
-                          },
-                          onGallery: _pickFromGallery,
-                          onDescribe: () => Navigator.of(context).pop(const _CameraDone(_DoneKind.describe)),
-                          fill: widget.mode == MealPhotoMode.fill,
-                        ),
-                      if (_stage == _Stage.live || _stage == _Stage.starting)
-                        Positioned(
-                          left: KSpacing.p,
-                          right: KSpacing.p,
-                          top: plate.center.dy + plate.radius + KSpacing.xl,
-                          child: _Hint(starting: _stage == _Stage.starting),
-                        ),
-                      if (_stage == _Stage.live || _stage == _Stage.starting)
-                        _ShutterBar(
-                          canShoot: _stage == _Stage.live,
-                          onShoot: _shoot,
-                          onGallery: _pickFromGallery,
-                          onBarcode: () {
-                            KHaptics.select();
-                            Navigator.of(context).pop(const _CameraDone(_DoneKind.barcode));
-                          },
-                        ),
-                      if (_stage == _Stage.reading || _stage == _Stage.pricing)
-                        Positioned(
-                          left: KSpacing.p,
-                          right: KSpacing.p,
-                          top: plate.center.dy + plate.radius + KSpacing.xl,
-                          child: _ReadingStatus(pricing: _stage == _Stage.pricing, found: _reading?.foods.length),
-                        ),
-                      if (_stage == _Stage.result && _result != null)
-                        _ResultPanel(
-                          result: _result!,
-                          title: _reading?.title,
-                          unsure: _unsure,
-                          reveal: _settle,
-                          fill: widget.mode == MealPhotoMode.fill,
-                          section: _section,
-                          onSection: _pickSection,
-                          onLog: _log,
-                          onReview: _review,
-                          onRetake: _retake,
-                          onNote: _addNote,
-                        ),
-                      if (_stage == _Stage.failed && _failure != null)
-                        _FailedPanel(
-                          failure: _failure!,
-                          onRetake: _retake,
-                          onTryAgain: () => _read(_photo!, note: _note),
-                          onNote: _addNote,
-                          onDescribe: widget.mode == MealPhotoMode.fill
-                              ? null
-                              : () => Navigator.of(context).pop(const _CameraDone(_DoneKind.describe)),
-                        ),
-                      _TopBar(
-                        section: _section,
-                        fill: widget.mode == MealPhotoMode.fill,
-                        showTorch: _camera != null && _stage == _Stage.live,
-                        torch: _torch,
-                        onTorch: _toggleTorch,
-                        onClose: () {
-                          if (_photo != null) {
-                            unawaited(_retake());
-                          } else {
-                            Navigator.of(context).maybePop();
-                          }
-                        },
-                        closeIsBack: _photo != null,
-                        // The result panel carries the meal pill; no second label.
-                        showSection: _stage != _Stage.result,
+              // Where the plate sits before a result lifts it. Only the
+              // photo's lift and the plate guide follow the settle, frame by
+              // frame; nothing else here rebuilds while it runs.
+              final rest = _PlateGeometry.of(size, pad, 0);
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  _placedSurface(size, pad, rest),
+                  if (_stage != _Stage.noCamera)
+                    IgnorePointer(
+                      child: _PlateGuide(
+                        pad: pad,
+                        settle: _settle,
+                        stage: _stage,
+                        spin: _spin,
                       ),
-                    ],
-                  );
-                },
+                    ),
+                  if (_focusAt != null && _stage == _Stage.live)
+                    _FocusRing(key: ValueKey(_focusTick), at: _focusAt!),
+                  // Each step's controls cross-fade as one piece when the
+                  // step changes.
+                  AnimatedSwitcher(
+                    duration: KMotion.of(context, KMotion.quick),
+                    switchInCurve: KMotion.easeOut,
+                    switchOutCurve: KMotion.accelerate,
+                    layoutBuilder: _chromeLayout,
+                    child: KeyedSubtree(
+                      key: ValueKey(_chromeStep),
+                      child: Stack(fit: StackFit.expand, children: _chrome(rest)),
+                    ),
+                  ),
+                  _TopBar(
+                    section: _section,
+                    fill: widget.mode == MealPhotoMode.fill,
+                    showTorch: _camera != null && _stage == _Stage.live,
+                    torch: _torch,
+                    onTorch: _toggleTorch,
+                    onClose: () {
+                      if (_photo != null) {
+                        unawaited(_retake());
+                      } else {
+                        Navigator.of(context).maybePop();
+                      }
+                    },
+                    closeIsBack: _photo != null,
+                    // The result panel carries the meal pill; no second label.
+                    showSection: _stage != _Stage.result,
+                  ),
+                ],
               );
             },
           ),
@@ -714,17 +739,117 @@ class _MealCameraScreenState extends State<MealCameraScreen>
     );
   }
 
+  /// Which set of controls a stage shows. Starting and live share the
+  /// shutter bar and reading and pricing share the status line, so only a
+  /// real change of step cross-fades.
+  String get _chromeStep => switch (_stage) {
+        _Stage.noCamera => 'no-camera',
+        _Stage.starting || _Stage.live => 'live',
+        _Stage.reading || _Stage.pricing => 'reading',
+        _Stage.result => 'result',
+        _Stage.failed => 'failed',
+      };
+
+  /// The step on its way out no longer takes taps. Each child keeps its key
+  /// on the wrapper, so turning current into previous never remounts it.
+  static Widget _chromeLayout(Widget? current, List<Widget> previous) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final p in previous) IgnorePointer(key: p.key, child: p),
+          if (current != null) IgnorePointer(key: current.key, ignoring: false, child: current),
+        ],
+      );
+
+  /// The controls for the current step, laid out around the resting plate.
+  List<Widget> _chrome(_PlateGeometry rest) {
+    final under = rest.center.dy + rest.radius + KSpacing.xl;
+    final fill = widget.mode == MealPhotoMode.fill;
+    switch (_stage) {
+      case _Stage.noCamera:
+        return [
+          _NoCamera(
+            denied: _cameraDenied,
+            onOpenSettings: () async {
+              final toaster = KToaster.of(context);
+              final ok = await BarcodeAppSettings.open();
+              if (!ok) toaster.show(BarcodeAppSettings.manualPath);
+            },
+            onGallery: _pickFromGallery,
+            onDescribe: _describe,
+            fill: fill,
+          ),
+        ];
+      case _Stage.starting || _Stage.live:
+        return [
+          Positioned(
+            left: KSpacing.p,
+            right: KSpacing.p,
+            top: under,
+            child: _Hint(starting: _stage == _Stage.starting),
+          ),
+          _ShutterBar(
+            canShoot: _stage == _Stage.live,
+            onShoot: _shoot,
+            onGallery: _pickFromGallery,
+            onBarcode: _openScanner,
+          ),
+        ];
+      case _Stage.reading || _Stage.pricing:
+        return [
+          Positioned(
+            left: KSpacing.p,
+            right: KSpacing.p,
+            top: under,
+            child: _ReadingStatus(pricing: _stage == _Stage.pricing, found: _reading?.foods.length),
+          ),
+        ];
+      case _Stage.result:
+        return [
+          if (_result != null)
+            _ResultPanel(
+              result: _result!,
+              title: _reading?.title,
+              unsure: _unsure,
+              reveal: _settle,
+              fill: fill,
+              section: _section,
+              onSection: _pickSection,
+              onLog: _log,
+              onReview: _review,
+              onRetake: _retake,
+              onNote: _addNote,
+            ),
+        ];
+      case _Stage.failed:
+        return [
+          if (_failure != null)
+            _FailedPanel(
+              failure: _failure!,
+              onRetake: _retake,
+              onTryAgain: () => _read(_photo!, note: _note),
+              onNote: _addNote,
+              onDescribe: fill ? null : _describe,
+            ),
+        ];
+    }
+  }
+
   /// The surface, with a frozen photo riding along with the plate circle as
-  /// it lifts and shrinks for the result: what was inside the circle stays
-  /// inside it.
-  Widget _placedSurface(Size size, EdgeInsets pad) {
+  /// it lifts for the result: what was inside the circle stays inside it.
+  /// The surface is built once; only its offset follows the settle.
+  Widget _placedSurface(Size size, EdgeInsets pad, _PlateGeometry rest) {
     final surface = _surface(size);
-    if (_photo == null || _settle.value == 0) return surface;
-    final from = _PlateGeometry.of(size, pad, 0);
-    final to = _PlateGeometry.of(size, pad, _settle.value);
-    // A pure lift (no shrink), so the photo still fills the screen: the
-    // plate's centre stays in the circle, seen a little closer.
-    return Transform.translate(offset: to.center - from.center, child: surface);
+    if (_photo == null) return surface;
+    return AnimatedBuilder(
+      animation: _settle,
+      child: surface,
+      builder: (context, surface) {
+        // A pure lift (no shrink), so the photo still fills the screen: the
+        // plate's centre stays in the circle, seen a little closer.
+        final lift = _PlateGeometry.of(size, pad, _settle.value).center - rest.center;
+        return Transform.translate(offset: lift, child: surface);
+      },
+    );
   }
 
   /// The camera feed, or the frozen photo once one is taken.
@@ -800,10 +925,16 @@ class _PlateGeometry {
 /// A dark scrim with a round window for the plate, a bezel of fine ticks
 /// (the same dial language as the fuel rings), and while Kyno reads, an
 /// ember arc walking the rim. On the result the arc closes into a full ring.
+///
+/// Two layers, each behind its own RepaintBoundary: the frame (scrim, rim,
+/// ticks) repaints only while the plate moves, and the arc alone repaints
+/// while it walks. Both read the settle at paint time, so no widget
+/// rebuilds per frame; paints and tick directions are built once.
 class _PlateGuide extends StatelessWidget {
-  const _PlateGuide({required this.plate, required this.stage, required this.spin});
+  const _PlateGuide({required this.pad, required this.settle, required this.stage, required this.spin});
 
-  final _PlateGeometry plate;
+  final EdgeInsets pad;
+  final Animation<double> settle;
   final _Stage stage;
   final Animation<double> spin;
 
@@ -811,115 +942,147 @@ class _PlateGuide extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = _Cam.p;
     final reading = stage == _Stage.reading || stage == _Stage.pricing;
+    final done = stage == _Stage.result;
     final ambient = KMotion.ambientAllowed(context);
     return ExcludeSemantics(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          size: Size.infinite,
-          painter: _PlatePainter(
-            center: plate.center,
-            radius: plate.radius,
-            scrim: p.bg.withValues(alpha: stage == _Stage.result ? 0.74 : (reading ? 0.66 : 0.62)),
-            tick: p.fg.withValues(alpha: 0.42),
-            rim: p.fg.withValues(alpha: 0.26),
-            arc: p.ember,
-            done: stage == _Stage.result,
-            spin: reading && ambient ? spin : null,
-            still: reading && !ambient,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: CustomPaint(
+              painter: _PlateFramePainter(
+                pad: pad,
+                settle: settle,
+                scrim: p.bg.withValues(alpha: done ? 0.74 : (reading ? 0.66 : 0.62)),
+                tick: p.fg.withValues(alpha: 0.42),
+                rim: p.fg.withValues(alpha: 0.26),
+              ),
+            ),
           ),
-        ),
+          if (reading || done)
+            RepaintBoundary(
+              child: CustomPaint(
+                painter: _PlateArcPainter(
+                  pad: pad,
+                  settle: settle,
+                  color: p.ember,
+                  done: done,
+                  spin: reading && ambient ? spin : null,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _PlatePainter extends CustomPainter {
-  _PlatePainter({
-    required this.center,
-    required this.radius,
+/// The scrim with the plate cut out, the rim hairline and the bezel ticks.
+class _PlateFramePainter extends CustomPainter {
+  _PlateFramePainter({
+    required this.pad,
+    required this.settle,
     required this.scrim,
     required this.tick,
     required this.rim,
-    required this.arc,
-    required this.done,
-    required this.spin,
-    required this.still,
-  }) : super(repaint: spin);
+  })  : _scrimPaint = Paint()..color = scrim,
+        _rimPaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = rim,
+        _tickPaint = Paint()
+          ..strokeCap = StrokeCap.round
+          ..color = tick,
+        super(repaint: settle);
 
-  final Offset center;
-  final double radius;
-  final Color scrim, tick, rim, arc;
-  final bool done;
-  final Animation<double>? spin;
+  final EdgeInsets pad;
+  final Animation<double> settle;
+  final Color scrim, tick, rim;
+  final Paint _scrimPaint, _rimPaint, _tickPaint;
 
-  /// Reading under reduced motion: a still quarter arc says "working".
-  final bool still;
+  /// Unit directions of the 60 bezel ticks, clockwise from 12 o'clock.
+  static final List<Offset> _dirs = [
+    for (var i = 0; i < 60; i++)
+      Offset(math.cos(i / 60 * math.pi * 2 - math.pi / 2), math.sin(i / 60 * math.pi * 2 - math.pi / 2)),
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Scrim with the plate cut out.
-    final hole = Path()..addOval(Rect.fromCircle(center: center, radius: radius));
+    final plate = _PlateGeometry.of(size, pad, settle.value);
+    final c = plate.center, r = plate.radius;
+    // Scrim with the plate cut out: an even-odd fill, no path boolean.
     canvas.drawPath(
-      Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), hole),
-      Paint()..color = scrim,
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(Offset.zero & size)
+        ..addOval(Rect.fromCircle(center: c, radius: r)),
+      _scrimPaint,
     );
-
-    // Rim hairline.
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = rim,
-    );
-
+    canvas.drawCircle(c, r, _rimPaint);
     // Bezel ticks just outside the rim: 60 fine, every 15th long.
-    final t = Paint()
-      ..strokeCap = StrokeCap.round
-      ..color = tick;
     for (var i = 0; i < 60; i++) {
-      final a = i / 60 * math.pi * 2 - math.pi / 2;
       final major = i % 15 == 0;
-      final r0 = radius + 7;
-      final r1 = radius + (major ? 17 : 11);
-      t.strokeWidth = major ? 2 : 1;
-      canvas.drawLine(
-        center + Offset(math.cos(a), math.sin(a)) * r0,
-        center + Offset(math.cos(a), math.sin(a)) * r1,
-        t,
-      );
-    }
-
-    final ring = Rect.fromCircle(center: center, radius: radius);
-    final a = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round
-      ..color = arc;
-    if (done) {
-      canvas.drawArc(ring, -math.pi / 2, math.pi * 2, false, a);
-    } else if (spin != null) {
-      final v = spin!.value;
-      // The arc breathes as it walks: 40 to 110 degrees long.
-      final sweep = (40 + 70 * (0.5 - 0.5 * math.cos(v * math.pi * 2))) / 180 * math.pi;
-      canvas.drawArc(ring, v * math.pi * 2 - math.pi / 2, sweep, false, a);
-    } else if (still) {
-      canvas.drawArc(ring, -math.pi / 2, math.pi / 2, false, a);
+      _tickPaint.strokeWidth = major ? 2 : 1;
+      canvas.drawLine(c + _dirs[i] * (r + 7), c + _dirs[i] * (r + (major ? 17 : 11)), _tickPaint);
     }
   }
 
   @override
-  bool shouldRepaint(_PlatePainter old) =>
-      old.center != center ||
-      old.radius != radius ||
+  bool shouldRepaint(_PlateFramePainter old) =>
+      old.pad != pad ||
+      old.settle != settle ||
       old.scrim != scrim ||
       old.tick != tick ||
-      old.rim != rim ||
-      old.arc != arc ||
+      old.rim != rim;
+}
+
+/// The ember arc on the rim: walking while Kyno reads (still under reduced
+/// motion, where a quarter arc says "working"), a full ring on the result.
+class _PlateArcPainter extends CustomPainter {
+  _PlateArcPainter({
+    required this.pad,
+    required this.settle,
+    required this.color,
+    required this.done,
+    required this.spin,
+  })  : _paint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round
+          ..color = color,
+        super(repaint: spin == null ? settle : Listenable.merge([settle, spin]));
+
+  final EdgeInsets pad;
+  final Animation<double> settle;
+  final Color color;
+  final bool done;
+  final Animation<double>? spin;
+  final Paint _paint;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final plate = _PlateGeometry.of(size, pad, settle.value);
+    final ring = Rect.fromCircle(center: plate.center, radius: plate.radius);
+    final s = spin;
+    if (done) {
+      canvas.drawArc(ring, -math.pi / 2, math.pi * 2, false, _paint);
+    } else if (s != null) {
+      final v = s.value;
+      // The arc breathes as it walks: 40 to 110 degrees long.
+      final sweep = (40 + 70 * (0.5 - 0.5 * math.cos(v * math.pi * 2))) / 180 * math.pi;
+      canvas.drawArc(ring, v * math.pi * 2 - math.pi / 2, sweep, false, _paint);
+    } else {
+      canvas.drawArc(ring, -math.pi / 2, math.pi / 2, false, _paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlateArcPainter old) =>
+      old.pad != pad ||
+      old.settle != settle ||
+      old.color != color ||
       old.done != done ||
-      old.spin != spin ||
-      old.still != still;
+      old.spin != spin;
 }
 
 // ─── Pieces ───────────────────────────────────────────────────────────────────
@@ -1084,6 +1247,8 @@ class _ShutterBar extends StatelessWidget {
     Widget side(IconData icon, String label, VoidCallback onTap) => Semantics(
           button: true,
           label: label,
+          // excludeSemantics drops the Pressable's own tap: re-expose it.
+          onTap: onTap,
           excludeSemantics: true,
           child: Pressable(
             onTap: onTap,
@@ -1454,8 +1619,10 @@ class _ResultPanel extends StatelessWidget {
                 final item = items[i];
                 final check = unsure.contains(item.name.toLowerCase());
                 return KReveal(
-                  index: i.clamp(0, 6),
-                  rise: 6,
+                  index: i,
+                  maxIndex: 5,
+                  rise: 12,
+                  duration: KMotion.standard,
                   child: _FoodRow(
                     name: _sentence(item.name),
                     amount: _amount(item),
@@ -1550,6 +1717,8 @@ class _SectionPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Logs to ${section.displayName}. Change meal',
+      // excludeSemantics drops the Pressable's own tap: re-expose it.
+      onTap: onTap,
       excludeSemantics: true,
       child: Pressable(
         onTap: onTap,
@@ -1828,13 +1997,10 @@ class _CamButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = _Cam.p;
     final fg = filled ? p.onInk : p.textPrimary;
+    // A way to another step (Settings, the gallery, the editor), not a
+    // commit: no haptic of its own.
     return Pressable(
-      onTap: onTap == null
-          ? null
-          : () {
-              KHaptics.commit();
-              onTap!();
-            },
+      onTap: onTap,
       semanticLabel: label,
       borderRadius: KRadius.pill,
       child: Container(
