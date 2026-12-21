@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -161,6 +163,35 @@ void main() {
       expect(find.text('Skip'), findsOneWidget, reason: 'the rest is up in the same frame as the set');
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('Saves', () {
+    testWidgets('a dial change writes only the small recovery copy, not the workout store', (tester) async {
+      await pumpSession(tester, const [
+        Exercise(id: 'dial_deck', name: 'Pec Deck', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 3),
+      ], name: 'Dial saves');
+      final writes = <String>[];
+      WorkoutService.debugWriteOverride = (key, json) async => writes.add(key);
+
+      await tester.tap(find.text('+2.5'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(writes, isEmpty, reason: 'no set, note or exercise changed, so the store is not rewritten');
+      final prefs = await SharedPreferences.getInstance();
+      final recovery = jsonDecode(prefs.getString(WorkoutService.instance.recoveryPrefKey)!) as Map<String, dynamic>;
+      expect((recovery['weightSelections'] as Map).containsKey('dial_deck'), isTrue);
+    });
+
+    testWidgets('session notes still reach the draft', (tester) async {
+      await pumpSession(tester, const [
+        Exercise(id: 'notes_deck', name: 'Pec Deck', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 3),
+      ], name: 'Note saves');
+      await tester.enterText(find.widgetWithText(TextField, 'Energy, niggles, rest, anything worth remembering'), 'Shoulder felt tight');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(WorkoutService.instance.draftSession?.notes, 'Shoulder felt tight');
     });
   });
 }

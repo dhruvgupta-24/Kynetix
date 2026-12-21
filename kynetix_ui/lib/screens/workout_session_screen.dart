@@ -549,11 +549,20 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   Timer? _debounceTimer;
 
-  void _queueRecoverySave() {
+  /// A note changed since the last draft write (dial and scroll changes only
+  /// touch the recovery copy).
+  bool _draftDirty = false;
+
+  /// Debounced save. Dial detents, scroll stops and page changes write only
+  /// the small recovery copy; [draft] (notes) also writes the draft. Sets and
+  /// the exercise list call [_saveRecoveryState] directly.
+  void _queueRecoverySave({bool draft = false}) {
+    if (draft) _draftDirty = true;
     _debounceTimer?.cancel();
     if (_finished) return;
     _debounceTimer = Timer(const Duration(milliseconds: 500), () {
-      _saveRecoveryState();
+      _debounceTimer = null;
+      _saveRecoveryState(draft: _draftDirty);
     });
   }
 
@@ -647,8 +656,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   // ── Recovery Persistence ─────────────────────────────────────────────────
 
-  Future<void> _saveRecoveryState() async {
+  /// Writes the recovery copy (dials, notes, scroll, page) and, with
+  /// [draft], the draft session too (sets, notes, exercise list). [announce]
+  /// tells the rest of the app the draft changed (on leaving the screen).
+  Future<void> _saveRecoveryState({bool draft = true, bool announce = false}) async {
     if (_finished) return;
+    if (draft) _draftDirty = false;
     final prefs = await SharedPreferences.getInstance();
     if (_finished) return;
     final recoveryData = <String, dynamic>{
@@ -674,7 +687,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       'distanceSelections': _distanceSelections,
     };
     await prefs.setString(WorkoutService.instance.recoveryPrefKey, jsonEncode(recoveryData));
-    _saveDraftSessionState();
+    if (draft) _saveDraftSessionState(announce: announce);
   }
 
   Future<void> _restoreState() async {
@@ -821,7 +834,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     }
   }
 
-  void _saveDraftSessionState() {
+  void _saveDraftSessionState({bool announce = false}) {
     if (_isSaving || _isDiscarding || _finished) return;
     final entries = _sessionExercises
         .map((ex) => ExerciseEntry(
@@ -848,7 +861,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       notes: _sessionNotes,
       lastExerciseIndex: _selectedIndex,
     );
-    _service.saveDraftSession(draft, startedAt: _startTime);
+    _service.saveDraftSession(draft, startedAt: _startTime, announce: announce);
   }
 
   // ── Execution Handling Operations ────────────────────────────────────────
@@ -1857,7 +1870,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     } else if (result == 'save') {
       _cancelRestTimer();
       WakelockService.instance.disable();
-      _saveRecoveryState();
+      _debounceTimer?.cancel();
+      // Mid-workout draft writes stay quiet; leaving hands the draft back so
+      // the Train tab's card shows what was done.
+      _saveRecoveryState(announce: true);
       Navigator.of(context).pop();
     }
   }
@@ -2079,8 +2095,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               isWideLayout: isWide,
                               initialNotes: _exerciseNotes[ex.id] ?? '',
                               onNotesChange: (notes) {
+                                if (_exerciseNotes[ex.id] == notes) return;
                                 _exerciseNotes[ex.id] = notes;
-                                _queueRecoverySave();
+                                _queueRecoverySave(draft: true);
                               },
                               dockHeight: keyboardUp ? 0.0 : _dockHeight,
                               sessionNotes: _sessionNotes,
@@ -2089,7 +2106,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                                 // keystroke needs no rebuild of the session.
                                 if (_sessionNotes == notes) return;
                                 _sessionNotes = notes;
-                                _queueRecoverySave();
+                                _queueRecoverySave(draft: true);
                               },
                               initialScrollOffset: _scrollOffsets[ex.id] ?? 0.0,
                               onScrollOffsetChange: (offset) {

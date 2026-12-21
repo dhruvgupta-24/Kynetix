@@ -1892,18 +1892,30 @@ class WorkoutService extends ChangeNotifier {
     await _dropDuplicateSessions();
   }
 
+  /// Bumped on every draft write. See [draftListenable].
+  final ValueNotifier<int> _draftRevision = ValueNotifier<int>(0);
+
+  /// Fires on every draft write, and whenever the service itself notifies.
+  /// Service listeners hear a draft only when it starts, ends, or is handed
+  /// back with `announce` (the session screen does that on leaving), so a set
+  /// logged mid-workout no longer rebuilds every screen that reads history.
+  late final Listenable draftListenable = Listenable.merge([this, _draftRevision]);
+
   Future<void> saveDraftSession(
     WorkoutSession session, {
     DateTime? startedAt,
+    bool announce = false,
   }) async {
     // A late write (app closed on the summary screen) must not bring a
     // finished workout back as something to resume.
     if (_isAlreadySaved(session)) return;
+    final starting = _draftSession?.id != session.id;
     _draftSession = session;
     // Only set startedAt on first save (crash recovery: preserve original start time).
     _draftStartedAt ??= startedAt ?? DateTime.now();
+    _draftRevision.value++;
     await _persist();
-    notifyListeners();
+    if (starting || announce) notifyListeners();
   }
 
   Future<void> clearDraftSession() async {
@@ -2240,18 +2252,36 @@ class WorkoutService extends ChangeNotifier {
 
   // ── Persistence ──────────────────────────────────────────────────────────
 
-  String _encodeState() => jsonEncode({
-        'setupDone': _setupDone,
-        'split': split.toJson(),
-        'splitUpdatedAt': _splitUpdatedAt.toIso8601String(),
-        'sessions': _sessions.map((s) => s.toJson()).toList(),
-        'customExercises': _customExercises.map((e) => e.toJson()).toList(),
-        if (_draftSession != null) 'draftSession': _draftSession!.toJson(),
-        if (_draftStartedAt != null)
-          'draftStartedAt': _draftStartedAt!.toIso8601String(),
-        'additionAcceptedCounts': _additionAcceptedCounts,
-        'additionIgnoredCounts': _additionIgnoredCounts,
-      });
+  /// Each stored session's JSON, encoded once. A stored session is never
+  /// changed in place (saving again replaces the object), so its text can be
+  /// reused: a draft write (every logged set) encodes the draft and the small
+  /// fields, not up to [_maxSessions] sessions on the UI thread.
+  final Expando<String> _sessionJson = Expando<String>('sessionJson');
+
+  String _encodedSession(WorkoutSession s) => _sessionJson[s] ??= jsonEncode(s.toJson());
+
+  String _encodeState() {
+    final head = jsonEncode({
+      'setupDone': _setupDone,
+      'split': split.toJson(),
+      'splitUpdatedAt': _splitUpdatedAt.toIso8601String(),
+      'customExercises': _customExercises.map((e) => e.toJson()).toList(),
+      if (_draftSession != null) 'draftSession': _draftSession!.toJson(),
+      if (_draftStartedAt != null)
+        'draftStartedAt': _draftStartedAt!.toIso8601String(),
+      'additionAcceptedCounts': _additionAcceptedCounts,
+      'additionIgnoredCounts': _additionIgnoredCounts,
+    });
+    // `head` is a non-empty JSON object: splice the cached session texts in
+    // as its last member, "sessions".
+    final out = StringBuffer(head.substring(0, head.length - 1))..write(',"sessions":[');
+    for (var i = 0; i < _sessions.length; i++) {
+      if (i > 0) out.write(',');
+      out.write(_encodedSession(_sessions[i]));
+    }
+    out.write(']}');
+    return out.toString();
+  }
 
   /// Freezes the queued write's payload now (before the in-memory state is
   /// flushed), so it still saves this user's data under this user's key.
