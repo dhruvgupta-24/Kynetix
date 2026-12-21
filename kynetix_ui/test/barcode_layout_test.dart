@@ -35,7 +35,7 @@ BarcodeProduct longProduct() => const BarcodeProduct(
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
-    await Supabase.initialize(url: 'https://mock.supabase.co', anonKey: 'mock-anon-key');
+    await Supabase.initialize(url: 'https://mock.supabase.co', publishableKey: 'mock-anon-key');
   });
 
   setUp(() => BarcodeScannerScreen.debugCameraEnabled = false);

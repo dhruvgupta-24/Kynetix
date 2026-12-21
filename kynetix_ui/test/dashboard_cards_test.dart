@@ -28,7 +28,7 @@ MealEntry _meal(double kcal, DateTime at, {double protein = 30}) => MealEntry(
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
-    await Supabase.initialize(url: 'https://mock.supabase.co', anonKey: 'mock-anon-key');
+    await Supabase.initialize(url: 'https://mock.supabase.co', publishableKey: 'mock-anon-key');
     await WorkoutService.instance.init();
   });
 

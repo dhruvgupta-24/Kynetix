@@ -50,7 +50,7 @@ MealEntry _meal(String name, double kcal, DateTime at) {
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
-    await Supabase.initialize(url: 'https://mock.supabase.co', anonKey: 'mock-anon-key');
+    await Supabase.initialize(url: 'https://mock.supabase.co', publishableKey: 'mock-anon-key');
     await WorkoutService.instance.init();
   });
 

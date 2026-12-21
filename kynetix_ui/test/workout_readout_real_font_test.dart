@@ -26,7 +26,7 @@ Future<void> _loadFamily(String family, List<String> files) async {
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
-    await Supabase.initialize(url: 'https://mock.supabase.co', anonKey: 'mock-anon-key');
+    await Supabase.initialize(url: 'https://mock.supabase.co', publishableKey: 'mock-anon-key');
     await WorkoutService.instance.init();
     await _loadFamily('Inter', [for (final w in [400, 500, 600, 700]) 'assets/fonts/inter/Inter-$w.ttf']);
     await _loadFamily('InterTight', [for (final w in [400, 500, 600, 700]) 'assets/fonts/inter_tight/InterTight-$w.ttf']);

@@ -444,7 +444,7 @@ void main() {
       try {
         await Supabase.initialize(
           url: 'https://mock.supabase.co',
-          anonKey: 'mock-anon-key',
+          publishableKey: 'mock-anon-key',
         );
       } catch (_) {}
     });

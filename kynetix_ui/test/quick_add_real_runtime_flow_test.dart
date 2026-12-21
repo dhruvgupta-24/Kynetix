@@ -16,7 +16,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'https://xyz.supabase.co',
-      anonKey: 'anon-key-1234',
+      publishableKey: 'anon-key-1234',
     );
   });
 

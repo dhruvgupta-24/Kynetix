@@ -12,7 +12,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'https://mock.supabase.co',
-      anonKey: 'mock-anon-key',
+      publishableKey: 'mock-anon-key',
     );
   });
 

@@ -25,7 +25,7 @@ void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     // Signed-out mock client: sync-back uploads no-op (no current user).
-    await Supabase.initialize(url: 'https://mock.supabase.co', anonKey: 'mock-anon-key');
+    await Supabase.initialize(url: 'https://mock.supabase.co', publishableKey: 'mock-anon-key');
   });
 
   setUp(() async {

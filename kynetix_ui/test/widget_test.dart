@@ -12,7 +12,7 @@ void main() {
     // Initialize mock Supabase client to avoid uninitialized instance assertions in initState
     await Supabase.initialize(
       url: 'https://mock.supabase.co',
-      anonKey: 'mock-anon-key',
+      publishableKey: 'mock-anon-key',
     );
   });
 

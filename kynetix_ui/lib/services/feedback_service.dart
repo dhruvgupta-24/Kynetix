@@ -401,9 +401,10 @@ class FeedbackService {
     if (paths.isEmpty) return const [];
     final signed = await Supabase.instance.client.storage
         .from(photoBucket)
-        .createSignedUrls(paths, 3600)
+        .createSignedUrlsResult(paths, 3600)
         .timeout(_timeout);
-    return [for (final s in signed) if (s.signedUrl.isNotEmpty) s.signedUrl];
+    // A photo that no longer exists is skipped, not an empty link.
+    return [for (final s in signed) if (s is SignedUrlSuccess && s.signedUrl.isNotEmpty) s.signedUrl];
   }
 
   /// Both inbox lists, newest first. Also refreshes [newCount].

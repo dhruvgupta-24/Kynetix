@@ -55,7 +55,7 @@ Future<void> main() async {
   final hapticsLoad = KHaptics.load();
   await Supabase.initialize(
     url: SupabaseSecrets.url,
-    anonKey: SupabaseSecrets.anonKey,
+    publishableKey: SupabaseSecrets.publishableKey,
     // Session in the Keystore/Keychain, migrated once from the old
     // SharedPreferences key. Web keeps supabase_flutter's default.
     authOptions: kIsWeb

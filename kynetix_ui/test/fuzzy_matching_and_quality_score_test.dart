@@ -14,7 +14,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'https://mock.supabase.co',
-      anonKey: 'mock-anon-key',
+      publishableKey: 'mock-anon-key',
     );
     // Enable hydration guards so memory looks up correctly
     NutritionHydrationGuard.instance.currentUserIdOverride = 'user-1234';

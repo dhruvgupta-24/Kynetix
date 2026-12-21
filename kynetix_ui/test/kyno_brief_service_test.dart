@@ -50,7 +50,7 @@ void main() {
 
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
-    await Supabase.initialize(url: 'https://mock.supabase.co', anonKey: 'mockAnonKey');
+    await Supabase.initialize(url: 'https://mock.supabase.co', publishableKey: 'mockAnonKey');
   });
 
   setUp(() async {
