@@ -40,6 +40,10 @@ class WorkoutScreen extends StatefulWidget {
   /// session, or resume the paused one, straight away.
   static final startRequests = ValueNotifier<int>(0);
 
+  /// How many times the dashboard's numbers were worked out (tests).
+  @visibleForTesting
+  static int debugDashboardComputes = 0;
+
   @override
   State<WorkoutScreen> createState() => _WorkoutScreenState();
 }
@@ -97,6 +101,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
       setState(() {
         if (_svc.isReady) {
           _viewModel = WorkoutDashboardViewModel.from(_svc);
+          WorkoutScreen.debugDashboardComputes++;
         }
       });
     }
