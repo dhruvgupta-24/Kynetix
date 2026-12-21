@@ -30,9 +30,10 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - **Always-dark surfaces** (the barcode camera, the birthday party, the brand intro) read `KPalette.dark` or the brand constants `kBrandGraphite` / `kBrandBone` / `kBrandEmber` (`lib/ui/k_brand_intro.dart`) directly, never the active theme, and never raw hex.
 
 ## Tokens
-- **Surfaces:** `bg` (the page), `surface` (sheets, bars), `card` (cards), `cardHigh` (raised, pressed, placeholder), `inset` (a recessed tray inside a card), `border` and `divider`, `track` (unfilled rings and bars).
-  - Graphite: surface `#111112`, card `#161617`, cardHigh `#1F1F20`, border `#2B2B2C`, divider `#202021`.
-  - Paper: surface `#F9F8F5`, card `#FFFFFF`, cardHigh `#EBEAE5`, border `#E0DFD9`, divider `#E8E7E1`.
+- **Surfaces:** `bg` (the page), `surface` (sheets, bars), `card` (cards), `cardHigh` (raised, pressed, placeholder), `inset` (a recessed tray inside a card), `border` and `divider`, `track` (unfilled rings, bars, sliders and progress), `scrim` (the dim behind sheets and dialogs).
+  - Graphite: surface `#111112`, card `#161617`, cardHigh `#1F1F20`, border `#2B2B2C`, divider `#202021`, track `#323234` (1.41:1 on card: an empty ring still reads), scrim 60% black.
+  - Paper: surface `#F9F8F5`, card `#FFFFFF`, cardHigh `#EBEAE5`, border `#E0DFD9`, divider `#E8E7E1`, track `#DFDED8` (1.35:1 on card), scrim 45% black.
+  - One scrim pair for sheets and dialogs (`KColor.scrim` / `KPalette.scrim`, the figure-and-ground rule); `KRing`, `KBar`, the slider and linear progress default to `KColor.track`.
 - **Text:** `textPrimary`, `textSecondary`, `textMuted`, `textDisabled`, plus `onAccent` and `onInk`.
 - **Type (bundled, SIL OFL, licences on the in-app licence page):**
   - **Inter** (`KText.family`) for everything you read.
@@ -48,19 +49,23 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - **Depth (`KShade`, `KShadow`):** one light above the screen, shades of the palette's own tones, pure black shadows, never a glow.
   - Elevation ladder: page ground < sunken (`KShade.sunken`, `KShade.field` for inputs and segmented tracks, `KShade.well`) < card (`KCard`, `KShade.surface`, `KShadow.card`) < lifted control (`KShade.convex` + `KShadow.lifted`: KButton, the open dock tab, selected segments and days, Ask Kyno) < floating chrome (`KShadow.float`: the dock, the log button, toasts).
   - Solid fills that act as controls use `KShade.convex(colour)`, not a flat colour. Dimmed or disabled controls stay flat with no shadow.
-  - Ring and bar tracks are grooves (`KShade.groove`).
+  - Ring and bar tracks are grooves (`KShade.groove`): on Graphite the top lip is never darker than the track and the floor catches a little light; on Paper the lip shades the top.
   - Hue never carries depth: no coloured shadows.
   - Skip shadows on elements repeated by the dozen (heatmap cells, grids) and on translucent fills.
 
 ## Motion (`KMotion`)
-- **Durations:** `instant 90 · quick 160 · standard 280 · emphasized 460 · slow 720`, plus roles `press 120`, `tab 220`, `page 300`, `stagger 55`, `celebrate 1400`. Things the user waits on stay at quick to standard.
-- **Curves:** `easeOut` is the default for anything that enters, responds to a finger or settles; `emphasizedCurve` for the dock's island morph and large reveals; `accelerate` for things leaving. `overshoot` and `spring` are for celebrations only. Springs: `pressSpring` (release), `sheetSpring`.
+- **Durations:** `instant 90 · quick 160 · standard 280 · emphasized 460 · slow 720`, plus roles `press 120` (finger down), `tap 70` (the press-in a quick tap plays, the dock's tab press), `tab 140` (tab switch, opacity only, under the 150 ms ceiling), `page 300`, `stagger 55`, `celebrate 1400`, and `sheetDuration 300` / `sheetExitDuration 240`. Things the user waits on stay at quick to standard. The shared primitives use tokens, not raw milliseconds: toasts use standard in / quick out / instant when replaced; KButton's success and the drawn check use standard; KShake and ticking text use standard; the odometer uses emphasized.
+- **Curves:** `easeOut` is the default for anything that enters, responds to a finger or settles (also tab re-tap scroll-to-top, within 300 ms); `emphasizedCurve` for large reveals; `accelerate` for things leaving. Back runs its own curves (see Routes). `overshoot` and `spring` are for celebrations only. Springs: `pressSpring` (release), `sheetSpring` (damping ratio 0.85, settles in ~300 ms; its 0.6% overshoot is clamped by `sheetCurve`), the dock pill and KSegmented thumb (stiffness 380, keep their velocity when retargeted).
 - **Gating:**
   - Wrap every duration in `KMotion.of(context, d)`; it collapses to zero under reduced motion, so the end state shows at once.
   - Endless loops only run when `KMotion.ambientAllowed(context)` is true, and stop when their route is not showing.
-- **Entrances:** one `KReveal` / `kStagger` entrance per screen.
-- **Press:** wrap custom tap targets in `Pressable(semanticLabel: …)`: squash on finger-down, spring release.
-- **Routes:** default is the shared-axis transition (`kPageTransitions`); `kRiseRoute` for editors; `kFadeThroughRoute` for context switches.
+- **Entrances:** one `KReveal` / `kStagger` entrance per screen. Defaults: 12 px rise over standard, 55 ms apart, only the first six items wait (index cap 5), so a cascade lands in ~0.55 s.
+- **Press:** wrap custom tap targets in `Pressable(semanticLabel: …)`: squash on finger-down, spring release. A quick tap in a scroll view (down and up together) still shows a 70 ms press-in; under reduced motion the press is a 6% foreground tint in the target's `borderRadius`, no movement.
+- **Routes:** default is the shared-axis transition (`kPageTransitions`): the new page arrives with its page colour, so the page under it is seen drifting away and back. Back uses its own curves, fixed per run (`easeOut.flipped`; the leaving page is gone by halfway, the page underneath back within 60%), so a pop moves from its first frame. `kRiseRoute` for editors and anything that closes with an X (its curves are fixed per run too); `kFadeThroughRoute` for context switches.
+- **Back gestures:** a finger from the leading edge scrubs the transition 1:1 and commits past 35% or on a fling. An Android 14+ system back swipe shows Android's preview (page shrinks toward 90%, moves up to width / 20 - 8 with the finger, corners to 28, page below fully opaque), commits from where the finger let go and cancels back. `MainActivity` forwards the gesture's progress (`PredictiveBackFlutterFragment`), since `FlutterFragment` alone only reports the final press.
+- **Theme switch:** the old frame splits along the Shear cut at the height of the last touch, top half out left, bottom half out right (emphasized); instant under reduced motion.
+- **Numbers:** `KRollingNumber` rolls every changed digit the way the number moved (a strip of 0-9 twice, so 9 to 0 going up is one step) and scales with the user's text size (no FittedBox). `KAnimatedCount` shows its value on first mount, counts from what is on screen on a change (standard) and gives screen readers the settled value only.
+- **Waiting and failing:** `KSkeletonSwitcher` waits 200 ms before a skeleton, keeps one up at least 400 ms and eases the height. `KErrorCard` appears like any card; it shakes only with `shake: true` (a retry the user tapped that failed again). `KSuccessPill` takes a zero `hold` and finishes at once on a tap or back.
 
 ## Haptics (`KHaptics`)
 - Call sites name the event, never the intensity: `select` and `tap` (selection click), `commit` and `reject` (light), `success` (medium), `milestone` (heavy, genuine milestones only), `restOver` (three heavy pulses when a rest timer ends; returns the pending pulses so the caller can cancel them).
@@ -71,7 +76,7 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - **No emoji as UI icons.** Emoji stored in data (e.g. `QuickAddItem.emoji`, `MealSection.emoji`) stay for compatibility but are never rendered.
 - One family: Material *outlined* glyphs at `KIcons.sm/md/lg`. Use the semantic constants (`KIcons.calories`, `KIcons.scan`, `KIcons.record`…) and lookups (`KIcons.meal(section)`, `KIcons.workout(type)`, `KIcons.muscle(group)`, `KIcons.food(name)`).
 - Every `Icon` either has a semantic label or sits under `ExcludeSemantics`.
-- **Kyno's mark** is `KynoMark` (a monochrome robot-head glyph; `outlined` for the dock). The way into Kyno is `KAskKyno`, a plain ink pill. **Kyno's character** is `KynoAvatar` (`lib/widgets/kyno_avatar.dart`); ambient motion only under `KMotion.ambientAllowed`.
+- **Kyno's mark** is `KynoMark` (a monochrome robot-head glyph; `outlined` for the dock). The way into Kyno is `KAskKyno`, a plain ink pill. **Kyno's character** is `KynoAvatar` (`lib/widgets/kyno_avatar.dart`); ambient motion only under `KMotion.ambientAllowed`. In the dock the mark doesn't idle (`idle: false`): it hops when Kyno's tab opens, then rests. No move overshoots.
 
 ## Editorial layout (fewer containers)
 - Group with type, space and hairlines (`KHairline`; don't write a private hairline widget). Cards are for objects: a meal, a session, a product, today's fuel.
@@ -81,13 +86,14 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - Empty states are a sentence and an action; `KEmptyState` shows one outlined glyph, no illustration.
 
 ## Today's fuel
-- `FuelLabel` (in `dashboard_screen.dart`, shared with the day screen) draws the day as two flat concentric rings (`KDabbaRings`): calories outside in ember, protein inside in the protein colour, with the calories left in the middle and one line each for calories and protein under the rings. Going over target is a second lap, not a new colour.
+- `FuelLabel` (in `dashboard_screen.dart`, shared with the day screen) draws the day as two flat concentric rings (`KDabbaRings`): calories outside in ember, protein inside in the protein colour, with the calories left in the middle and one line each for calories and protein under the rings. Going over target is a second lap, not a new colour. `KDabbaRings(sealed: true)` adds the brass seal: one 1 px goal-coloured stroke across the rings at 12 o'clock for a day that met its targets, drawn in once (emphasized), instant under reduced motion.
 - Totals are integers built from what the rows print (`displayKcal` / `displayProtein`), so a meal row, its section total and the dashboard always agree. Use `thousands()` from `k_format.dart` for kcal ("2,181").
 
 ## The dock (`_KDock` in `app_shell.dart`)
 - A floating island with four places: Nutrition, Train, Kyno and Profile (your photo wearing today's rings).
-- **The open tab is a convex ink pill with its icon and name; the other tabs are icons only.** The pill glides between tabs and the name unrolls as it arrives.
-- Scrolling down shrinks the island to just the open tab; scrolling up or a tap grows it back.
+- **The open tab is a convex ink pill with its icon and name; the other tabs are icons only.** The pill glides between tabs on a spring that keeps its speed when a second tap retargets it, and the name unrolls as it arrives. Tabs switch with a 140 ms opacity-only cross-fade.
+- Scrolling down 16 px (distance since the last change of direction, so 60 and 144 Hz behave the same) shrinks the island to just the open tab (standard); scrolling up 12 px, reaching the top or a tap grows it back (tab token). Reduced motion keeps the full dock.
+- Every tab is a button with a screen-reader tap action and its selected state.
 - The round ember "+" beside the island is Nutrition's log action and slides away on other tabs.
 - **Text size:** each name is measured at the user's text size (never clamped). The pill widens to fit it while the other icon slots keep the 48dp floor; if the name still can't fit, the pill shows the icon alone and a long press shows the name. Every tab keeps its spoken name and selected state.
 
