@@ -524,57 +524,54 @@ class _SlotPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = KColor.textPrimary;
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: onTap,
-        borderRadius: KRadius.pill,
-        scale: 0.94,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Center(
-              widthFactor: 1,
-              child: Container(
-                padding: EdgeInsets.fromLTRB(
-                  leading != null ? 8 : 11,
-                  5,
-                  trailing != null ? 5 : 11,
-                  5,
+    // Pressable speaks as the button and keeps the tap action for TalkBack.
+    return Pressable(
+      onTap: onTap,
+      borderRadius: KRadius.pill,
+      scale: 0.94,
+      semanticLabel: semanticLabel,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Center(
+            widthFactor: 1,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(
+                leading != null ? 8 : 11,
+                5,
+                trailing != null ? 5 : 11,
+                5,
+              ),
+              decoration: BoxDecoration(
+                color: KColor.fg.withValues(
+                  alpha: KColor.isDark ? 0.06 : 0.04,
                 ),
-                decoration: BoxDecoration(
+                borderRadius: KRadius.pill,
+                border: Border.all(
                   color: KColor.fg.withValues(
-                    alpha: KColor.isDark ? 0.06 : 0.04,
-                  ),
-                  borderRadius: KRadius.pill,
-                  border: Border.all(
-                    color: KColor.fg.withValues(
-                      alpha: KColor.isDark ? 0.16 : 0.16,
-                    ),
+                    alpha: KColor.isDark ? 0.16 : 0.16,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (leading != null) ...[
-                      Icon(leading, size: 14, color: fg),
-                      const SizedBox(width: 3),
-                    ],
-                    Text(
-                      label,
-                      style: KText.caption.copyWith(
-                        color: fg,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.2,
-                      ),
-                    ),
-                    if (trailing != null) Icon(trailing, size: 16, color: fg),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (leading != null) ...[
+                    Icon(leading, size: 14, color: fg),
+                    const SizedBox(width: 3),
                   ],
-                ),
+                  Text(
+                    label,
+                    style: KText.caption.copyWith(
+                      color: fg,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
+                    ),
+                  ),
+                  if (trailing != null) Icon(trailing, size: 16, color: fg),
+                ],
               ),
             ),
           ),

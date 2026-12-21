@@ -418,6 +418,7 @@ class _PhotoStrip extends StatelessWidget {
         if (room)
           Expanded(
             child: Semantics(
+              container: true,
               button: true,
               enabled: enabled,
               label: photos.isEmpty ? 'Add a photo or screenshot' : 'Add another photo',

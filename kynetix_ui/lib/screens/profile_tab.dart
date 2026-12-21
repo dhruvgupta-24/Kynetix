@@ -346,8 +346,8 @@ class _GearButtonState extends State<_GearButton> {
         semanticLabel: 'Settings',
         borderRadius: BorderRadius.circular(24),
         child: Container(
-          width: 46,
-          height: 46,
+          width: 48,
+          height: 48,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             gradient: KShade.raised(KColor.card),

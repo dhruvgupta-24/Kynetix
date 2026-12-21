@@ -1659,21 +1659,26 @@ class _OptionCard extends StatelessWidget {
             ],
           );
 
+    void choose() {
+      if (!selected) KHaptics.select();
+      onTap();
+    }
+
+    // excludeSemantics drops the Pressable's own tap, so the node carries it.
     return Semantics(
+      container: true,
       button: true,
       selected: selected,
       inMutuallyExclusiveGroup: true,
       label: subtitle == null ? title : '$title, $subtitle',
+      onTap: choose,
       excludeSemantics: true,
       child: Padding(
         padding: EdgeInsets.only(bottom: vertical ? 0 : KSpacing.sm + 2),
         child: Pressable(
           scale: 0.98,
           borderRadius: KRadius.md,
-          onTap: () {
-            if (!selected) KHaptics.select();
-            onTap();
-          },
+          onTap: choose,
           child: AnimatedContainer(
             duration: dur,
             curve: KMotion.emphasizedCurve,

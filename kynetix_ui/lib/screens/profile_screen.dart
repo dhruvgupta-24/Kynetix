@@ -2129,18 +2129,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required VoidCallback onTap,
   }) {
     final d = KMotion.of(context, KMotion.standard);
+    void choose() {
+      KHaptics.select();
+      onTap();
+    }
+
     return Expanded(
+      // excludeSemantics drops the Pressable's tap, so the node carries it.
       child: Semantics(
+        container: true,
         button: true,
         selected: selected,
         inMutuallyExclusiveGroup: true,
         label: label,
+        onTap: choose,
         excludeSemantics: true,
         child: Pressable(
-          onTap: () {
-            KHaptics.select();
-            onTap();
-          },
+          onTap: choose,
           scale: 0.97,
           borderRadius: KRadius.sm,
           child: AnimatedContainer(
@@ -3007,18 +3012,22 @@ class _PillAction extends StatelessWidget {
     final d = KMotion.of(context, KMotion.quick);
     final tone = color;
     final fg = tone ?? KColor.onInk;
+    final VoidCallback? act = onTap == null
+        ? null
+        : () {
+            KHaptics.commit();
+            onTap!();
+          };
+    // excludeSemantics drops the Pressable's tap, so the node carries it.
     return Semantics(
+      container: true,
       button: true,
       enabled: onTap != null,
       label: busy ? '$label, working' : label,
+      onTap: act,
       excludeSemantics: true,
       child: Pressable(
-        onTap: onTap == null
-            ? null
-            : () {
-                KHaptics.commit();
-                onTap!();
-              },
+        onTap: act,
         scale: 0.94,
         borderRadius: KRadius.pill,
         child: ConstrainedBox(
@@ -3080,16 +3089,21 @@ class _ChoicePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = KMotion.of(context, KMotion.standard);
+    void choose() {
+      KHaptics.select();
+      onTap();
+    }
+
+    // excludeSemantics drops the Pressable's tap, so the node carries it.
     return Semantics(
+      container: true,
       button: true,
       selected: selected,
       label: label,
+      onTap: choose,
       excludeSemantics: true,
       child: Pressable(
-        onTap: () {
-          KHaptics.select();
-          onTap();
-        },
+        onTap: choose,
         scale: 0.94,
         borderRadius: KRadius.pill,
         child: AnimatedContainer(
@@ -3314,19 +3328,24 @@ class _SheetOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void choose() {
+      KHaptics.select();
+      onTap();
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: 3),
+      // excludeSemantics drops the Pressable's tap, so the node carries it.
       child: Semantics(
+        container: true,
         button: true,
         selected: selected,
         inMutuallyExclusiveGroup: true,
         label: label,
+        onTap: choose,
         excludeSemantics: true,
         child: Pressable(
-          onTap: () {
-            KHaptics.select();
-            onTap();
-          },
+          onTap: choose,
           scale: 0.98,
           borderRadius: KRadius.md,
           child: Container(

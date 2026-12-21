@@ -455,6 +455,9 @@ class _PlanBuilderMomentState extends State<PlanBuilderMoment>
       button: true,
       liveRegion: true,
       label: 'Working out your targets from your answers. Double tap to skip.',
+      // excludeSemantics drops the detector's tap: the node must carry it,
+      // or "double tap to skip" does nothing.
+      onTap: _skip,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -516,49 +519,60 @@ class _Crest extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: AnimatedSwitcher(
-                        duration: KMotion.of(context, KMotion.quick),
-                        layoutBuilder: (current, previous) => Stack(
-                          alignment: AlignmentDirectional.centerStart,
-                          children: [...previous, ?current],
-                        ),
-                        child: Text(
-                          settled ? 'Your daily target' : 'Working it out from your answers',
-                          key: ValueKey(settled),
-                          style: KText.caption.copyWith(
-                            color: KColor.textSecondary,
-                            fontWeight: FontWeight.w600,
+                // At least 48dp tall in both states, so the Skip target is
+                // full size and the figure below doesn't shift when it goes.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: AnimatedSwitcher(
+                          duration: KMotion.of(context, KMotion.quick),
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: AlignmentDirectional.bottomStart,
+                            children: [...previous, ?current],
+                          ),
+                          child: Text(
+                            settled ? 'Your daily target' : 'Working it out from your answers',
+                            key: ValueKey(settled),
+                            style: KText.caption.copyWith(
+                              color: KColor.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    if (onSkip != null)
-                      Semantics(
-                        button: true,
-                        label: 'Skip',
-                        excludeSemantics: true,
-                        child: InkResponse(
+                      if (onSkip != null)
+                        Semantics(
+                          container: true,
+                          button: true,
+                          label: 'Skip',
                           onTap: onSkip,
-                          radius: 24,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: KSpacing.sm,
-                              vertical: KSpacing.xs,
-                            ),
-                            child: Text(
-                              'Skip',
-                              style: KText.caption.copyWith(
-                                color: KColor.textMuted,
-                                fontWeight: FontWeight.w600,
+                          excludeSemantics: true,
+                          child: InkResponse(
+                            onTap: onSkip,
+                            radius: 24,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: KSpacing.sm),
+                                child: Center(
+                                  widthFactor: 1,
+                                  child: Text(
+                                    'Skip',
+                                    style: KText.caption.copyWith(
+                                      color: KColor.textMuted,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: KSpacing.xs),
                 Row(
@@ -783,11 +797,13 @@ class _LedgerRow extends StatelessWidget {
 
     if (onTap == null) return animated;
     return Semantics(
+      container: true,
       button: true,
       expanded: open,
       label: '${line.label}, ${line.detail}, ${line.valueText}${line.unit}'
           '${open ? '. ${line.why}' : ''}',
       hint: open ? null : 'Shows how it was worked out',
+      onTap: onTap,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,

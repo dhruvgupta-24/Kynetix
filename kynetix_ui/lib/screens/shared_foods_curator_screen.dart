@@ -263,17 +263,23 @@ class _FoodRow extends StatelessWidget {
     final per = food.unit == 'g' || food.unit == 'ml' ? 'per 100 ${food.unit}' : 'per ${food.unit}';
     final scale = food.unit == 'g' || food.unit == 'ml' ? 100.0 : 1.0;
     final numbers = '${_n(food.kcal * scale)} kcal, ${_n(food.protein * scale)} g protein $per';
-    return Semantics(
-      button: true,
-      label: '${food.name}, $numbers. Opens the editor',
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 64),
-          child: Row(
-            children: [
-              Expanded(
+    // The row's own node (label + tap) covers the text only, so the remove
+    // button keeps its own node: a row-wide excludeSemantics used to hide it
+    // from TalkBack, and dropped the row's tap action too.
+    return InkWell(
+      onTap: onTap,
+      excludeFromSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 64),
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                container: true,
+                button: true,
+                label: '${food.name}, $numbers. Opens the editor',
+                onTap: onTap,
+                excludeSemantics: true,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: KSpacing.sm),
                   child: Column(
@@ -292,13 +298,13 @@ class _FoodRow extends StatelessWidget {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: 'Take ${food.name} off the list',
-                icon: Icon(Icons.remove_circle_outline_rounded, color: KColor.textMuted),
-                onPressed: onRemove,
-              ),
-            ],
-          ),
+            ),
+            IconButton(
+              tooltip: 'Take ${food.name} off the list',
+              icon: Icon(Icons.remove_circle_outline_rounded, color: KColor.textMuted),
+              onPressed: onRemove,
+            ),
+          ],
         ),
       ),
     );

@@ -82,6 +82,15 @@ class AiCoachScreen extends StatefulWidget {
   /// is always the current day.
   final bool embedded;
 
+  /// Test seam: a thread to open with when this one is empty
+  /// (`fromUser` true for the person, false for Kyno).
+  @visibleForTesting
+  final List<({bool fromUser, String text})> debugThread;
+
+  /// Test seam: photos already attached to the composer.
+  @visibleForTesting
+  final List<Uint8List> debugPhotos;
+
   const AiCoachScreen({
     super.key,
     required this.dateKey,
@@ -90,6 +99,8 @@ class AiCoachScreen extends StatefulWidget {
     this.targetCaloriesOverride,
     this.weightContext,
     this.embedded = false,
+    this.debugThread = const [],
+    this.debugPhotos = const [],
   });
 
   /// The Kyno tab.
@@ -149,6 +160,13 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   @override
   void initState() {
     super.initState();
+    if (_messages.isEmpty && widget.debugThread.isNotEmpty) {
+      _messages.addAll([
+        for (final m in widget.debugThread)
+          _ChatMessage(role: m.fromUser ? _Role.user : _Role.assistant, text: m.text),
+      ]);
+    }
+    _pendingImages.addAll(widget.debugPhotos);
     _entered.addAll(_messages);
     WidgetsBinding.instance.addObserver(this);
     _planNotice = AiCoachService.instance.planFallbackReason.value;
@@ -1072,6 +1090,13 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         itemCount: _pendingImages.length,
         itemBuilder: (context, index) {
           final bytes = _pendingImages[index];
+          void remove() {
+            KHaptics.select();
+            setState(() {
+              _pendingImages.removeAt(index);
+            });
+          }
+
           return Padding(
             padding: const EdgeInsets.only(right: KSpacing.sm),
             child: Stack(
@@ -1094,35 +1119,40 @@ class _AiCoachScreenState extends State<AiCoachScreen>
                     ),
                   ),
                 ),
+                // The 48dp target sits inside the photo (taps outside a
+                // parent's bounds never land); only the disc is drawn
+                // hanging off the corner.
                 Positioned(
-                  top: -14,
-                  right: -14,
+                  top: 0,
+                  right: 0,
                   child: Semantics(
+                    container: true,
                     button: true,
                     label: 'Remove photo ${index + 1}',
+                    // excludeSemantics drops the detector's tap: re-expose it.
+                    onTap: remove,
                     excludeSemantics: true,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        KHaptics.select();
-                        setState(() {
-                          _pendingImages.removeAt(index);
-                        });
-                      },
+                      onTap: remove,
                       child: SizedBox.square(
                         dimension: 48,
-                        child: Center(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: KShade.convex(KColor.ink),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: KColor.bg, width: 1.5),
-                            ),
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.close_rounded,
-                              color: KColor.onInk,
-                              size: 13,
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: Transform.translate(
+                            offset: const Offset(2, -2),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: KShade.convex(KColor.ink),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: KColor.bg, width: 1.5),
+                              ),
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close_rounded,
+                                color: KColor.onInk,
+                                size: 13,
+                              ),
                             ),
                           ),
                         ),
@@ -1510,10 +1540,14 @@ class _ReasonRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       inMutuallyExclusiveGroup: true,
       checked: selected,
       button: true,
+      enabled: onTap != null,
       label: label,
+      // excludeSemantics drops the InkWell's tap: the node carries it.
+      onTap: onTap,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,

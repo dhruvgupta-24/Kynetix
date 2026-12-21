@@ -91,6 +91,7 @@ class BirthdayField extends StatelessWidget {
         // excludeSemantics drops the InkWell's own tap action, so the
         // Semantics node carries it: TalkBack must be able to open the picker.
         Semantics(
+          container: true,
           button: true,
           enabled: enabled,
           label: value == null ? 'Pick your birthday' : 'Birthday, ${formatBirthday(value!)}. Tap to change',

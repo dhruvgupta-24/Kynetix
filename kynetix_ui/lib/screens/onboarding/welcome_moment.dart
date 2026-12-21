@@ -76,6 +76,7 @@ class _WelcomeMomentState extends State<WelcomeMoment>
       liveRegion: true,
       button: true,
       label: '$_line Tap to continue.',
+      onTap: _finish,
       excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
