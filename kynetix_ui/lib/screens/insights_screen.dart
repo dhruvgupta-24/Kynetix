@@ -2278,10 +2278,7 @@ class _InsightsScreenState extends State<InsightsScreen>
               _reveal(1, _buildTabs()),
 
               // Refresh failure keeps the previous report on screen.
-              AnimatedSize(
-                duration: KMotion.of(context, KMotion.standard),
-                curve: KMotion.emphasizedCurve,
-                alignment: Alignment.topCenter,
+              _EasedSize(
                 child: _refreshFailed
                     ? Padding(
                         padding: const EdgeInsets.only(top: KSpacing.lg),
@@ -2542,6 +2539,26 @@ class InsightsMemo {
   void clear() {
     _values.clear();
     _stamp = null;
+  }
+}
+
+/// Eases its child's height changes (KMotion.standard, easeOut, top edge
+/// fixed). Under reduced motion the child just takes its new size: an
+/// AnimatedSize with a zero duration finishes inside its own layout and
+/// asserts.
+class _EasedSize extends StatelessWidget {
+  const _EasedSize({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (KMotion.reduced(context)) return child;
+    return AnimatedSize(
+      duration: KMotion.standard,
+      curve: KMotion.easeOut,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
   }
 }
 

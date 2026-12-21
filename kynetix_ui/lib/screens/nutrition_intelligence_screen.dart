@@ -811,17 +811,24 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
                 child: _buildTabs(),
               ),
             ),
-            AnimatedSize(
-              duration: KMotion.of(context, KMotion.standard),
-              curve: KMotion.emphasizedCurve,
-              alignment: Alignment.topCenter,
-              child: showSearch
+            // The search field comes and goes with the tab. AnimatedSize
+            // never gets a zero duration (it would finish inside its own
+            // layout and assert), so reduced motion skips it.
+            Builder(builder: (context) {
+              final search = showSearch
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, 0),
                       child: _buildSearchField(),
                     )
-                  : const SizedBox(width: double.infinity),
-            ),
+                  : const SizedBox(width: double.infinity);
+              if (KMotion.reduced(context)) return search;
+              return AnimatedSize(
+                duration: KMotion.standard,
+                curve: KMotion.easeOut,
+                alignment: Alignment.topCenter,
+                child: search,
+              );
+            }),
             Expanded(
               child: AnimatedSwitcher(
                 duration: KMotion.of(context, KMotion.standard),

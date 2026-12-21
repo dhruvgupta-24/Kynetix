@@ -74,32 +74,38 @@ class _FastingCardState extends State<FastingCard> {
           // height instead of jumping when the old face is removed. A line
           // that comes or goes (a planned fast) eases the height the same
           // way. Reduced motion: the new face and height show at once.
-          return KCard(
-            child: AnimatedSize(
-              duration: KMotion.of(context, KMotion.standard),
-              curve: KMotion.easeOut,
-              alignment: Alignment.topCenter,
-              child: AnimatedSwitcher(
-                duration: KMotion.of(context, KMotion.standard),
-                reverseDuration: KMotion.of(context, KMotion.quick),
-                switchInCurve: KMotion.easeOut,
-                switchOutCurve: KMotion.accelerate,
-                layoutBuilder: (current, previous) => Stack(
-                  alignment: AlignmentDirectional.topStart,
-                  children: [...previous, ?current],
-                ),
-                child: a != null
-                    ? _Active(key: const ValueKey('active'), status: FastStatus(a, now), onEnd: _end, onEditEnd: _editEnd)
-                    : _Idle(
-                        key: const ValueKey('idle'),
-                        state: state,
-                        now: now,
-                        onStart: _openStartSheet,
-                        onResume: _resume,
-                        onCancelSchedule: () => _svc.cancelSchedule(),
-                      ),
-              ),
+          final faces = AnimatedSwitcher(
+            duration: KMotion.of(context, KMotion.standard),
+            reverseDuration: KMotion.of(context, KMotion.quick),
+            switchInCurve: KMotion.easeOut,
+            switchOutCurve: KMotion.accelerate,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: AlignmentDirectional.topStart,
+              children: [...previous, ?current],
             ),
+            child: a != null
+                ? _Active(key: const ValueKey('active'), status: FastStatus(a, now), onEnd: _end, onEditEnd: _editEnd)
+                : _Idle(
+                    key: const ValueKey('idle'),
+                    state: state,
+                    now: now,
+                    onStart: _openStartSheet,
+                    onResume: _resume,
+                    onCancelSchedule: () => _svc.cancelSchedule(),
+                  ),
+          );
+          return KCard(
+            // AnimatedSize must never get a zero duration: it would finish
+            // inside its own layout and assert. Under reduced motion the
+            // card simply takes the new height.
+            child: KMotion.reduced(context)
+                ? faces
+                : AnimatedSize(
+                    duration: KMotion.standard,
+                    curve: KMotion.easeOut,
+                    alignment: Alignment.topCenter,
+                    child: faces,
+                  ),
           );
         },
       ),
