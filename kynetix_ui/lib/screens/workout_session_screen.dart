@@ -91,6 +91,16 @@ ShapeBorder _dialogShape() => RoundedRectangleBorder(
       side: BorderSide(color: _hairline(), width: 1),
     );
 
+/// A stored skip reason ("Equipment Busy") as it reads on screen, in
+/// sentence case ("Equipment busy"). The stored value never changes.
+String skipReasonLabel(String stored) => switch (stored) {
+      'Equipment Busy' => 'Equipment busy',
+      'Injury / Pain' => 'Injury or pain',
+      'Time Constraint' => 'Short on time',
+      'Intentional Deload' => 'Planned deload',
+      _ => stored,
+    };
+
 class WorkoutSessionScreen extends StatefulWidget {
   final SplitDay splitDay;
   final DateTime date;
@@ -1644,28 +1654,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     ).ignore();
   }
 
-  void _duplicateLastSet() {
-    final exId = _currentExercise.id;
-    final setsList = _sets[exId];
-    if (setsList == null || setsList.isEmpty) return;
-    final last = setsList.last;
-
-    setState(() {
-      setsList.add(
-        SetEntry(
-          weight: last.weight,
-          reps: last.reps,
-          rpe: last.rpe,
-          setType: last.setType,
-        ),
-      );
-    });
-    _spawnFloatingText('Set added\n+${last.volume.toStringAsFixed(0)} kg');
-    KHaptics.commit();
-    _updateLiveScore();
-    _saveRecoveryState();
-  }
-
   // ── Completion Screen & Finish ───────────────────────────────────────────
 
   /// True from the Finish tap until the save resolves, so a second tap (or a
@@ -1977,7 +1965,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   @override
   Widget build(BuildContext context) {
-    // Computed once per build and shared by the glow and the progress bar.
+    // Computed once per build for the progress bar.
     final progress = _completionProgress;
     final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
 
@@ -1997,14 +1985,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         backgroundColor: KColor.bg,
         body: Stack(
           children: [
-            // Quiet ambient light. Painted once per progress stage from plain
-            // radial gradients (no blur, no loop), isolated in its own layer.
-            Positioned.fill(
-              child: RepaintBoundary(
-                child: _AmbientBackgroundGlow(progress: progress, isDark: KColor.isDark),
-              ),
-            ),
-
             SafeArea(
               child: Column(
                 children: [
@@ -2110,7 +2090,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               onRemoveSet: (setIdx) {
                                 _removeSet(ex.id, setIdx);
                               },
-                              onDuplicateSets: _duplicateLastSet,
                               onOpenHistory: () => _openHistory(ex),
                               isSkipped: _skippedExercises[ex.id] ?? false,
                               skipReason: _skipReasons[ex.id],
@@ -2648,60 +2627,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   }
 }
 
-// ─── Ambient Glow Background ──────────────────────────────────────────────
-
-/// The session ground. Graphite is flat: it paints the base colour only, no
-/// light field, no glow. Repaints only when the progress stage changes.
-class _AmbientBackgroundGlow extends StatelessWidget {
-  final double progress;
-  final bool isDark;
-  const _AmbientBackgroundGlow({required this.progress, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    // 0..4 stages; repaint only when the stage changes.
-    final stage = (progress.clamp(0.0, 1.0) * 4).floor();
-    return CustomPaint(
-      painter: _AmbientGlowPainter(
-        stage: stage,
-        isDark: isDark,
-        base: KColor.bg,
-        keyLight: KColor.bg,
-        bounce: KColor.bg,
-      ),
-      isComplex: false,
-      willChange: false,
-    );
-  }
-}
-
-class _AmbientGlowPainter extends CustomPainter {
-  _AmbientGlowPainter({
-    required this.stage,
-    required this.isDark,
-    required this.base,
-    required this.keyLight,
-    required this.bounce,
-  });
-
-  final int stage;
-  final bool isDark;
-  final Color base, keyLight, bounce;
-
-  final Paint _base = Paint();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Graphite: a flat ground, no light field.
-    _base.color = base;
-    canvas.drawRect(Offset.zero & size, _base);
-  }
-
-  @override
-  bool shouldRepaint(covariant _AmbientGlowPainter old) =>
-      old.stage != stage || old.isDark != isDark || old.base != base || old.keyLight != keyLight || old.bounce != bounce;
-}
-
 // ─── Single Page Exercise View ──────────────────────────────────────────────
 
 class _ExerciseWorkoutPage extends StatefulWidget {
@@ -2722,7 +2647,6 @@ class _ExerciseWorkoutPage extends StatefulWidget {
   final Function(double) onScrollOffsetChange;
   final Function(double, int, double?, SetType) onInputChange;
   final Function(int) onRemoveSet;
-  final VoidCallback onDuplicateSets;
   final VoidCallback onOpenHistory;
   final double dockHeight;
   final double? initialExternalLoad;
@@ -2792,7 +2716,6 @@ class _ExerciseWorkoutPage extends StatefulWidget {
     required this.onScrollOffsetChange,
     required this.onInputChange,
     required this.onRemoveSet,
-    required this.onDuplicateSets,
     required this.onOpenHistory,
     required this.dockHeight,
     this.initialExternalLoad,
@@ -3081,7 +3004,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           Text(
             isSub
                 ? 'Another exercise took its place today.'
-                : 'Reason: ${widget.skipReason ?? "none given"}',
+                : 'Reason: ${widget.skipReason == null ? 'none given' : skipReasonLabel(widget.skipReason!)}',
             textAlign: TextAlign.center,
             style: _WsText.body.copyWith(color: KColor.textMuted),
           ),
@@ -3729,7 +3652,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.isRecurringAddition && widget.isTemporaryAddition) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.ink,
             title: 'You keep adding this',
             body: 'You\'ve added ${widget.exercise.name} to your last few ${widget.splitDayName} sessions. Make it part of the split?',
             actionLabel: 'Add to split',
@@ -3740,7 +3662,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.recurringSubstitutionReplacement != null) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.textSecondary,
             title: 'You keep swapping this',
             body: 'You keep doing ${widget.recurringSubstitutionReplacement!.name} instead of ${widget.exercise.name}. Swap it in your split?',
             actionLabel: 'Swap in split',
@@ -3751,7 +3672,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.isRecurringSkip) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.danger,
             destructive: true,
             title: 'You often skip this',
             body: '${widget.exercise.name} keeps getting skipped. Drop it from this split?',
@@ -3763,7 +3683,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.reorderRecommendation != null && widget.exercise.id == widget.reorderRecommendation!.first.id) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.textSecondary,
             title: 'Your order has changed',
             body: 'You\'ve been training in a different order. Save it to your split?',
             actionLabel: 'Update order',
@@ -3774,11 +3693,10 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     );
   }
 
-  /// Kyno's contextual suggestion card: tinted surface, sparkle glyph, eyebrow
-  /// title, one sentence and a single tonal action. The tone is paired with a
-  /// distinct title, so colour is never the only signal.
+  /// Kyno's contextual suggestion card: Kyno's mark, a title, one sentence
+  /// and a single action. A destructive action says so in its own words and
+  /// outline, so colour is never the only signal.
   Widget _buildPromptCard({
-    required Color tone,
     bool destructive = false,
     required String title,
     required String body,
@@ -3798,7 +3716,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         children: [
           Row(
             children: [
-              Icon(Icons.auto_awesome_rounded, color: tone, size: 16),
+              const KynoMark(size: 16),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -5591,13 +5509,9 @@ class _ExerciseActionsSheet extends StatelessWidget {
     showKSheet(
       context: context,
       builder: (context) {
-        final reasons = [
-          'Equipment Busy',
-          'Injury / Pain',
-          'Time Constraint',
-          'Intentional Deload',
-          'Other',
-        ];
+        // Stored values stay as they always were (history and Kyno read
+        // them); only the words on screen are sentence case.
+        const reasons = ['Equipment Busy', 'Injury / Pain', 'Time Constraint', 'Intentional Deload', 'Other'];
         return SafeArea(
           child: SingleChildScrollView(
             child: Column(
@@ -5608,7 +5522,7 @@ class _ExerciseActionsSheet extends StatelessWidget {
                 const SizedBox(height: 10),
                 Divider(height: 1, color: _hairline()),
                 ...reasons.map((r) => ListTile(
-                  title: Text(r, style: _ActionText.title),
+                  title: Text(skipReasonLabel(r), style: _ActionText.title),
                   onTap: () {
                     Navigator.of(context).pop();
                     onSkip(r);
