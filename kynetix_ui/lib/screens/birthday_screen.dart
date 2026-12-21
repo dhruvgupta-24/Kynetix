@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -100,24 +101,44 @@ class BirthdayScreen extends StatefulWidget {
 }
 
 class _BirthdayScreenState extends State<BirthdayScreen> with SingleTickerProviderStateMixin {
-  // The confetti falls for a while, then the controller stops: no endless
-  // ticker behind the screen.
-  late final AnimationController _fall = AnimationController(vsync: this, duration: const Duration(seconds: 7));
-  late final List<_Bit> _bits = _Bit.scatter(140, widget.now.year * 31 + widget.now.day);
+  // Moment: celebration (bounded). About 60 pieces burst from behind the
+  // age number and are gone in 2.2 s; a tap anywhere ends it at once.
+  // Plays once, never loops. Reduced motion: no confetti at all.
+  static const _burstTime = Duration(milliseconds: 2200);
+  late final AnimationController _burst = AnimationController(vsync: this, duration: _burstTime);
+  late final List<_Bit> _bits = _Bit.burst(60, widget.now.year * 31 + widget.now.day);
+  final GlobalKey _stageKey = GlobalKey();
+  final GlobalKey _ageKey = GlobalKey();
+
+  /// Where the burst starts: the age number's centre, on the stage.
+  final ValueNotifier<Offset?> _origin = ValueNotifier<Offset?>(null);
+  bool _started = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (KMotion.reduced(context)) {
-      _fall.value = 0.55; // a still scatter, nothing moving
-    } else if (!_fall.isAnimating && _fall.value == 0) {
-      _fall.forward();
-    }
+    if (_started || KMotion.reduced(context)) return;
+    _started = true;
+    // The number's position is known after the first layout.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final stage = _stageKey.currentContext?.findRenderObject() as RenderBox?;
+      final age = _ageKey.currentContext?.findRenderObject() as RenderBox?;
+      if (stage == null || age == null || !stage.hasSize || !age.hasSize) return;
+      _origin.value = stage.globalToLocal(age.localToGlobal(age.size.center(Offset.zero)));
+      _burst.forward();
+    });
+  }
+
+  /// A tap ends the confetti: the party itself stays.
+  void _endBurst() {
+    if (_burst.isAnimating) _burst.value = 1;
   }
 
   @override
   void dispose() {
-    _fall.dispose();
+    _burst.dispose();
+    _origin.dispose();
     super.dispose();
   }
 
@@ -135,103 +156,109 @@ class _BirthdayScreenState extends State<BirthdayScreen> with SingleTickerProvid
 
     return Scaffold(
       backgroundColor: kBrandGraphite,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: CustomPaint(painter: _ConfettiPainter(_bits, _fall)),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(26, 18, 26, 22),
-              child: LayoutBuilder(builder: (context, c) {
-                final titleSize = KShearText.fit(
-                  title,
-                  _brand(10),
-                  c.maxWidth,
-                  maxLines: 3,
-                  min: 30,
-                  max: 64,
-                  ember: true,
-                );
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const KShearWordmark(fontSize: 18, ink: kBrandBone, ember: kBrandEmber),
-                        const Spacer(),
-                        Text(
-                          '${widget.now.day.toString().padLeft(2, '0')}.${widget.now.month.toString().padLeft(2, '0')}',
-                          style: _label(color: _boneQuiet),
-                        ),
-                      ],
-                    ),
-                    const Spacer(flex: 2),
-                    Text('Level', style: _label(color: kBrandEmber)),
-                    const SizedBox(height: 4),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        KRollingNumber(
-                          '$age',
-                          fromZero: true,
-                          duration: const Duration(milliseconds: 1600),
-                          style: _brand(132, height: 0.86),
-                          semanticsLabel: 'You are $age',
-                        ),
-                        const SizedBox(width: 10),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: Text('Unlocked', style: _label(color: kBrandBone, size: 15)),
-                        ),
-                      ],
-                    ),
-                    ),
-                    const SizedBox(height: 18),
-                    Semantics(
-                      header: true,
-                      child: KShearText(title, style: _brand(titleSize), ember: kBrandEmber, maxLines: 3),
-                    ),
-                    const SizedBox(height: 18),
-                    Text(
-                      'Another lap around the sun, and you showed up for it.',
-                      style: _text(17, weight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 22),
-                    _Rules(age: age),
-                    if (!year.isEmpty) ...[
-                      const SizedBox(height: 22),
-                      _YearStrip(year: year),
-                    ],
-                    const Spacer(flex: 3),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: kBrandBone,
-                          foregroundColor: kBrandGraphite,
-                          shape: const StadiumBorder(),
-                          textStyle: _text(16, weight: FontWeight.w700, color: kBrandGraphite),
-                        ),
-                        onPressed: () {
-                          KHaptics.commit();
-                          Navigator.of(context).pop();
-                        },
-                        child: const Text("Let's get it"),
-                      ),
-                    ),
-                  ],
-                );
-              }),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _endBurst,
+        child: Stack(
+          key: _stageKey,
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: CustomPaint(painter: _ConfettiPainter(_bits, _burst, _origin)),
             ),
-          ),
-        ],
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(26, 18, 26, 22),
+                child: LayoutBuilder(builder: (context, c) {
+                  final titleSize = KShearText.fit(
+                    title,
+                    _brand(10),
+                    c.maxWidth,
+                    maxLines: 3,
+                    min: 30,
+                    max: 64,
+                    ember: true,
+                  );
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const KShearWordmark(fontSize: 18, ink: kBrandBone, ember: kBrandEmber),
+                          const Spacer(),
+                          Text(
+                            '${widget.now.day.toString().padLeft(2, '0')}.${widget.now.month.toString().padLeft(2, '0')}',
+                            style: _label(color: _boneQuiet),
+                          ),
+                        ],
+                      ),
+                      const Spacer(flex: 2),
+                      Text('Level', style: _label(color: kBrandEmber)),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          KRollingNumber(
+                            '$age',
+                            key: _ageKey,
+                            fromZero: true,
+                            duration: const Duration(milliseconds: 1600),
+                            style: _brand(132, height: 0.86),
+                            semanticsLabel: 'You are $age',
+                          ),
+                          const SizedBox(width: 10),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: Text('Unlocked', style: _label(color: kBrandBone, size: 15)),
+                          ),
+                        ],
+                      ),
+                      ),
+                      const SizedBox(height: 18),
+                      Semantics(
+                        header: true,
+                        child: KShearText(title, style: _brand(titleSize), ember: kBrandEmber, maxLines: 3),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        'Another lap around the sun, and you showed up for it.',
+                        style: _text(17, weight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 22),
+                      _Rules(age: age),
+                      if (!year.isEmpty) ...[
+                        const SizedBox(height: 22),
+                        _YearStrip(year: year),
+                      ],
+                      const Spacer(flex: 3),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 56,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: kBrandBone,
+                            foregroundColor: kBrandGraphite,
+                            shape: const StadiumBorder(),
+                            textStyle: _text(16, weight: FontWeight.w700, color: kBrandGraphite),
+                          ),
+                          onPressed: () {
+                            KHaptics.commit();
+                            Navigator.of(context).pop();
+                          },
+                          child: const Text("Let's get it"),
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -356,10 +383,13 @@ class _YearStrip extends StatelessWidget {
 
 // ─── Confetti ─────────────────────────────────────────────────────────────────
 
-/// One piece: where it starts, how it falls, spins and sways, and its shape.
+/// One piece: its launch angle and speed, spin, size, colour and shape.
 class _Bit {
-  _Bit(this.x, this.delay, this.speed, this.spin, this.sway, this.size, this.color, this.shape, this.phase);
-  final double x, delay, speed, spin, sway, size, phase;
+  _Bit(this.angle, this.speed, this.spin, this.size, this.color, this.shape, this.phase, this.life);
+  final double angle, speed, spin, size, phase;
+
+  /// When it has faded out, as a fraction of the burst (0.7 to 1).
+  final double life;
   final Color color;
   final int shape; // 0 strip, 1 square, 2 dot, 3 shear chip (the logo's cut)
 
@@ -373,49 +403,61 @@ class _Bit {
         Color.lerp(kBrandEmber, kBrandBone, 0.25)!,
       ];
 
-  static List<_Bit> scatter(int n, int seed) {
+  /// [n] pieces fanned upward from one point.
+  static List<_Bit> burst(int n, int seed) {
     final r = math.Random(seed);
     final colors = _colors;
     return [
       for (var i = 0; i < n; i++)
         _Bit(
-          r.nextDouble(),
-          r.nextDouble() * 0.45,
-          0.55 + r.nextDouble() * 0.8,
+          // Up and out: -165 to -15 degrees.
+          -math.pi * (0.08 + 0.84 * r.nextDouble()),
+          0.55 + r.nextDouble() * 0.6,
           (r.nextDouble() - 0.5) * 14,
-          6 + r.nextDouble() * 26,
           4 + r.nextDouble() * 8,
           colors[r.nextInt(colors.length)],
           r.nextInt(4),
           r.nextDouble() * math.pi * 2,
+          0.7 + r.nextDouble() * 0.3,
         ),
     ];
   }
 }
 
 class _ConfettiPainter extends CustomPainter {
-  _ConfettiPainter(this.bits, this.t) : super(repaint: t);
+  _ConfettiPainter(this.bits, this.t, this.origin) : super(repaint: Listenable.merge([t, origin]));
   final List<_Bit> bits;
   final Animation<double> t;
+  final ValueListenable<Offset?> origin;
+
+  // Allocated once, reused every frame.
   final Paint _p = Paint();
+  static final Path _cut = Path()
+    ..moveTo(-0.6, 0.3)
+    ..lineTo(-0.1, -0.3)
+    ..lineTo(0.6, -0.3)
+    ..lineTo(0.1, 0.3)
+    ..close();
 
   @override
   void paint(Canvas canvas, Size size) {
+    final o = origin.value;
     final v = t.value;
+    if (o == null || v <= 0 || v >= 1) return;
+    // Seconds into the burst; a launch, then gravity takes over.
+    final secs = v * 2.2;
+    final g = size.height * 1.6;
     for (final b in bits) {
-      // Each piece starts above the screen after its delay and falls past
-      // the bottom; the last ones are still drifting as the clock runs out.
-      final local = ((v - b.delay) / (1 - b.delay)).clamp(0.0, 1.0);
-      if (local <= 0) continue;
-      final y = -40 + local * b.speed * (size.height + 120);
-      if (y > size.height + 30) continue;
-      final x = b.x * size.width + math.sin(local * 9 + b.phase) * b.sway;
-      final angle = b.phase + local * b.spin;
-      final fade = local > 0.85 ? (1 - local) / 0.15 : 1.0;
+      final local = v / b.life;
+      if (local >= 1) continue;
+      final v0 = b.speed * size.height * 1.1;
+      final x = o.dx + math.cos(b.angle) * v0 * secs;
+      final y = o.dy + math.sin(b.angle) * v0 * secs + 0.5 * g * secs * secs;
+      final fade = local > 0.7 ? (1 - local) / 0.3 : 1.0;
       _p.color = b.color.withValues(alpha: 0.95 * fade);
       canvas.save();
       canvas.translate(x, y);
-      canvas.rotate(angle);
+      canvas.rotate(b.phase + local * b.spin);
       // A tilting piece shows its edge: squash one axis with a cosine.
       canvas.scale(1, math.cos(local * 12 + b.phase).abs() * 0.8 + 0.2);
       switch (b.shape) {
@@ -430,16 +472,8 @@ class _ConfettiPainter extends CustomPainter {
           canvas.drawCircle(Offset.zero, b.size * 0.45, _p);
         default:
           // The cut from the logo: a slanted parallelogram.
-          final s = b.size;
-          canvas.drawPath(
-            Path()
-              ..moveTo(-s * 0.6, s * 0.3)
-              ..lineTo(-s * 0.1, -s * 0.3)
-              ..lineTo(s * 0.6, -s * 0.3)
-              ..lineTo(s * 0.1, s * 0.3)
-              ..close(),
-            _p,
-          );
+          canvas.scale(b.size, b.size);
+          canvas.drawPath(_cut, _p);
       }
       canvas.restore();
     }
