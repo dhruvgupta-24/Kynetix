@@ -590,7 +590,9 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                 padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg),
                 child: Semantics(
                   button: true,
-                  label: 'Create custom exercise',
+                  label: 'Create a custom exercise',
+                  // excludeSemantics drops the InkWell's tap: re-expose it.
+                  onTap: _createCustomExercise,
                   excludeSemantics: true,
                   child: Material(
                     type: MaterialType.transparency,
@@ -621,7 +623,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                '+ Create Custom Exercise',
+                                'Create a custom exercise',
                                 style: KText.bodyMedium.copyWith(
                                   color: KColor.textPrimary,
                                   fontSize: 14,
@@ -688,7 +690,9 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         style: KText.caption.copyWith(
           color: isSelected ? KColor.onInk : KColor.textSecondary,
           fontSize: 13,
-          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+          // One weight either way, so selecting a chip never changes its
+          // width and nudges the row (bold text, if asked for, wins).
+          fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.w700 : FontWeight.w600,
           height: 1.2,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
@@ -782,6 +786,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
       child: Semantics(
         button: true,
         label: 'Did you mean ${def.displayName}?',
+        onTap: () => _applySuggestion(def.displayName),
         excludeSemantics: true,
         child: Material(
           type: MaterialType.transparency,
@@ -1022,7 +1027,29 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     );
   }
 
+  bool get _filtersOn => _selectedCategory != 'ALL' || _selectedEquipment != 'ALL';
+
+  void _clearFilters() {
+    KHaptics.select();
+    setState(() {
+      _selectedCategory = 'ALL';
+      _selectedEquipment = 'ALL';
+      _recomputeData();
+    });
+  }
+
+  /// Nothing to show. With a filter on, the filter is the likely cause, so
+  /// clearing it is the action; otherwise the query found nothing in the
+  /// catalog and making your own is the way forward.
   Widget _buildZeroResultsView(BuildContext context) {
+    final q = _query.trim();
+    final filtered = _filtersOn;
+    final String title;
+    if (filtered) {
+      title = q.isEmpty ? 'Nothing matches these filters' : 'Nothing matches "$q" with these filters';
+    } else {
+      title = q.isEmpty ? 'No exercises to show' : 'No catalog exercises match "$q"';
+    }
     return SingleChildScrollView(
       padding: const EdgeInsets.all(KSpacing.xxl),
       child: Column(
@@ -1030,34 +1057,48 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         children: [
           const SizedBox(height: KSpacing.lg),
           // Quiet hairline ring around the "nothing found" glyph.
-          Container(
-            width: 76,
-            height: 76,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: KShade.raised(KColor.isDark ? KColor.card : KColor.cardHigh),
-              border: Border.all(color: _hairline(), width: 1),
+          ExcludeSemantics(
+            child: Container(
+              width: 76,
+              height: 76,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: KShade.raised(KColor.isDark ? KColor.card : KColor.cardHigh),
+                border: Border.all(color: _hairline(), width: 1),
+              ),
+              child: Icon(
+                filtered ? Icons.filter_alt_off_outlined : Icons.search_off_rounded,
+                size: 32,
+                color: KColor.textSecondary,
+              ),
             ),
-            child: Icon(Icons.search_off_rounded, size: 32, color: KColor.textSecondary),
           ),
           const SizedBox(height: KSpacing.lg),
           Text(
-            'No catalog exercises match "$_query"',
+            title,
             style: KText.h3,
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 6),
           Text(
-            'Check the spelling or loosen the filters. Or make your own below.',
+            filtered
+                ? 'Clear the filters to see everything that matches.'
+                : 'Check the spelling, or make your own.',
             style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 14),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: KSpacing.xl),
-          KButton(
-            label: 'Create Custom Exercise',
-            icon: Icons.add_rounded,
-            onTap: _createCustomExercise,
-          ),
+          filtered
+              ? KButton(
+                  label: 'Clear filters',
+                  icon: Icons.filter_alt_off_outlined,
+                  onTap: _clearFilters,
+                )
+              : KButton(
+                  label: 'Create a custom exercise',
+                  icon: Icons.add_rounded,
+                  onTap: _createCustomExercise,
+                ),
         ],
       ),
     );

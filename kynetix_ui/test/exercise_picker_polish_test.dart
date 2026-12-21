@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kynetix/config/app_theme.dart';
 import 'package:kynetix/services/exercise_library_service.dart';
 import 'package:kynetix/services/user_exercise_preferences_service.dart';
 import 'package:kynetix/widgets/exercise_picker_sheet.dart';
@@ -90,6 +92,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Bench Press'), findsWidgets);
     expect(identical(tester.element(resultsList()), listElement), isTrue);
+  });
+
+  testWidgets('nothing under a filter offers to clear it, not a match ""', (tester) async {
+    await tester.pumpWidget(picker());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining('Chest ('));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'zzzznonexistent');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Nothing matches "zzzznonexistent" with these filters'), findsOneWidget);
+    expect(find.textContaining('match ""'), findsNothing);
+    final clear = find.widgetWithText(KButton, 'Clear filters');
+    expect(clear, findsOneWidget);
+
+    await tester.ensureVisible(clear);
+    await tester.pumpAndSettle();
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+
+    // The filter is off; the query alone still finds nothing, so the way
+    // forward is making your own.
+    final chest = tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Chest'));
+    expect(chest.selected, isFalse);
+    expect(find.text('No catalog exercises match "zzzznonexistent"'), findsOneWidget);
+    expect(find.widgetWithText(KButton, 'Create a custom exercise'), findsOneWidget);
+  });
+
+  testWidgets('the create bar speaks and works for a screen reader', (tester) async {
+    await tester.pumpWidget(picker());
+    await tester.pumpAndSettle();
+    expect(find.text('Create a custom exercise'), findsOneWidget);
+    final node = tester.getSemantics(find.bySemanticsLabel('Create a custom exercise'));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
   });
 
   testWidgets('chips drop their counts while a query is in', (tester) async {
