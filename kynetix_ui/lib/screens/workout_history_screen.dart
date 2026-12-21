@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_theme.dart';
+import '../ui/k_rolling.dart';
 import '../ui/k_toast.dart';
 import '../ui/k_segmented.dart';
+import '../ui/k_text_morph.dart';
 import '../models/workout_history_view_model.dart';
 import '../models/workout_session.dart';
 import '../models/workout_split.dart';
@@ -1568,7 +1570,12 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                   widget.onYearChanged(widget.selectedYear - 1);
                 },
               ),
-              Text('${widget.selectedYear}', style: _num(15)),
+              // The year rolls in the direction you went.
+              KTextMorph(
+                '${widget.selectedYear}',
+                order: widget.selectedYear,
+                style: _num(15),
+              ),
               IconButton(
                 tooltip: 'Next year',
                 icon: Icon(
@@ -1632,8 +1639,9 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
               spacing: KSpacing.md,
               runSpacing: 6,
               children: [
-                Text(
+                KTextMorph(
                   '$trainedDays training days',
+                  order: widget.selectedYear,
                   style: KText.caption.copyWith(
                     fontSize: 12,
                     color: KColor.textSecondary,
@@ -1707,51 +1715,67 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                     child: SingleChildScrollView(
                       controller: _scroll,
                       scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: width,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              height: _kHeatPitch,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  for (final (c, label) in monthLabels)
-                                    Positioned(
-                                      left: c * _kHeatPitch,
-                                      top: 0,
-                                      child: Text(
-                                        label,
-                                        style: KText.caption.copyWith(
-                                          fontSize: 10,
-                                          color: KColor.textSecondary,
-                                          height: 1.1,
+                      // A new year cross-fades in (quick, eased) instead of
+                      // snapping; the year going out takes no taps.
+                      child: AnimatedSwitcher(
+                        duration: KMotion.of(context, KMotion.quick),
+                        switchInCurve: KMotion.easeOut,
+                        switchOutCurve: KMotion.accelerate,
+                        layoutBuilder: (current, previous) => Stack(
+                          alignment: AlignmentDirectional.topStart,
+                          children: [...previous, ?current],
+                        ),
+                        transitionBuilder: (child, anim) => IgnorePointer(
+                          ignoring: child.key != ValueKey(widget.selectedYear),
+                          child: FadeTransition(opacity: anim, child: child),
+                        ),
+                        child: SizedBox(
+                          key: ValueKey(widget.selectedYear),
+                          width: width,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                height: _kHeatPitch,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    for (final (c, label) in monthLabels)
+                                      Positioned(
+                                        left: c * _kHeatPitch,
+                                        top: 0,
+                                        child: Text(
+                                          label,
+                                          style: KText.caption.copyWith(
+                                            fontSize: 10,
+                                            color: KColor.textSecondary,
+                                            height: 1.1,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: (details) {
-                                final p = details.localPosition;
-                                final col = (p.dx / _kHeatPitch).floor();
-                                final row = (p.dy / _kHeatPitch).floor();
-                                if (col < 0 || row < 0 || row > 6) return;
-                                final idx = col * 7 + row;
-                                if (idx < 0 || idx >= days.length) return;
-                                _showDayDetails(days[idx]);
-                              },
-                              child: RepaintBoundary(
-                                child: CustomPaint(
-                                  size: Size(width, 7 * _kHeatPitch),
-                                  painter: _HeatmapPainter(scene),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: (details) {
+                                  final p = details.localPosition;
+                                  final col = (p.dx / _kHeatPitch).floor();
+                                  final row = (p.dy / _kHeatPitch).floor();
+                                  if (col < 0 || row < 0 || row > 6) return;
+                                  final idx = col * 7 + row;
+                                  if (idx < 0 || idx >= days.length) return;
+                                  _showDayDetails(days[idx]);
+                                },
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    size: Size(width, 7 * _kHeatPitch),
+                                    painter: _HeatmapPainter(scene),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1846,9 +1870,8 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                       entry.exercise.id,
                       s.date,
                     );
-                    final isPr =
-                        prev == null ||
-                        top.estimatedOneRepMax > prev.estimatedOneRepMax + 0.01;
+                    // A first-ever lift is a baseline, not a PR.
+                    final isPr = WorkoutService.beatsPreviousBest(top, prev);
                     return sum + (isPr ? 1 : 0);
                   });
 
@@ -1862,11 +1885,8 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                       padding: const EdgeInsets.all(14),
                       borderRadius: KRadius.md,
                       boxShadow: const [],
-                      border: Border.all(
-                        color: prCount > 0
-                            ? KColor.ember.withValues(alpha: 0.35)
-                            : _hairline,
-                      ),
+                      // The PR badge says it; no ember frame.
+                      border: Border.all(color: _hairline),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1976,11 +1996,17 @@ class _HeatmapPainter extends CustomPainter {
     ..strokeWidth = 1.4
     ..color = KColor.ember;
 
+  /// The ramp, resolved once per painter: the [_kHeatRamp] getter builds a
+  /// new list each call, which paint() used to do for every one of ~370
+  /// cells.
+  final List<Color> _ramp = _kHeatRamp;
+
   static const _radius = Radius.circular(2.5);
 
   @override
   void paint(Canvas canvas, Size size) {
     final levels = scene.levels;
+    final ramp = _ramp;
     for (var i = 0; i < levels.length; i++) {
       final col = i ~/ 7;
       final row = i % 7;
@@ -1990,7 +2016,7 @@ class _HeatmapPainter extends CustomPainter {
         _kHeatCell,
         _kHeatCell,
       );
-      _cell.color = _kHeatRamp[levels[i].clamp(0, 4)];
+      _cell.color = ramp[levels[i].clamp(0, 4)];
       canvas.drawRRect(RRect.fromRectAndRadius(rect, _radius), _cell);
       if (i == scene.todayIndex) {
         canvas.drawRRect(
@@ -3377,6 +3403,7 @@ class _CalendarStripState extends State<_CalendarStrip> {
         trainedThisMonth++;
       }
     }
+    final monthOrder = _displayMonth.year * 12 + _displayMonth.month;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -3389,191 +3416,217 @@ class _CalendarStripState extends State<_CalendarStrip> {
         padding: const EdgeInsets.fromLTRB(6, 6, 6, KSpacing.md),
         borderRadius: KRadius.xl,
         boxShadow: const [],
-        child: Column(
-          children: [
-            // Month navigation
-            Row(
-              children: [
-                IconButton(
-                  tooltip: 'Previous month',
-                  icon: Icon(
-                    Icons.chevron_left_rounded,
-                    color: KColor.textSecondary,
-                  ),
-                  onPressed: () {
-                    KHaptics.select();
-                    setState(
-                      () => _displayMonth = DateTime(
-                        _displayMonth.year,
-                        _displayMonth.month - 1,
-                      ),
-                    );
-                  },
-                ),
-                Expanded(
-                  child: Column(
-                    children: [
-                      Text(
-                        '${_monthName(_displayMonth.month)} ${_displayMonth.year}',
-                        textAlign: TextAlign.center,
-                        style: KText.h3.copyWith(fontFeatures: _kTabular),
-                      ),
-                      Text(
-                        '$trainedThisMonth training ${trainedThisMonth == 1 ? 'day' : 'days'}',
-                        textAlign: TextAlign.center,
-                        style: KText.caption.copyWith(
-                          fontSize: 12,
-                          color: KColor.textSecondary,
-                          fontFeatures: _kTabular,
+        // A month with five rows or six: the card eases to its new height.
+        child: AnimatedSize(
+          duration: KMotion.of(context, KMotion.standard),
+          curve: KMotion.easeOut,
+          alignment: Alignment.topCenter,
+          child: Column(
+            children: [
+              // Month navigation
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Previous month',
+                    icon: Icon(
+                      Icons.chevron_left_rounded,
+                      color: KColor.textSecondary,
+                    ),
+                    onPressed: () {
+                      KHaptics.select();
+                      setState(
+                        () => _displayMonth = DateTime(
+                          _displayMonth.year,
+                          _displayMonth.month - 1,
                         ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Next month',
-                  icon: Icon(
-                    Icons.chevron_right_rounded,
-                    color: KColor.textSecondary,
+                  // The month and its count roll the way you paged.
+                  Expanded(
+                    child: Column(
+                      children: [
+                        KTextMorph(
+                          '${_monthName(_displayMonth.month)} ${_displayMonth.year}',
+                          order: monthOrder,
+                          style: KText.h3.copyWith(fontFeatures: _kTabular),
+                        ),
+                        KTextMorph(
+                          '$trainedThisMonth training ${trainedThisMonth == 1 ? 'day' : 'days'}',
+                          order: monthOrder,
+                          style: KText.caption.copyWith(
+                            fontSize: 12,
+                            color: KColor.textSecondary,
+                            fontFeatures: _kTabular,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  onPressed: () {
-                    KHaptics.select();
-                    setState(
-                      () => _displayMonth = DateTime(
-                        _displayMonth.year,
-                        _displayMonth.month + 1,
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            // Day headers
-            ExcludeSemantics(
-              child: Row(
-                children: const ['M', 'T', 'W', 'T', 'F', 'S', 'S']
-                    .map(
-                      (d) => Expanded(
-                        child: Center(
-                          child: Text(
-                            d,
-                            style: KText.label.copyWith(
-                              fontSize: 11,
-                              letterSpacing: 0.2,
+                  IconButton(
+                    tooltip: 'Next month',
+                    icon: Icon(
+                      Icons.chevron_right_rounded,
+                      color: KColor.textSecondary,
+                    ),
+                    onPressed: () {
+                      KHaptics.select();
+                      setState(
+                        () => _displayMonth = DateTime(
+                          _displayMonth.year,
+                          _displayMonth.month + 1,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              // Day headers
+              ExcludeSemantics(
+                child: Row(
+                  children: const ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+                      .map(
+                        (d) => Expanded(
+                          child: Center(
+                            child: Text(
+                              d,
+                              style: KText.label.copyWith(
+                                fontSize: 11,
+                                letterSpacing: 0.2,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    )
-                    .toList(),
+                      )
+                      .toList(),
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            // Grid
-            for (int row = 0; row < rows; row++)
-              Row(
-                children: List.generate(7, (col) {
-                  final cell = row * 7 + col;
-                  if (cell < startOffset || cell >= startOffset + daysInMonth) {
-                    return const Expanded(child: SizedBox(height: 48));
-                  }
-                  final day = cell - startOffset + 1;
-                  final date = DateTime(
-                    _displayMonth.year,
-                    _displayMonth.month,
-                    day,
-                  );
-                  final trained = _hasSession(date);
-                  final isToday = _dateKey(date) == _dateKey(now);
-                  final isSelected =
-                      widget.selectedDate != null &&
-                      _dateKey(date) == _dateKey(widget.selectedDate!);
-
-                  final VoidCallback? pick = trained
-                      ? () {
-                          KHaptics.select();
-                          widget.onDateSelected(date);
-                        }
-                      : null;
-                  return Expanded(
-                    child: Semantics(
-                      button: trained,
-                      selected: isSelected,
-                      label:
-                          '$day ${_monthName(_displayMonth.month)}'
-                          '${trained ? ', workout logged' : ''}${isToday ? ', today' : ''}',
-                      // excludeSemantics drops the detector's tap, so a
-                      // screen reader gets it back here.
-                      onTap: pick,
-                      excludeSemantics: true,
-                      // The whole 48 dp cell takes the tap; the visible day
-                      // sits inside it.
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: pick,
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          alignment: Alignment.center,
-                          child: AnimatedContainer(
-                            duration: KMotion.of(context, KMotion.quick),
-                            curve: KMotion.easeOut,
-                            margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-                            constraints: const BoxConstraints(minHeight: 40),
-                            // Selected = ink; trained = an ink tint + dot;
-                            // today = a hairline ring.
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? KColor.ink
-                                  : trained
-                                  ? KColor.ink.withValues(
-                                      alpha: KColor.isDark ? 0.10 : 0.07,
-                                    )
-                                  : Colors.transparent,
-                              borderRadius: KRadius.sm,
-                              border: isToday && !isSelected
-                                  ? Border.all(
-                                      color: KColor.fg.withValues(alpha: 0.45),
-                                    )
-                                  : null,
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  '$day',
-                                  style: _num(
-                                    12,
-                                    color: isSelected
-                                        ? KColor.onInk
-                                        : trained
-                                        ? KColor.textPrimary
-                                        : KColor.textMuted,
-                                    weight: trained
-                                        ? FontWeight.w700
-                                        : FontWeight.w400,
-                                  ),
-                                ),
-                                if (trained && !isSelected)
-                                  Container(
-                                    margin: const EdgeInsets.only(top: 2),
-                                    width: 4,
-                                    height: 4,
+              const SizedBox(height: 4),
+              // Grid: a new month cross-fades in (quick) instead of snapping;
+              // the month going out takes no taps.
+              AnimatedSwitcher(
+                duration: KMotion.of(context, KMotion.quick),
+                switchInCurve: KMotion.easeOut,
+                switchOutCurve: KMotion.accelerate,
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.topCenter,
+                  children: [...previous, ?current],
+                ),
+                transitionBuilder: (child, anim) => IgnorePointer(
+                  ignoring: child.key != ValueKey(monthOrder),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Column(
+                  key: ValueKey(monthOrder),
+                  children: [
+                    for (int row = 0; row < rows; row++)
+                      Row(
+                        children: List.generate(7, (col) {
+                          final cell = row * 7 + col;
+                          if (cell < startOffset || cell >= startOffset + daysInMonth) {
+                            return const Expanded(child: SizedBox(height: 48));
+                          }
+                          final day = cell - startOffset + 1;
+                          final date = DateTime(
+                            _displayMonth.year,
+                            _displayMonth.month,
+                            day,
+                          );
+                          final trained = _hasSession(date);
+                          final isToday = _dateKey(date) == _dateKey(now);
+                          final isSelected =
+                              widget.selectedDate != null &&
+                              _dateKey(date) == _dateKey(widget.selectedDate!);
+        
+                          final VoidCallback? pick = trained
+                              ? () {
+                                  KHaptics.select();
+                                  widget.onDateSelected(date);
+                                }
+                              : null;
+                          return Expanded(
+                            child: Semantics(
+                              button: trained,
+                              selected: isSelected,
+                              label:
+                                  '$day ${_monthName(_displayMonth.month)}'
+                                  '${trained ? ', workout logged' : ''}${isToday ? ', today' : ''}',
+                              // excludeSemantics drops the detector's tap, so a
+                              // screen reader gets it back here.
+                              onTap: pick,
+                              excludeSemantics: true,
+                              // The whole 48 dp cell takes the tap; the visible day
+                              // sits inside it.
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: pick,
+                                child: Container(
+                                  constraints: const BoxConstraints(minHeight: 48),
+                                  alignment: Alignment.center,
+                                  child: AnimatedContainer(
+                                    duration: KMotion.of(context, KMotion.quick),
+                                    curve: KMotion.easeOut,
+                                    margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+                                    constraints: const BoxConstraints(minHeight: 40),
+                                    // Selected = ink; trained = an ink tint + dot;
+                                    // today = a hairline ring.
                                     decoration: BoxDecoration(
-                                      color: KColor.ink,
-                                      shape: BoxShape.circle,
+                                      color: isSelected
+                                          ? KColor.ink
+                                          : trained
+                                          ? KColor.ink.withValues(
+                                              alpha: KColor.isDark ? 0.10 : 0.07,
+                                            )
+                                          : Colors.transparent,
+                                      borderRadius: KRadius.sm,
+                                      border: isToday && !isSelected
+                                          ? Border.all(
+                                              color: KColor.fg.withValues(alpha: 0.45),
+                                            )
+                                          : null,
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          '$day',
+                                          style: _num(
+                                            12,
+                                            color: isSelected
+                                                ? KColor.onInk
+                                                : trained
+                                                ? KColor.textPrimary
+                                                : KColor.textMuted,
+                                            weight: trained
+                                                ? FontWeight.w700
+                                                : FontWeight.w400,
+                                          ),
+                                        ),
+                                        if (trained && !isSelected)
+                                          Container(
+                                            margin: const EdgeInsets.only(top: 2),
+                                            width: 4,
+                                            height: 4,
+                                            decoration: BoxDecoration(
+                                              color: KColor.ink,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
-                              ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                          );
+                        }),
                       ),
-                    ),
-                  );
-                }),
+                  ],
+                ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -3608,10 +3661,29 @@ class _SessionsTab extends StatefulWidget {
   State<_SessionsTab> createState() => _SessionsTabState();
 }
 
-class _SessionsTabState extends State<_SessionsTab> {
+class _SessionsTabState extends State<_SessionsTab>
+    with SingleTickerProviderStateMixin {
   DateTime? _selectedDate;
   String _searchQuery = '';
   final _searchCtrl = TextEditingController();
+
+  /// Picking or clearing a calendar day swaps the list: the new results fade
+  /// in (quick) instead of snapping. Typing in search updates in place.
+  late final AnimationController _listFade = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+
+  void _fadeInResults() {
+    final d = KMotion.of(context, KMotion.quick);
+    if (d == Duration.zero) {
+      _listFade.value = 1;
+      return;
+    }
+    _listFade
+      ..duration = d
+      ..forward(from: 0);
+  }
 
   static String _dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -3630,6 +3702,7 @@ class _SessionsTabState extends State<_SessionsTab> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _listFade.dispose();
     super.dispose();
   }
 
@@ -3669,6 +3742,7 @@ class _SessionsTabState extends State<_SessionsTab> {
       _selectedDate = null;
       _searchCtrl.clear();
     });
+    _fadeInResults();
   }
 
   // Filtered buckets, memoised on what they depend on: the calendar tap,
@@ -3742,6 +3816,7 @@ class _SessionsTabState extends State<_SessionsTab> {
                     ? null
                     : date;
               });
+              _fadeInResults();
             },
           ),
         ),
@@ -3827,43 +3902,59 @@ class _SessionsTabState extends State<_SessionsTab> {
         else if (buckets.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
-            child: KEmptyState(
-              type: KEmptyStateType.general,
-              title: 'No matches',
-              message: 'Try a different search, or clear the date you picked.',
-              actionLabel: 'Clear filters',
-              onAction: _clearAll,
+            child: FadeTransition(
+              opacity: _listFade,
+              child: KEmptyState(
+                type: KEmptyStateType.general,
+                title: 'No matches',
+                message: 'Try a different search, or clear the date you picked.',
+                actionLabel: 'Clear filters',
+                onAction: _clearAll,
+              ),
             ),
           )
         else
-          SliverList(
-            delegate: SliverChildBuilderDelegate((context, i) {
-              final (title, sessions) = buckets[i];
-              return _SessionGroupSection(
-                title: title,
-                sessions: sessions,
-                service: widget.service,
-              );
-            }, childCount: buckets.length),
-          ),
+          // One group per week: its header pins under the app bar while
+          // the week's sessions scroll beneath it, then leaves with them.
+          for (final (title, sessions) in buckets)
+            SliverFadeTransition(
+              key: ValueKey('week-$title'),
+              opacity: _listFade,
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  PinnedHeaderSliver(
+                    child: _SessionGroupHeader(title: title, sessions: sessions),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(KSpacing.lg, 0, KSpacing.lg, 4),
+                    sliver: SliverList.builder(
+                      itemCount: sessions.length,
+                      itemBuilder: (context, i) => _SessionTile(
+                        session: sessions[i],
+                        service: widget.service,
+                        isFirst: i == 0,
+                        isLast: i == sessions.length - 1,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         SliverPadding(padding: EdgeInsets.only(bottom: bottom)),
       ],
     );
   }
 }
 
-// ─── Session Group Section (one week on the timeline) ─────────────────────────
+// ─── Session Group Header (one week on the timeline) ──────────────────────────
+// Pinned while its week scrolls by (PinnedHeaderSliver), so it sits on the
+// page colour: the sessions pass beneath it, never through it.
 
-class _SessionGroupSection extends StatelessWidget {
+class _SessionGroupHeader extends StatelessWidget {
   final String title;
   final List<WorkoutSession> sessions;
-  final WorkoutService service;
 
-  const _SessionGroupSection({
-    required this.title,
-    required this.sessions,
-    required this.service,
-  });
+  const _SessionGroupHeader({required this.title, required this.sessions});
 
   @override
   Widget build(BuildContext context) {
@@ -3871,53 +3962,41 @@ class _SessionGroupSection extends StatelessWidget {
       0,
       (s, w) => s + w.totalWorkingVolume,
     );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 0, KSpacing.lg, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, KSpacing.lg, 0, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    // Sentence case: 'This Week' → 'This week'; 'Week of …'
-                    // already reads correctly.
-                    child: Text(
-                      title.replaceAll(' Week', ' week'),
-                      style: KText.h3.copyWith(
-                        fontSize: 14,
-                        color: KColor.textSecondary,
-                      ),
-                    ),
+    return ColoredBox(
+      color: KColor.bg,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.lg, KSpacing.lg, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                // Sentence case: 'This Week' to 'This week'; 'Week of ...'
+                // already reads correctly.
+                child: Text(
+                  title.replaceAll(' Week', ' week'),
+                  style: KText.h3.copyWith(
+                    fontSize: 14,
+                    color: KColor.textSecondary,
                   ),
                 ),
-                const SizedBox(width: KSpacing.sm),
-                Flexible(
-                  child: Text(
-                    '${sessions.length} · ${totalVol.toStringAsFixed(0)} kg total',
-                    textAlign: TextAlign.end,
-                    style: _num(
-                      12,
-                      color: KColor.textMuted,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
+              ),
+            ),
+            const SizedBox(width: KSpacing.sm),
+            Flexible(
+              child: Text(
+                '${sessions.length} · ${totalVol.toStringAsFixed(0)} kg total',
+                textAlign: TextAlign.end,
+                style: _num(
+                  12,
+                  color: KColor.textMuted,
+                  weight: FontWeight.w600,
                 ),
-              ],
+              ),
             ),
-          ),
-          for (var i = 0; i < sessions.length; i++)
-            _SessionTile(
-              session: sessions[i],
-              service: service,
-              isFirst: i == 0,
-              isLast: i == sessions.length - 1,
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -4471,8 +4550,11 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
         ),
         children: [
           // Session meta (hero)
+          // Fade only: the page itself slides in, and a rise on top of that
+          // read as diagonal motion (and moved the hero's landing spot).
           KReveal(
             index: 0,
+            rise: 0,
             child: KCard(
               padding: const EdgeInsets.all(KSpacing.lg),
               borderRadius: KRadius.xl,
@@ -4564,6 +4646,7 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
           // Planned vs Executed Structure Section
           KReveal(
             index: 1,
+            rise: 0,
             child: KCard(
               padding: const EdgeInsets.all(KSpacing.lg),
               borderRadius: KRadius.lg,
@@ -4632,7 +4715,7 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
           ),
           const SizedBox(height: KSpacing.lg),
 
-          KReveal(index: 2, child: _buildProgressionContext()),
+          KReveal(index: 2, rise: 0, child: _buildProgressionContext()),
 
           // Exercise breakdown timeline
           const _SectionHeader('Exercises'),
