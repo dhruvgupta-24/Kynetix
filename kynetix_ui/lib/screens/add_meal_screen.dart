@@ -25,6 +25,7 @@ import '../services/cloud_sync_service.dart';
 import '../services/saved_meal_service.dart';
 import '../services/kyno_context_service.dart';
 import '../ui/k_rolling.dart';
+import '../ui/k_toast.dart';
 import '../widgets/k_progress_line.dart';
 import '../widgets/k_success_check.dart';
 import 'barcode_scanner_screen.dart';
@@ -35,6 +36,12 @@ import '../services/analytics_service.dart';
 class DeleteSentinel {
   const DeleteSentinel();
 }
+
+/// How long a "Logged" face waits after its check is drawn: only as long as
+/// [KSuccessPill]'s label takes to settle (it lands at 1.2 times the draw),
+/// so the screen closes right after the check. Duration.zero would push the
+/// label's Interval past 1.0 and trip its assert.
+const Duration _loggedMomentHold = Duration(milliseconds: 60);
 
 class AddMealScreen extends StatefulWidget {
   final MealSection section;
@@ -130,6 +137,19 @@ class _IngredientRow {
   /// [CurryPortionLearner] how much they really eat.
   double? sizedGrams;
 
+  /// Its step in the editor's one entrance. Rows that arrive with an
+  /// estimate cascade in order; rows added later (an extra, a scanned pack,
+  /// "Add ingredient") enter at once, with no wait.
+  int revealIndex = 0;
+
+  /// Removed from the meal but still on screen while it leaves. Its text
+  /// and numbers stay alive until the Undo window closes.
+  bool leaving = false;
+
+  /// Brought back by Undo after it had gone: grows back in place.
+  bool restored = false;
+  bool disposed = false;
+
   _IngredientRow({
     required String rawText,
     required this.parsed,
@@ -178,8 +198,7 @@ class _IngredientRow {
   }
 }
 
-class _AddMealScreenState extends State<AddMealScreen>
-    with SingleTickerProviderStateMixin {
+class _AddMealScreenState extends State<AddMealScreen> {
   final _controller = TextEditingController();
   final _focusNode  = FocusNode();
 
@@ -187,18 +206,10 @@ class _AddMealScreenState extends State<AddMealScreen>
   bool _loading = false;
   String? _error;
 
-  /// Kyno "thinking" pulse on the composer. Runs ONLY while estimating and
-  /// only when ambient motion is allowed — see [_syncPulse].
-  late final AnimationController _pulseCtrl;
-  late final Animation<double>   _pulse;
-
-  bool _composerFocused = false;
+  /// The composer's focus ring. Only the composer's frame listens, so focus
+  /// moving in or out never rebuilds the rest of the editor.
+  final ValueNotifier<bool> _composerFocused = ValueNotifier<bool>(false);
   bool _saving = false;
-
-  /// Presentation only: the estimate has landed and the progress line is
-  /// closing its last stretch before the result cross-fades in. Every piece
-  /// of logic reads [_loading] / [_result], never this.
-  bool _finishingEstimate = false;
 
   /// Presentation only: the meal is saved and the button is showing its
   /// drawn check; the screen closes when that moment ends.
@@ -206,6 +217,15 @@ class _AddMealScreenState extends State<AddMealScreen>
   Completer<void>? _loggedMoment;
 
   final List<_IngredientRow> _rows = [];
+
+  /// What the ingredient list draws: [_rows] plus removed rows on their way
+  /// out, each where it was.
+  final List<_IngredientRow> _shown = [];
+
+  /// Removed rows that Undo can still bring back.
+  final Set<_IngredientRow> _undoable = {};
+  bool _undoToastOpen = false;
+  int _undoToken = 0;
   late bool _rememberEdits = widget.photo == null;
 
   /// The estimate came from a scanned barcode (analytics method only).
@@ -246,13 +266,6 @@ class _AddMealScreenState extends State<AddMealScreen>
       _controller.text = widget.initialText!;
     }
     _focusNode.addListener(_onComposerFocusChanged);
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: KMotion.slow,
-    );
-    _pulse = Tween<double>(begin: 0.35, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseCtrl, curve: KMotion.emphasizedCurve),
-    );
     // Auto-calculate when opened with suggestion text.
     if (widget.initialText != null && widget.initialEntry == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _calculate());
@@ -267,26 +280,8 @@ class _AddMealScreenState extends State<AddMealScreen>
 
   void _onComposerFocusChanged() {
     if (!mounted) return;
-    final focused = _focusNode.hasFocus;
-    if (focused != _composerFocused) setState(() => _composerFocused = focused);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Reduced-motion can flip at runtime; re-resolve the pulse.
-    _syncPulse();
-  }
-
-  /// Starts the Kyno pulse only while estimating and only when ambient motion
-  /// is allowed; otherwise parks it (static glow while estimating, hidden
-  /// otherwise). Never leaves a repeat() running after estimation ends.
-  void _syncPulse() {
-    if (!mounted) return;
-    // The wait is shown by the calm progress line under the button, so the
-    // composer border just holds still while estimating: no pulsing loop.
-    if (_pulseCtrl.isAnimating) _pulseCtrl.stop();
-    _pulseCtrl.value = _loading ? 1.0 : 0.0;
+    // A ValueNotifier only notifies on a real change.
+    _composerFocused.value = _focusNode.hasFocus;
   }
 
   void _onTextChanged() {
@@ -348,30 +343,121 @@ class _AddMealScreenState extends State<AddMealScreen>
     _controller.dispose();
     _focusNode.removeListener(_onComposerFocusChanged);
     _focusNode.dispose();
-    _pulseCtrl.stop();
-    _pulseCtrl.dispose();
+    _composerFocused.dispose();
     _clearRows();
     _totalsTick.dispose();
     super.dispose();
   }
 
+  /// Every row goes: the meal is being replaced (a new estimate, a saved
+  /// meal) or the screen is closing. A pending Undo can't bring a row of the
+  /// old meal back, so its toast goes too.
   void _clearRows() {
-    for (final row in _rows) {
-      row.calCtrl.removeListener(_onMacroFieldChanged);
-      row.proCtrl.removeListener(_onMacroFieldChanged);
-      row.carbCtrl.removeListener(_onMacroFieldChanged);
-      row.fatCtrl.removeListener(_onMacroFieldChanged);
-      row.fibCtrl.removeListener(_onMacroFieldChanged);
-
-      row.calCtrl.dispose();
-      row.proCtrl.dispose();
-      row.carbCtrl.dispose();
-      row.fatCtrl.dispose();
-      row.fibCtrl.dispose();
-      row.textCtrl.dispose();
-      row.focusNode.dispose();
+    _closeUndo();
+    for (final row in {..._rows, ..._shown, ..._undoable}) {
+      _disposeRow(row);
     }
     _rows.clear();
+    _shown.clear();
+    _undoable.clear();
+  }
+
+  void _disposeRow(_IngredientRow row) {
+    if (row.disposed) return;
+    row.disposed = true;
+    row.calCtrl.removeListener(_onMacroFieldChanged);
+    row.proCtrl.removeListener(_onMacroFieldChanged);
+    row.carbCtrl.removeListener(_onMacroFieldChanged);
+    row.fatCtrl.removeListener(_onMacroFieldChanged);
+    row.fibCtrl.removeListener(_onMacroFieldChanged);
+
+    row.calCtrl.dispose();
+    row.proCtrl.dispose();
+    row.carbCtrl.dispose();
+    row.fatCtrl.dispose();
+    row.fibCtrl.dispose();
+    row.textCtrl.dispose();
+    row.focusNode.dispose();
+  }
+
+  /// Totals follow the macro fields, and a changed food is re-read when its
+  /// field loses focus.
+  void _wireRow(_IngredientRow row) {
+    row.calCtrl.addListener(_onMacroFieldChanged);
+    row.proCtrl.addListener(_onMacroFieldChanged);
+    row.carbCtrl.addListener(_onMacroFieldChanged);
+    row.fatCtrl.addListener(_onMacroFieldChanged);
+    row.fibCtrl.addListener(_onMacroFieldChanged);
+
+    row.focusNode.addListener(() {
+      if (!row.focusNode.hasFocus) {
+        _onFocusLost(row);
+      }
+    });
+  }
+
+  /// One editable row for [item], with its tags read from [result] (where
+  /// its numbers came from).
+  _IngredientRow _rowFromItem(NutritionItem item, NutritionResult result) {
+    final rawText = _constructItemString(ParsedFoodItem(
+      rawChunk: item.name,
+      normalizedName: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+    ));
+    final parsedItem = ParsedFoodItem(
+      rawChunk: item.name,
+      normalizedName: item.name,
+      quantity: item.quantity,
+      unit: item.unit,
+    );
+
+    final cal = (item.calories.min + item.calories.max) / 2;
+    final pro = (item.protein.min + item.protein.max) / 2;
+    final carb = item.carbohydrates != null ? (item.carbohydrates!.min + item.carbohydrates!.max) / 2 : 0.0;
+    final fat = item.fat != null ? (item.fat!.min + item.fat!.max) / 2 : 0.0;
+    final fib = item.fiber != null ? (item.fiber!.min + item.fiber!.max) / 2 : 0.0;
+
+    final role = FoodRoleClassifier.classify(item.name);
+    final (stored, source) = UserNutritionMemory.instance.lookupWithSource(item.name);
+
+    final row = _IngredientRow(
+      rawText: rawText,
+      parsed: parsedItem,
+      cal: cal,
+      pro: pro,
+      carb: carb,
+      fat: fat,
+      fib: fib,
+      role: role,
+      source: source,
+      isSaved: stored != null,
+      originalCalories: cal,
+    )
+      ..micros = item.micros
+      ..microsKcal = cal
+      ..shared = stored == null && NutritionPipeline.usedSharedNumbers(result, item.name)
+      ..own = stored == null && NutritionPipeline.usedOwnNumbers(result, item.name)
+      ..styled = NutritionPipeline.usedStyleScaling(result, item.name)
+      ..offlineGuess = item.offlineGuess
+      ..carbSized = item.unit == 'g' &&
+          item.mode == EstimationMode.contextualIntake &&
+          (IndianCurryTable.match(item.name) != null || role == FoodRole.accompaniment);
+    if (row.carbSized) row.sizedGrams = item.quantity;
+    _wireRow(row);
+    return row;
+  }
+
+  /// Adds [items] as new rows under the ones already here. The rows above
+  /// keep their fields, focus and edits, and don't play their entrance
+  /// again. Call inside setState.
+  void _appendRows(List<NutritionItem> items, NutritionResult source) {
+    for (final item in items) {
+      final row = _rowFromItem(item, source);
+      _rows.add(row);
+      _shown.add(row);
+    }
+    _updateTotalsAndValidate();
   }
 
   void _initRowsFromResult(NutritionResult result) {
@@ -396,65 +482,10 @@ class _AddMealScreenState extends State<AddMealScreen>
           ];
 
     for (final item in effectiveItems) {
-      final rawText = _constructItemString(ParsedFoodItem(
-        rawChunk: item.name,
-        normalizedName: item.name,
-        quantity: item.quantity,
-        unit: item.unit,
-      ));
-      final parsedItem = ParsedFoodItem(
-        rawChunk: item.name,
-        normalizedName: item.name,
-        quantity: item.quantity,
-        unit: item.unit,
-      );
-
-      final cal = (item.calories.min + item.calories.max) / 2;
-      final pro = (item.protein.min + item.protein.max) / 2;
-      final carb = item.carbohydrates != null ? (item.carbohydrates!.min + item.carbohydrates!.max) / 2 : 0.0;
-      final fat = item.fat != null ? (item.fat!.min + item.fat!.max) / 2 : 0.0;
-      final fib = item.fiber != null ? (item.fiber!.min + item.fiber!.max) / 2 : 0.0;
-
-      final role = FoodRoleClassifier.classify(item.name);
-      final (stored, source) = UserNutritionMemory.instance.lookupWithSource(item.name);
-
-      final row = _IngredientRow(
-        rawText: rawText,
-        parsed: parsedItem,
-        cal: cal,
-        pro: pro,
-        carb: carb,
-        fat: fat,
-        fib: fib,
-        role: role,
-        source: source,
-        isSaved: stored != null,
-        originalCalories: cal,
-      )
-        ..micros = item.micros
-        ..microsKcal = cal
-        ..shared = stored == null && NutritionPipeline.usedSharedNumbers(result, item.name)
-        ..own = stored == null && NutritionPipeline.usedOwnNumbers(result, item.name)
-        ..styled = NutritionPipeline.usedStyleScaling(result, item.name)
-        ..offlineGuess = item.offlineGuess
-        ..carbSized = item.unit == 'g' &&
-            item.mode == EstimationMode.contextualIntake &&
-            (IndianCurryTable.match(item.name) != null || role == FoodRole.accompaniment);
-      if (row.carbSized) row.sizedGrams = item.quantity;
-
-      row.calCtrl.addListener(_onMacroFieldChanged);
-      row.proCtrl.addListener(_onMacroFieldChanged);
-      row.carbCtrl.addListener(_onMacroFieldChanged);
-      row.fatCtrl.addListener(_onMacroFieldChanged);
-      row.fibCtrl.addListener(_onMacroFieldChanged);
-
-      row.focusNode.addListener(() {
-        if (!row.focusNode.hasFocus) {
-          _onFocusLost(row);
-        }
-      });
-
+      // A fresh meal: its rows cascade in after the summary and header.
+      final row = _rowFromItem(item, result)..revealIndex = 4 + _rows.length;
       _rows.add(row);
+      _shown.add(row);
     }
     _updateTotalsAndValidate();
     debugPrint('''
@@ -477,6 +508,8 @@ class _AddMealScreenState extends State<AddMealScreen>
   }
 
   Future<void> _onFocusLost(_IngredientRow row) async {
+    // A removed row (leaving, or waiting on Undo) is not re-read.
+    if (row.disposed || !_rows.contains(row)) return;
     final text = row.textCtrl.text.trim();
     if (text.isEmpty || text == row.lastParsedText) return;
     row.lastParsedText = text;
@@ -708,8 +741,8 @@ class _AddMealScreenState extends State<AddMealScreen>
     }
   }
 
-  void _resetItemToOriginal(int index) {
-    final row = _rows[index];
+  void _resetItemToOriginal(_IngredientRow row) {
+    if (row.disposed) return;
     // Every macro, not only calories: a reset must undo the whole edit.
     row.calCtrl.text = row.originalCalories.toStringAsFixed(0);
     row.proCtrl.text = row.originalProtein.toStringAsFixed(1);
@@ -739,46 +772,84 @@ class _AddMealScreenState extends State<AddMealScreen>
       isSaved: false,
       originalCalories: 100,
     );
-
-    row.calCtrl.addListener(_onMacroFieldChanged);
-    row.proCtrl.addListener(_onMacroFieldChanged);
-    row.carbCtrl.addListener(_onMacroFieldChanged);
-    row.fatCtrl.addListener(_onMacroFieldChanged);
-    row.fibCtrl.addListener(_onMacroFieldChanged);
-
-    row.focusNode.addListener(() {
-      if (!row.focusNode.hasFocus) {
-        _onFocusLost(row);
-      }
-    });
+    _wireRow(row);
 
     setState(() {
       _rows.add(row);
+      _shown.add(row);
     });
     _updateTotalsAndValidate();
   }
 
-  void _deleteRow(int index) {
-    final row = _rows[index];
-    row.calCtrl.removeListener(_onMacroFieldChanged);
-    row.proCtrl.removeListener(_onMacroFieldChanged);
-    row.carbCtrl.removeListener(_onMacroFieldChanged);
-    row.fatCtrl.removeListener(_onMacroFieldChanged);
-    row.fibCtrl.removeListener(_onMacroFieldChanged);
-
-    row.calCtrl.dispose();
-    row.proCtrl.dispose();
-    row.carbCtrl.dispose();
-    row.fatCtrl.dispose();
-    row.fibCtrl.dispose();
-    row.textCtrl.dispose();
-    row.focusNode.dispose();
-
+  /// Takes the row out of the meal at once (totals, saving and curry sizing
+  /// stop counting it), lets it leave on screen, and offers Undo. Its text
+  /// and numbers are kept until the Undo window closes.
+  void _deleteRow(_IngredientRow row) {
+    final at = _rows.indexOf(row);
+    if (at < 0) return;
+    // Put the keyboard away with it; a removed row is never re-read.
+    if (row.focusNode.hasFocus) row.focusNode.unfocus();
     setState(() {
-      _rows.removeAt(index);
+      _rows.removeAt(at);
+      row.leaving = true;
+      _undoable.add(row);
     });
     _resizeCarbSizedCurries();
     _updateTotalsAndValidate();
+    _offerUndo(row, at);
+  }
+
+  void _offerUndo(_IngredientRow row, int at) {
+    final name = row.textCtrl.text.trim();
+    final token = ++_undoToken;
+    _undoToastOpen = true;
+    showKToast(
+      context,
+      name.isEmpty ? 'Ingredient removed.' : 'Removed $name.',
+      actionLabel: 'Undo',
+      onAction: () => _restoreRow(row, at),
+    ).then((_) {
+      if (token == _undoToken) _undoToastOpen = false;
+      // Undo is no longer on offer for this row: let it go once it is off
+      // screen (restored rows are back in the meal and stay).
+      if (!_undoable.remove(row)) return;
+      if (!_shown.contains(row) && !_rows.contains(row)) _disposeRow(row);
+    });
+  }
+
+  /// Undo: the row goes back where it was, with everything it held.
+  void _restoreRow(_IngredientRow row, int at) {
+    if (!mounted || row.disposed || !_undoable.remove(row)) return;
+    setState(() {
+      row.leaving = false;
+      _rows.insert(at.clamp(0, _rows.length), row);
+      if (!_shown.contains(row)) {
+        // Already gone: it grows back in just above the row that now
+        // follows it.
+        row.restored = true;
+        final i = _rows.indexOf(row);
+        final next = i + 1 < _rows.length ? _shown.indexOf(_rows[i + 1]) : -1;
+        _shown.insert(next < 0 ? _shown.length : next, row);
+      }
+    });
+    _resizeCarbSizedCurries();
+    _updateTotalsAndValidate();
+  }
+
+  /// A removed row has finished leaving the screen.
+  void _onRowGone(_IngredientRow row) {
+    if (!mounted || !row.leaving || !_shown.contains(row)) return;
+    setState(() => _shown.remove(row));
+    if (!_undoable.contains(row)) _disposeRow(row);
+  }
+
+  /// Closes this screen's Undo toast if it is still the one showing (a
+  /// newer toast has already replaced it otherwise).
+  void _closeUndo() {
+    if (_undoToastOpen) {
+      _undoToastOpen = false;
+      KToaster.hide();
+    }
   }
 
   Future<void> _calculate() async {
@@ -797,19 +868,17 @@ class _AddMealScreenState extends State<AddMealScreen>
     _focusNode.unfocus();
     // Haptic for the commit is fired by the tap surface (KButton / keyboard
     // submit), so this method stays silent and fires exactly once per action.
-    setState(() { _loading = true; _result = null; _error = null; _finishingEstimate = false; });
-    _syncPulse();
+    setState(() { _loading = true; _result = null; _error = null; });
     try {
       final result = await NutritionPipeline.instance.estimateMeal(text);
       if (mounted) {
+        // The answer shows the moment it lands: nothing waits on the
+        // progress line.
         setState(() {
           _result = result;
           _loading = false;
-          // Let the progress line close out before the result fades in.
-          _finishingEstimate = !KMotion.reduced(context);
           _initRowsFromResult(result);
         });
-        _syncPulse();
       }
     } catch (e) {
       if (mounted) {
@@ -818,7 +887,6 @@ class _AddMealScreenState extends State<AddMealScreen>
           _loading = false;
           _error = "Couldn't estimate that just now. Check your connection and try again.";
         });
-        _syncPulse();
       }
     }
   }
@@ -875,7 +943,6 @@ class _AddMealScreenState extends State<AddMealScreen>
   void _mergeIn(NutritionResult scanned, String scannedText) {
     if (_result == null || _rows.isEmpty) {
       setState(() {
-        _finishingEstimate = false;
         _result = scanned;
         _controller.text = scannedText;
         _controller.selection = TextSelection.collapsed(offset: scannedText.length);
@@ -934,7 +1001,9 @@ class _AddMealScreenState extends State<AddMealScreen>
       _controller.text = text;
       _controller.selection = TextSelection.collapsed(offset: _controller.text.length);
       _savedMealMatches = const [];
-      _initRowsFromResult(_result!);
+      // The rows already here stay as they are (edits, focus, tags); the
+      // scanned foods join under them.
+      _appendRows(scanned.items, scanned);
     });
   }
 
@@ -945,6 +1014,18 @@ class _AddMealScreenState extends State<AddMealScreen>
     if (base == null) return;
     KHaptics.commit();
     NutrientRange n(double v) => NutrientRange(min: v, max: v);
+    final extraItem = NutritionItem(
+      name: extra.label.replaceFirst(RegExp(r'^[\d.]+\s*(tsp|tbsp)\s*'), ''),
+      quantity: 1,
+      unit: extra.label.contains('tbsp') ? 'tbsp' : 'tsp',
+      estimated: false,
+      mode: EstimationMode.directQuantity,
+      calories: n(extra.kcal),
+      protein: n(extra.protein),
+      carbohydrates: n(extra.carbs),
+      fat: n(extra.fat),
+      fiber: n(0),
+    );
     final carried = <NutritionItem>[
       for (final row in _rows)
         NutritionItem(
@@ -960,18 +1041,7 @@ class _AddMealScreenState extends State<AddMealScreen>
           fiber: _exact(row.fibCtrl.text),
           offlineGuess: row.offlineGuess && !row.edited,
         ),
-      NutritionItem(
-        name: extra.label.replaceFirst(RegExp(r'^[\d.]+\s*(tsp|tbsp)\s*'), ''),
-        quantity: 1,
-        unit: extra.label.contains('tbsp') ? 'tbsp' : 'tsp',
-        estimated: false,
-        mode: EstimationMode.directQuantity,
-        calories: n(extra.kcal),
-        protein: n(extra.protein),
-        carbohydrates: n(extra.carbs),
-        fat: n(extra.fat),
-        fiber: n(0),
-      ),
+      extraItem,
     ];
     NutrientRange sum(NutrientRange? Function(NutritionItem) f) {
       var v = 0.0;
@@ -999,7 +1069,8 @@ class _AddMealScreenState extends State<AddMealScreen>
       _controller.text = text;
       _controller.selection = TextSelection.collapsed(offset: text.length);
       _savedMealMatches = const [];
-      _initRowsFromResult(_result!);
+      // One more row under the others; nothing above is rebuilt.
+      _appendRows([extraItem], _result!);
     });
   }
 
@@ -1202,17 +1273,21 @@ class _AddMealScreenState extends State<AddMealScreen>
     PersistenceService.notifyLogsChanged();
     KynoContextService.instance.invalidate();
     if (!mounted) return;
-    // Everything above is already written. The button now shows its drawn
-    // check for a beat (instant under reduced motion), then the screen
-    // closes with the entry exactly as before.
+    // The meal is saved without any row removed above: Undo can't bring one
+    // back now.
+    _closeUndo();
+    // Everything above is already written. The button draws its check
+    // (instant under reduced motion), then the screen closes with the entry
+    // exactly as before. Close, back or any tap ends the moment at once.
     await _playLoggedMoment();
     if (!mounted) return;
     Navigator.of(context).pop(entry);
   }
 
-  /// Swaps the save button for its "Logged" face and completes when that
-  /// moment has played. The commit haptic already fired once on the tap
-  /// (KButton), the same frame the save landed, so none is added here.
+  /// Swaps the save button for its "Logged" face and completes when the
+  /// check is drawn, or sooner if the person moves on. The commit haptic
+  /// already fired once on the tap (KButton), the same frame the save
+  /// landed, so none is added here.
   Future<void> _playLoggedMoment() {
     final moment = Completer<void>();
     _loggedMoment = moment;
@@ -1525,77 +1600,56 @@ class _AddMealScreenState extends State<AddMealScreen>
   // ─── Composer ───────────────────────────────────────────────────────────────
 
   Widget _buildComposer() {
-    final focused = _composerFocused;
-    return Stack(
-      children: [
-        AnimatedContainer(
-          duration: KMotion.of(context, KMotion.standard),
-          curve: KMotion.emphasizedCurve,
-          decoration: BoxDecoration(
-            gradient: KShade.raised(focused ? KColor.cardHigh : KColor.card),
-            borderRadius: KRadius.lg,
-            border: Border.all(
-              color: focused
-                  ? KColor.ink
-                  : (KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
-              width: focused ? 1.5 : 1,
-            ),
-            boxShadow: KShadow.card,
+    // Built once per screen build; only the frame below follows focus. The
+    // wait for an estimate is told by the progress line under the button, so
+    // the frame itself holds still while estimating.
+    final field = TextField(
+      controller: _controller,
+      focusNode: _focusNode,
+      style: KText.body.copyWith(fontSize: 17, color: KColor.textPrimary),
+      cursorColor: KColor.ink,
+      minLines: 2,
+      maxLines: 5,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) {
+        if (_controller.text.trim().isNotEmpty && !_loading) {
+          KHaptics.commit();
+        }
+        _calculate();
+      },
+      decoration: InputDecoration(
+        hintText: 'e.g. 2 roti, a katori of dal, some salad',
+        hintStyle: KText.body.copyWith(color: KColor.textMuted),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        filled: false,
+        contentPadding: const EdgeInsets.symmetric(vertical: 14),
+      ),
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: _composerFocused,
+      child: field,
+      builder: (context, focused, field) => AnimatedContainer(
+        duration: KMotion.of(context, KMotion.quick),
+        curve: KMotion.easeOut,
+        decoration: BoxDecoration(
+          gradient: KShade.raised(focused ? KColor.cardHigh : KColor.card),
+          borderRadius: KRadius.lg,
+          border: Border.all(
+            color: focused
+                ? KColor.ink
+                : (KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
+            width: focused ? 1.5 : 1,
           ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: KSpacing.lg,
-            vertical: 4,
-          ),
-          child: TextField(
-            controller: _controller,
-            focusNode: _focusNode,
-            style: KText.body.copyWith(fontSize: 17, color: KColor.textPrimary),
-            cursorColor: KColor.ink,
-            minLines: 2,
-            maxLines: 5,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) {
-              if (_controller.text.trim().isNotEmpty && !_loading) {
-                KHaptics.commit();
-              }
-              _calculate();
-            },
-            decoration: InputDecoration(
-              hintText: 'e.g. 2 roti, a katori of dal, some salad',
-              hintStyle: KText.body.copyWith(color: KColor.textMuted),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              filled: false,
-              contentPadding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-          ),
+          boxShadow: KShadow.card,
         ),
-        // Kyno pulse — only visible while estimating. The controller repeats
-        // only when ambient motion is allowed (see _syncPulse).
-        Positioned.fill(
-          child: IgnorePointer(
-            child: RepaintBoundary(
-              child: AnimatedOpacity(
-                opacity: _loading ? 1 : 0,
-                duration: KMotion.of(context, KMotion.quick),
-                child: FadeTransition(
-                  opacity: _pulse,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: KRadius.lg,
-                      border: Border.all(
-                        color: KColor.ember.withValues(alpha: 0.8),
-                        width: 1.5,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: KSpacing.lg,
+          vertical: 4,
         ),
-      ],
+        child: field,
+      ),
     );
   }
 
@@ -1603,16 +1657,8 @@ class _AddMealScreenState extends State<AddMealScreen>
 
   Widget _buildStateArea() {
     final Widget child;
-    if (_loading || (_finishingEstimate && _result != null)) {
-      // Same key while loading and while finishing, so the progress line is
-      // the same widget that eases to 100% when the estimate lands.
-      child = _EstimateSkeleton(
-        key: const ValueKey('loading'),
-        done: !_loading,
-        onCompleted: () {
-          if (mounted && _finishingEstimate) setState(() => _finishingEstimate = false);
-        },
-      );
+    if (_loading) {
+      child = const _EstimateSkeleton(key: ValueKey('loading'));
     } else if (_result != null) {
       child = KeyedSubtree(
         key: const ValueKey('result'),
@@ -1639,11 +1685,12 @@ class _AddMealScreenState extends State<AddMealScreen>
     // result), so the ingredients below glide up instead of jumping.
     return AnimatedSize(
       duration: KMotion.of(context, KMotion.standard),
-      curve: KMotion.emphasizedCurve,
+      curve: KMotion.easeOut,
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
         duration: KMotion.of(context, KMotion.standard),
-        switchInCurve: KMotion.decelerate,
+        reverseDuration: KMotion.of(context, KMotion.quick),
+        switchInCurve: KMotion.easeOut,
         switchOutCurve: KMotion.accelerate,
         layoutBuilder: (current, previous) => Stack(
           alignment: Alignment.topCenter,
@@ -1653,6 +1700,18 @@ class _AddMealScreenState extends State<AddMealScreen>
       ),
     );
   }
+
+  /// The editor's one entrance: the summary, the header, the rows and the
+  /// notes share a single cascade, capped at five steps (275 ms of stagger)
+  /// with 12 px of travel.
+  static Widget _cascade(int index, Widget child, {bool enabled = true}) => KReveal(
+        index: index,
+        maxIndex: 5,
+        rise: 12,
+        duration: KMotion.standard,
+        enabled: enabled,
+        child: child,
+      );
 
   /// The estimate preview: calories → protein → confidence & macro split,
   /// revealed in one stagger. Values are the live totals (single numbers —
@@ -1679,9 +1738,9 @@ class _AddMealScreenState extends State<AddMealScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: KReveal(
-                  index: 0,
-                  child: _HeroStat(
+                child: _cascade(
+                  0,
+                  _HeroStat(
                     label: 'Calories',
                     icon: KIcons.calories,
                     value: _totalCal,
@@ -1693,9 +1752,9 @@ class _AddMealScreenState extends State<AddMealScreen>
               ),
               const SizedBox(width: KSpacing.md),
               Expanded(
-                child: KReveal(
-                  index: 1,
-                  child: _HeroStat(
+                child: _cascade(
+                  1,
+                  _HeroStat(
                     label: 'Protein',
                     icon: KIcons.protein,
                     value: _totalPro,
@@ -1708,9 +1767,9 @@ class _AddMealScreenState extends State<AddMealScreen>
             ],
           ),
           const SizedBox(height: KSpacing.md),
-          KReveal(
-            index: 2,
-            child: Wrap(
+          _cascade(
+            2,
+            Wrap(
               spacing: KSpacing.sm,
               runSpacing: KSpacing.sm,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -1815,9 +1874,9 @@ class _AddMealScreenState extends State<AddMealScreen>
   }
 
   Widget _buildIngredientsHeader() {
-    return KReveal(
-      index: 3,
-      child: Column(
+    return _cascade(
+      3,
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -1871,12 +1930,18 @@ class _AddMealScreenState extends State<AddMealScreen>
     );
   }
 
-  Widget _buildIngredientCard(int i) {
-    final row = _rows[i];
-    return KReveal(
+  Widget _buildIngredientCard(_IngredientRow row) {
+    // Keyed by the row itself, so adding or removing a row never rebuilds,
+    // re-reveals or unfocuses the others.
+    return _RowPresence(
       key: ObjectKey(row),
-      index: 4 + i,
-      child: Container(
+      leaving: row.leaving,
+      enter: row.restored,
+      onGone: () => _onRowGone(row),
+      child: _cascade(
+        row.revealIndex,
+        enabled: !row.restored,
+        Container(
         margin: const EdgeInsets.only(bottom: KSpacing.lg),
         padding: const EdgeInsets.fromLTRB(KSpacing.lg, 10, 6, 10),
         decoration: BoxDecoration(
@@ -1926,11 +1991,11 @@ class _AddMealScreenState extends State<AddMealScreen>
                 IconButton(
                   icon: Icon(
                     Icons.delete_outline_rounded,
-                    color: KColor.danger,
+                    color: KColor.textSecondary,
                     size: 20,
                   ),
                   tooltip: 'Remove ingredient',
-                  onPressed: () => _deleteRow(i),
+                  onPressed: () => _deleteRow(row),
                 ),
               ],
             ),
@@ -2022,7 +2087,7 @@ class _AddMealScreenState extends State<AddMealScreen>
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: TextButton.icon(
-                onPressed: () => _resetItemToOriginal(i),
+                onPressed: () => _resetItemToOriginal(row),
                 icon: const Icon(Icons.undo_rounded, size: 14),
                 label: const Text('Reset to estimate'),
                 style: TextButton.styleFrom(
@@ -2039,28 +2104,31 @@ class _AddMealScreenState extends State<AddMealScreen>
           ],
         ),
       ),
+      ),
     );
   }
 
   Widget _buildAssumptions() {
     final warnings = _result?.userFacingWarnings ?? const <String>[];
     if (warnings.isEmpty) return const SizedBox.shrink();
-    return KReveal(
-      index: 4 + _rows.length,
-      child: Container(
+    // A note, not an alert: a raised neutral card (ember stays for
+    // calories and the log action).
+    return _cascade(
+      4 + _rows.length,
+      Container(
         margin: const EdgeInsets.only(bottom: KSpacing.lg),
         padding: const EdgeInsets.all(KSpacing.lg),
         decoration: BoxDecoration(
-          color: KColor.ember.withValues(alpha: KColor.isDark ? 0.06 : 0.07),
+          gradient: KShade.raised(KColor.cardHigh),
           borderRadius: KRadius.lg,
-          border: Border.all(color: KColor.ember.withValues(alpha: KColor.isDark ? 0.22 : 0.28)),
+          border: Border.all(color: KColor.border),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'How Kyno estimated this',
-              style: KText.h3.copyWith(fontSize: 14, color: KColor.ember),
+              style: KText.h3.copyWith(fontSize: 14, color: KColor.textPrimary),
             ),
             const SizedBox(height: KSpacing.sm),
             for (final w in warnings)
@@ -2073,7 +2141,7 @@ class _AddMealScreenState extends State<AddMealScreen>
                       padding: EdgeInsets.only(top: 3),
                       child: Icon(
                         Icons.info_outline_rounded,
-                        color: KColor.ember,
+                        color: KColor.textSecondary,
                         size: 13,
                       ),
                     ),
@@ -2099,161 +2167,162 @@ class _AddMealScreenState extends State<AddMealScreen>
 
   Widget _buildBottomBar() {
     final isEditing = widget.initialEntry != null;
-    return KReveal(
-      rise: 24,
-      child: Container(
-        padding: EdgeInsets.fromLTRB(
-          KSpacing.p,
-          KSpacing.md,
-          KSpacing.p,
-          KSpacing.md + MediaQuery.paddingOf(context).bottom,
+    // Lands with the estimate it belongs to: no entrance of its own.
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        KSpacing.p,
+        KSpacing.md,
+        KSpacing.p,
+        KSpacing.md + MediaQuery.paddingOf(context).bottom,
+      ),
+      decoration: BoxDecoration(
+        color: KColor.surface.withValues(alpha: 0.96),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        border: Border(
+          top: BorderSide(color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
         ),
-        decoration: BoxDecoration(
-          color: KColor.surface.withValues(alpha: 0.96),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          border: Border(
-            top: BorderSide(color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Warning + running total repaint on their own while macro
-            // fields are typed in; the rest of the bar stays as built.
-            ValueListenableBuilder<int>(
-              valueListenable: _totalsTick,
-              builder: (context, tick, child) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                    AnimatedSize(
-                      duration: KMotion.of(context, KMotion.standard),
-                      curve: KMotion.emphasizedCurve,
-                      alignment: Alignment.topCenter,
-                      child: _validationWarning == null
-                          ? const SizedBox(width: double.infinity)
-                          : Semantics(
-                              liveRegion: true,
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                margin: const EdgeInsets.only(bottom: KSpacing.md),
-                                decoration: BoxDecoration(
-                                  color: KColor.warning.withValues(alpha: 0.1),
-                                  borderRadius: KRadius.sm,
-                                  border: Border.all(
-                                    color: KColor.warning.withValues(alpha: 0.4),
-                                  ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Warning + running total repaint on their own while macro
+          // fields are typed in; the rest of the bar stays as built.
+          ValueListenableBuilder<int>(
+            valueListenable: _totalsTick,
+            builder: (context, tick, child) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                  AnimatedSize(
+                    duration: KMotion.of(context, KMotion.standard),
+                    curve: KMotion.emphasizedCurve,
+                    alignment: Alignment.topCenter,
+                    child: _validationWarning == null
+                        ? const SizedBox(width: double.infinity)
+                        : Semantics(
+                            liveRegion: true,
+                            child: Container(
+                              padding: const EdgeInsets.all(10),
+                              margin: const EdgeInsets.only(bottom: KSpacing.md),
+                              decoration: BoxDecoration(
+                                color: KColor.warning.withValues(alpha: 0.1),
+                                borderRadius: KRadius.sm,
+                                border: Border.all(
+                                  color: KColor.warning.withValues(alpha: 0.4),
                                 ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Icon(
-                                      Icons.warning_amber_rounded,
-                                      color: KColor.warning,
-                                      size: 16,
-                                    ),
-                                    const SizedBox(width: KSpacing.sm),
-                                    Expanded(
-                                      child: Text(
-                                        _validationWarning!,
-                                        style: KText.caption.copyWith(
-                                          fontSize: 13,
-                                          color: KColor.warning,
-                                          height: 1.4,
-                                        ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    Icons.warning_amber_rounded,
+                                    color: KColor.warning,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: KSpacing.sm),
+                                  Expanded(
+                                    child: Text(
+                                      _validationWarning!,
+                                      style: KText.caption.copyWith(
+                                        fontSize: 13,
+                                        color: KColor.warning,
+                                        height: 1.4,
                                       ),
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
+                          ),
+                  ),
+                  // Running total — compact, tabular, always visible while editing rows.
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: KSpacing.md),
+                    child: Wrap(
+                      spacing: KSpacing.lg,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Total',
+                          style: KText.caption.copyWith(fontSize: 13, color: KColor.textMuted),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(color: KColor.calorie, shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 6),
+                            // Totals roll digit by digit as rows are edited.
+                            Flexible(
+                              child: _RollingTotal(
+                                value: _totalCal.toStringAsFixed(0),
+                                unit: ' kcal',
+                                style: KText.numSmall.copyWith(fontSize: 17, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(color: KColor.protein, shape: BoxShape.circle),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: _RollingTotal(
+                                value: _totalPro.toStringAsFixed(1),
+                                unit: 'g protein',
+                                style: KText.numSmall.copyWith(fontSize: 17, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    // Running total — compact, tabular, always visible while editing rows.
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: KSpacing.md),
-                      child: Wrap(
-                        spacing: KSpacing.lg,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            'Total',
-                            style: KText.caption.copyWith(fontSize: 13, color: KColor.textMuted),
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(color: KColor.calorie, shape: BoxShape.circle),
-                              ),
-                              const SizedBox(width: 6),
-                              // Totals roll digit by digit as rows are edited.
-                              Flexible(
-                                child: _RollingTotal(
-                                  value: _totalCal.toStringAsFixed(0),
-                                  unit: ' kcal',
-                                  style: KText.numSmall.copyWith(fontSize: 17, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(color: KColor.protein, shape: BoxShape.circle),
-                              ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: _RollingTotal(
-                                  value: _totalPro.toStringAsFixed(1),
-                                  unit: 'g protein',
-                                  style: KText.numSmall.copyWith(fontSize: 17, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+                  ),
+              ],
             ),
-            // Idle / saving is the normal button; a successful save turns it
-            // into the drawn-check "Logged" face, then the screen closes.
-            AnimatedSwitcher(
-              duration: KMotion.of(context, KMotion.quick),
-              switchInCurve: KMotion.decelerate,
-              switchOutCurve: KMotion.accelerate,
-              layoutBuilder: (current, previous) => Stack(
-                fit: StackFit.passthrough,
-                alignment: Alignment.center,
-                children: [...previous, ?current],
-              ),
-              child: _logged
-                  ? SizedBox(
-                      key: const ValueKey('logged'),
-                      width: double.infinity,
-                      child: KSuccessPill(
-                        label: isEditing ? 'Saved' : 'Logged',
-                        onFinished: _onLoggedMomentFinished,
-                      ),
-                    )
-                  : KButton(
-                      key: const ValueKey('save'),
-                      label: isEditing ? 'Save changes' : 'Log meal',
-                      icon: isEditing ? Icons.check_rounded : Icons.add_task_rounded,
-                      loading: _saving,
-                      onTap: _onSavePressed,
-                    ),
+          ),
+          // Idle / saving is the normal button; a successful save turns it
+          // into the drawn-check "Logged" face, then the screen closes.
+          AnimatedSwitcher(
+            duration: KMotion.of(context, KMotion.quick),
+            switchInCurve: KMotion.decelerate,
+            switchOutCurve: KMotion.accelerate,
+            layoutBuilder: (current, previous) => Stack(
+              fit: StackFit.passthrough,
+              alignment: Alignment.center,
+              children: [...previous, ?current],
             ),
-          ],
-        ),
+            child: _logged
+                ? SizedBox(
+                    key: const ValueKey('logged'),
+                    width: double.infinity,
+                    // The check draws and the screen closes: no hold
+                    // beyond the label settling.
+                    child: KSuccessPill(
+                      label: isEditing ? 'Saved' : 'Logged',
+                      hold: _loggedMomentHold,
+                      onFinished: _onLoggedMomentFinished,
+                    ),
+                  )
+                : KButton(
+                    key: const ValueKey('save'),
+                    label: isEditing ? 'Save changes' : 'Log meal',
+                    icon: isEditing ? Icons.check_rounded : Icons.add_task_rounded,
+                    loading: _saving,
+                    onTap: _onSavePressed,
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -2261,10 +2330,17 @@ class _AddMealScreenState extends State<AddMealScreen>
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.initialEntry != null;
-    // While the "Logged" moment plays the meal is already saved; hold the
-    // route so the caller still receives the entry when it closes.
+    // While the "Logged" moment plays the meal is already saved. Back, Close
+    // or a tap anywhere ends the moment at once, and the route still closes
+    // through _saveMeal, so the caller receives the entry exactly once.
     return PopScope(
       canPop: !_logged,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _logged) _onLoggedMomentFinished();
+      },
+      child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _logged ? (_) => _onLoggedMomentFinished() : null,
       child: KPage(
       tone: KTone.fuel,
       intensity: 0.8,
@@ -2276,7 +2352,7 @@ class _AddMealScreenState extends State<AddMealScreen>
         leading: IconButton(
           icon: Icon(Icons.close_rounded, color: KColor.textPrimary),
           tooltip: 'Close',
-          onPressed: _logged ? null : () => Navigator.of(context).pop(null),
+          onPressed: _logged ? _onLoggedMomentFinished : () => Navigator.of(context).pop(null),
         ),
         title: Text(
           !isEditing
@@ -2293,7 +2369,8 @@ class _AddMealScreenState extends State<AddMealScreen>
                 color: KColor.danger,
               ),
               tooltip: 'Delete meal',
-              onPressed: _deleteEntry,
+              // Saved already: nothing left to delete from here.
+              onPressed: _logged ? null : _deleteEntry,
             ),
         ],
       ),
@@ -2355,42 +2432,51 @@ class _AddMealScreenState extends State<AddMealScreen>
                     ),
                     const SizedBox(height: KSpacing.md),
                     _buildComposer(),
-                    // Layout lands instantly (matches are tappable on the very
-                    // next frame); only opacity/offset animate.
-                    AnimatedSwitcher(
-                      duration: KMotion.of(context, KMotion.standard),
-                      switchInCurve: KMotion.decelerate,
-                      switchOutCurve: KMotion.accelerate,
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.topCenter,
-                        children: [
-                          for (final p in previous) IgnorePointer(child: p),
-                          ?current,
-                        ],
-                      ),
-                      transitionBuilder: (child, anim) => FadeTransition(
-                        opacity: anim,
-                        child: SlideTransition(
-                          position: Tween(begin: const Offset(0, -0.04), end: Offset.zero)
-                              .animate(anim),
-                          child: child,
-                        ),
-                      ),
-                      child: _savedMealMatches.isNotEmpty
-                          ? Padding(
-                              key: const ValueKey('saved-matches'),
-                              padding: const EdgeInsets.only(top: KSpacing.md),
-                              child: _buildSavedMealsAutocompleteSection(),
-                            )
-                          : const SizedBox(key: ValueKey('no-matches'), width: double.infinity),
-                    ),
                     const SizedBox(height: KSpacing.md),
+                    // The button holds its place under the thumb: saved meals
+                    // that match the text open below it, never above it.
                     KButton(
                       label: _result == null ? 'Estimate macros' : 'Re-estimate',
                       loading: _loading,
                       // Once a preview exists, re-calculating is secondary to saving.
                       outlined: _result != null,
                       onTap: _loading ? null : _calculate,
+                    ),
+                    // Matches are tappable on the very next frame; the space
+                    // they take eases open, and closes faster than it opens.
+                    AnimatedSize(
+                      duration: KMotion.of(context, KMotion.standard),
+                      reverseDuration: KMotion.of(context, KMotion.quick),
+                      curve: KMotion.easeOut,
+                      alignment: Alignment.topCenter,
+                      child: AnimatedSwitcher(
+                        duration: KMotion.of(context, KMotion.standard),
+                        reverseDuration: KMotion.of(context, KMotion.quick),
+                        switchInCurve: KMotion.easeOut,
+                        switchOutCurve: KMotion.accelerate,
+                        layoutBuilder: (current, previous) => Stack(
+                          alignment: Alignment.topCenter,
+                          children: [
+                            for (final p in previous) IgnorePointer(child: p),
+                            ?current,
+                          ],
+                        ),
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween(begin: const Offset(0, -0.04), end: Offset.zero)
+                                .animate(anim),
+                            child: child,
+                          ),
+                        ),
+                        child: _savedMealMatches.isNotEmpty
+                            ? Padding(
+                                key: const ValueKey('saved-matches'),
+                                padding: const EdgeInsets.only(top: KSpacing.md),
+                                child: _buildSavedMealsAutocompleteSection(),
+                              )
+                            : const SizedBox(key: ValueKey('no-matches'), width: double.infinity),
+                      ),
                     ),
                     const SizedBox(height: KSpacing.xl),
                     _buildStateArea(),
@@ -2409,8 +2495,7 @@ class _AddMealScreenState extends State<AddMealScreen>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _buildIngredientsHeader(),
-                      for (var i = 0; i < _rows.length; i++)
-                        _buildIngredientCard(i),
+                      for (final row in _shown) _buildIngredientCard(row),
                     ],
                   ),
                 ),
@@ -2468,6 +2553,7 @@ class _AddMealScreenState extends State<AddMealScreen>
         ),
       ),
       bottomNavigationBar: _result != null ? _buildBottomBar() : null,
+      ),
       ),
     );
   }
@@ -2548,11 +2634,10 @@ class _ComposerPill extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       excludeFromSemantics: true,
+      // Opens the camera or the scanner: a plain way in, so no haptic. The
+      // log inside it buzzes once on its own commit.
       child: Pressable(
-        onTap: () {
-          KHaptics.select();
-          onTap();
-        },
+        onTap: onTap,
         semanticLabel: semanticLabel,
         borderRadius: KRadius.pill,
         scale: 0.96,
@@ -2763,49 +2848,48 @@ class _ComposerHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The state area's cross-fade brings it in; it has no entrance of its own.
     return Padding(
       padding: const EdgeInsets.only(bottom: KSpacing.xxl),
-      child: KReveal(
-        child: Container(
-          padding: const EdgeInsets.only(top: KSpacing.lg),
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: KColor.fg.withValues(alpha: KColor.isDark ? 0.10 : 0.09))),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const KynoMark(size: 20),
-                  const SizedBox(width: KSpacing.sm),
-                  Expanded(
-                    child: Text('Type it like you’d say it', style: KText.h3),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Katori, roti, thoda, scoop. Kyno gets everyday portions.',
-                style: KText.caption.copyWith(fontSize: 13),
-              ),
-              const SizedBox(height: KSpacing.md),
-              Wrap(
-                spacing: KSpacing.lg,
-                runSpacing: KSpacing.xs,
-                children: [
-                  for (final e in _examples)
-                    Text(
-                      '“$e”',
-                      style: KText.body.copyWith(
-                        fontSize: 14,
-                        color: KColor.textSecondary,
-                        fontStyle: FontStyle.italic,
-                      ),
+      child: Container(
+        padding: const EdgeInsets.only(top: KSpacing.lg),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: KColor.fg.withValues(alpha: KColor.isDark ? 0.10 : 0.09))),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const KynoMark(size: 20),
+                const SizedBox(width: KSpacing.sm),
+                Expanded(
+                  child: Text('Type it like you’d say it', style: KText.h3),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Katori, roti, thoda, scoop. Kyno gets everyday portions.',
+              style: KText.caption.copyWith(fontSize: 13),
+            ),
+            const SizedBox(height: KSpacing.md),
+            Wrap(
+              spacing: KSpacing.lg,
+              runSpacing: KSpacing.xs,
+              children: [
+                for (final e in _examples)
+                  Text(
+                    '“$e”',
+                    style: KText.body.copyWith(
+                      fontSize: 14,
+                      color: KColor.textSecondary,
+                      fontStyle: FontStyle.italic,
                     ),
-                ],
-              ),
-            ],
-          ),
+                  ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -2840,7 +2924,8 @@ class _RollingTotal extends StatelessWidget {
         children: [
           if (prefix.isNotEmpty) Text(prefix, style: st),
           KRollingNumber(value, style: st, duration: KMotion.standard),
-          if (unit.isNotEmpty) Flexible(child: Text(unit, style: st, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          // The unit wraps under large text rather than being cut short.
+          if (unit.isNotEmpty) Flexible(child: Text(unit, style: st)),
         ],
       ),
     );
@@ -2849,13 +2934,10 @@ class _RollingTotal extends StatelessWidget {
 
 /// Estimating state: a still skeleton shaped like the estimate preview, under
 /// a calm ticked progress line that eases toward ~90% over the usual wait
-/// (3 to 8 s) and closes out when the estimate lands. No shimmer, no glow.
+/// (3 to 8 s). The estimate replaces it the moment it lands. No shimmer, no
+/// glow.
 class _EstimateSkeleton extends StatelessWidget {
-  const _EstimateSkeleton({super.key, this.done = false, this.onCompleted});
-
-  /// The estimate has arrived: finish the line, then call [onCompleted].
-  final bool done;
-  final VoidCallback? onCompleted;
+  const _EstimateSkeleton({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -2897,7 +2979,7 @@ class _EstimateSkeleton extends StatelessWidget {
               ),
             ),
             const SizedBox(height: KSpacing.sm),
-            KProgressLine(done: done, onCompleted: onCompleted),
+            const KProgressLine(),
             const SizedBox(height: KSpacing.md),
             ExcludeSemantics(
               child: Column(
@@ -2926,6 +3008,132 @@ class _EstimateSkeleton extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// Moment declaration: ingredient removed
+//   trigger: the row's Remove button
+//   change:  the row fades out, then the rows below close the gap; Undo
+//            puts it back where it was, growing in if it had already gone
+//   duration role: quick (160 ms), the fade inside its first 60%
+//   haptic:  none (a quiet edit; the Undo toast says what happened)
+//   reduced motion: the row goes (and comes back) at once
+//
+// Size and opacity only, on one ticker per row that only runs while the row
+// moves; at rest the row draws exactly as it would without this wrapper.
+
+/// Keeps a removed ingredient on screen while it leaves, and grows a
+/// restored one back in. Touches and screen readers skip a leaving row.
+class _RowPresence extends StatefulWidget {
+  const _RowPresence({
+    super.key,
+    required this.leaving,
+    required this.enter,
+    required this.onGone,
+    required this.child,
+  });
+
+  final bool leaving;
+
+  /// Grow in on first show (a row brought back by Undo).
+  final bool enter;
+
+  /// The row has finished leaving.
+  final VoidCallback onGone;
+  final Widget child;
+
+  @override
+  State<_RowPresence> createState() => _RowPresenceState();
+}
+
+class _RowPresenceState extends State<_RowPresence> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    value: widget.enter ? 0.0 : 1.0,
+  );
+  // The gap closes on a soft landing both ways; the fade leaves first.
+  late final Animation<double> _size = CurvedAnimation(
+    parent: _c,
+    curve: KMotion.easeOut,
+    reverseCurve: KMotion.easeOut.flipped,
+  );
+  late final Animation<double> _fade = CurvedAnimation(
+    parent: _c,
+    curve: const Interval(0.4, 1.0, curve: KMotion.easeOut),
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (widget.leaving) {
+      _leave();
+    } else if (widget.enter) {
+      _show();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _RowPresence old) {
+    super.didUpdateWidget(old);
+    if (old.leaving == widget.leaving) return;
+    if (widget.leaving) {
+      _leave();
+    } else {
+      _show();
+    }
+  }
+
+  void _show() {
+    final d = KMotion.of(context, KMotion.quick);
+    if (d == Duration.zero) {
+      _c.value = 1;
+      return;
+    }
+    _c.animateTo(1, duration: d);
+  }
+
+  void _leave() {
+    final d = KMotion.of(context, KMotion.quick);
+    if (d == Duration.zero) {
+      _c.value = 0;
+      // Not mid-build: the parent drops the row on the next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.leaving) widget.onGone();
+      });
+      return;
+    }
+    // TickerFuture.then fires only on completion: an Undo that turns the
+    // row around mid-way never reports it gone.
+    _c.animateBack(0, duration: d).then((_) {
+      if (mounted && widget.leaving) widget.onGone();
+    });
+  }
+
+  @override
+  void dispose() {
+    (_size as CurvedAnimation).dispose();
+    (_fade as CurvedAnimation).dispose();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final leaving = widget.leaving;
+    return IgnorePointer(
+      ignoring: leaving,
+      child: ExcludeSemantics(
+        excluding: leaving,
+        child: SizeTransition(
+          sizeFactor: _size,
+          axisAlignment: -1,
+          child: FadeTransition(opacity: _fade, child: widget.child),
         ),
       ),
     );
