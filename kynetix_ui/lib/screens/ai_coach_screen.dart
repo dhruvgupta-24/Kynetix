@@ -2716,15 +2716,9 @@ class _FuelPlanCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: KSpacing.sm),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  gradient: KShade.convex(KColor.ink),
-                  borderRadius: KRadius.pill,
-                  boxShadow: KShadow.lifted,
-                ),
-                child: Text('Log', style: KText.caption.copyWith(color: KColor.onInk, fontWeight: FontWeight.w700)),
-              ),
+              // The whole row logs it; a quiet add mark says so, instead of
+              // a stack of raised pills.
+              KIcon(Icons.add_rounded, size: KIcons.md, color: KColor.textSecondary),
             ],
           ),
         ),

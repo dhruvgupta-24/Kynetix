@@ -80,7 +80,7 @@ class _KynoNotesSheetState extends State<_KynoNotesSheet> {
                       padding: const EdgeInsets.fromLTRB(KSpacing.p, 0, KSpacing.sm, 0),
                       child: Row(
                         children: [
-                          Icon(Icons.push_pin_outlined, size: 16, color: KColor.kyno),
+                          Icon(Icons.push_pin_outlined, size: 16, color: KColor.textSecondary),
                           const SizedBox(width: KSpacing.sm),
                           Expanded(child: Text(n, style: KText.body)),
                           IconButton(
@@ -109,7 +109,7 @@ class _KynoNotesSheetState extends State<_KynoNotesSheet> {
                         hintText: full ? 'That is the limit. Remove one to add another.' : 'Add a note for Kyno',
                         suffixIcon: IconButton(
                           tooltip: 'Add note',
-                          icon: Icon(Icons.add_rounded, color: KColor.kyno),
+                          icon: Icon(Icons.add_rounded, color: KColor.textPrimary),
                           onPressed: full ? null : () => _add(_ctrl.text),
                         ),
                       ),

@@ -77,10 +77,12 @@ class KynoByline extends StatelessWidget {
           ambient: false,
         ),
         const SizedBox(width: KSpacing.sm),
+        // Secondary ink: the byline marks the speaker, it isn't data, so
+        // it doesn't spend the accent on every reply.
         Text(
           'Kyno',
           style: KText.caption.copyWith(
-            color: KColor.kyno,
+            color: KColor.textSecondary,
             fontWeight: FontWeight.w700,
           ),
         ),

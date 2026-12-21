@@ -456,8 +456,9 @@ class _BodyTile extends StatelessWidget {
       );
 }
 
-/// The way to reach the team: an ember-tinted card with an ink mark, set
-/// apart from the menu below so it reads as an invitation, not a setting.
+/// The way to reach the team: its own card with an ink mark, set apart from
+/// the menu below so it reads as an invitation, not a setting. No accent
+/// tint: ember is for calories, the log action and what needs attention.
 class _TalkToUsCard extends StatelessWidget {
   const _TalkToUsCard({required this.onTap});
   final VoidCallback onTap;
@@ -469,7 +470,6 @@ class _TalkToUsCard extends StatelessWidget {
         semanticLabel: 'Talk to us. Ideas, bugs, love letters. We read every one.',
         borderRadius: KRadius.lg,
         child: KCard(
-          color: KColor.tint(KColor.ember),
           padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.lg, KSpacing.md, KSpacing.lg),
           child: Row(
             children: [

@@ -111,7 +111,7 @@ class BirthdayField extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.cake_outlined, size: 20, color: value == null ? KColor.textMuted : KColor.ember),
+                  Icon(Icons.cake_outlined, size: 20, color: value == null ? KColor.textMuted : KColor.textSecondary),
                   const SizedBox(width: KSpacing.md),
                   Expanded(
                     child: Text(
