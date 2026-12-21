@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kynetix promo</title>
+<style>
+  @font-face { font-family: "Bricolage K"; src: url("../store-screenshots/public/fonts/brand/bricolage-800.woff2") format("woff2"); font-weight: 800; }
+  @font-face { font-family: "Inter K"; src: url("../store-screenshots/public/fonts/brand/inter-400.woff2") format("woff2"); font-weight: 400; }
+  @font-face { font-family: "Inter K"; src: url("../store-screenshots/public/fonts/brand/inter-500.woff2") format("woff2"); font-weight: 500; }
+  @font-face { font-family: "Inter K"; src: url("../store-screenshots/public/fonts/brand/inter-600.woff2") format("woff2"); font-weight: 600 900; }
+  @font-face { font-family: "Inter Tight K"; src: url("../../kynetix_ui/assets/fonts/inter_tight/InterTight-700.ttf") format("truetype"); font-weight: 700; }
+  :root { --bg: #0B0B0C; --bone: #F2F1EC; --ember: #FF6A3D; --muted: #8E8D88; --line: rgba(242,241,236,.14); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 2560px; height: 1440px; overflow: hidden; background: var(--bg); }
+  #stage { position: absolute; inset: 0; overflow: hidden; color: var(--bone); font-family: "Inter K", sans-serif;
+    background: radial-gradient(1400px 1000px at 72% 52%, #17171a 0%, var(--bg) 70%); }
+  .abs { position: absolute; will-change: transform, opacity; }
+  .kicker { font: 600 26px/1 "Inter K"; letter-spacing: .24em; text-transform: uppercase; color: var(--muted); }
+  .kicker b { color: var(--ember); font-weight: 600; }
+  .head { font: 800 132px/0.98 "Bricolage K"; letter-spacing: -.02em; }
+  .head em { font-style: normal; color: var(--ember); }
+  .sub { font: 500 40px/1.3 "Inter K"; color: #B9B8B2; max-width: 980px; }
+  .num { font: 700 112px/1 "Inter Tight K"; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+  .unit { font: 600 36px/1 "Inter K"; color: var(--muted); margin-left: 10px; letter-spacing: 0; }
+  .pill { font: 600 30px/1 "Inter K"; color: var(--bone); border: 1.5px solid var(--line); border-radius: 999px; padding: 18px 28px; }
+  .phone { width: 572px; height: 1272px; border-radius: 78px; padding: 13px; background: linear-gradient(150deg, #2a2a2d, #121214 40%, #0d0d0f);
+    box-shadow: 0 0 0 1.5px rgba(242,241,236,.10), 0 60px 120px rgba(0,0,0,.55); }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 66px; overflow: hidden; background: #000; }
+  .screen video, .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+  .row { display: flex; align-items: baseline; gap: 22px; }
+  .arrow { color: var(--ember); font: 700 64px/1 "Inter K"; }
+  .card { width: 380px; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 1.5px rgba(242,241,236,.12), 0 40px 90px rgba(0,0,0,.6); }
+  .card img { display: block; width: 100%; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+// ── Timeline (seconds). The music is 84 BPM: a bar is 2.859 s, the first
+// downbeat lands at 0.683 s. Scene cuts sit on bar lines.
+const BAR = 2.859, B0 = 0.683, bar = (n) => +(B0 + n * BAR).toFixed(3);
+const CLIPS = new URLSearchParams(location.search).get('clips') || '../../../Kynetix-play-upload/video/clips';
+
+// Each scene: [start, end), text, phone clip segments [clipStart, clipEnd, rate].
+const SCENES = [
+  { id: 'intro', t0: 0, t1: bar(1) },
+  { id: 'type', t0: bar(1), t1: bar(3), kicker: '<b>01</b> · Food', head: 'Type it like<br>you <em>say it.</em>',
+    sub: '“2 roti, 1 katori dal and aloo sabzi”', clip: 'typeit', segs: [[3.0, 10.1, 1.6], [11.0, 12.4, 1.0]] },
+  { id: 'dal', t0: bar(3), t1: bar(6), kicker: '<b>02</b> · Smart portions', head: 'Dal that knows<br>your <em>roti.</em>',
+    sub: 'Add rice and the dal grows with it, sized to how you eat.', clip: 'dal',
+    segs: [[6.5, 8.8, 1.3], [13.8, 16.0, 1.3], [19.2, 24.2, 1.6], [28.8, 31.6, 1.4]] },
+  { id: 'snap', t0: bar(6), t1: bar(8), kicker: '<b>03</b> · Snap', head: 'Or just<br><em>snap it.</em>',
+    sub: 'Kyno names each food and sizes the portion.', clip: 'snap', segs: [[5.0, 12.0, 1.6], [12.0, 13.4, 1.0]] },
+  { id: 'set', t0: bar(8), t1: bar(10), kicker: '<b>04</b> · Train', head: 'Every set.<br><em>One tap.</em>',
+    sub: 'Rest timer, plate maths and your last numbers, right there.', clip: 'sets', segs: [[0.3, 2.8, 1.0], [9.8, 13.0, 1.0]] },
+  { id: 'pr', t0: bar(10), t1: bar(12), kicker: '<b>05</b> · Progress', head: 'Every PR,<br><em>counted.</em>',
+    sub: 'Your bests, found for you the moment you finish.', clip: 'done', segs: [[0.0, 5.72, 1.0]] },
+  { id: 'kyno', t0: bar(12), t1: bar(14), kicker: '<b>06</b> · Kyno', head: 'A coach that<br>reads <em>both.</em>',
+    sub: 'Your meals and your lifts, read together. Ideas from your own log.', clip: 'kyno', segs: [[3.0, 4.6, 1.0], [8.4, 12.5, 1.0]] },
+  { id: 'share', t0: bar(14), t1: bar(16), kicker: '<b>07</b> · Share', head: 'Made to be<br><em>posted.</em>', sub: 'Five share cards from every workout.' },
+  { id: 'end', t0: bar(16), t1: bar(16) + 6.1 },
+];
+const DURATION = SCENES[SCENES.length - 1].t1;
+
+// ── Easing and interpolation ────────────────────────────────────────────────
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const outCubic = (x) => 1 - Math.pow(1 - x, 3);
+const outExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const inCubic = (x) => x * x * x;
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, x) => a + (b - a) * x;
+
+// ── Build the stage ─────────────────────────────────────────────────────────
+const stage = document.getElementById('stage');
+const el = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); const n = d.firstChild; stage.appendChild(n); return n; };
+
+const wordmark = el(`<div class="abs" style="left:0;top:0;width:2560px;height:1440px;display:flex;align-items:center;justify-content:center;opacity:0">
+  <svg id="wm" viewBox="-188.8 250 3797.8 700" style="width:1480px">
+    <defs><clipPath id="tw"><path d="M-2000,-2000 H6000 V590 H-2000 Z"/></clipPath><clipPath id="bw"><path d="M-2000,612 H6000 V3000 H-2000 Z"/></clipPath></defs>
+    <rect id="cut" x="-170" y="592.2" width="812" height="17.6" rx="8.8" fill="#FF6A3D"/>
+    <g id="wmb" fill="#F2F1EC" clip-path="url(#bw)"></g><g fill="#F2F1EC" clip-path="url(#tw)"><g id="wmt"></g></g>
+  </svg></div>`);
+const tagline = el(`<div class="abs" style="left:0;width:2560px;top:930px;text-align:center;font:600 46px/1 'Inter K';color:#B9B8B2;opacity:0">Real food. Real lifts.</div>`);
+const endline = el(`<div class="abs" style="left:0;width:2560px;top:1030px;text-align:center;font:600 28px/1 'Inter K';letter-spacing:.22em;text-transform:uppercase;color:#8E8D88;opacity:0">Free on Google Play · No ads · Made in India</div>`);
+
+// Shear letters (KYNETIX) from the brand outline.
+const LETTERS = ['M50 930V270H209V561Q246 539 276.5 508.0Q307 477 329.5 440.0Q352 403 367.5 360.0Q383 317 390 270H569Q559 322 538.5 371.0Q518 420 487.0 462.5Q456 505 417.0 539.0Q378 573 331 594V605Q376 603 409.5 612.5Q443 622 467.5 641.5Q492 661 508.0 691.5Q524 722 534 763L576 930H403L376 799Q368 752 353.5 725.0Q339 698 315.0 686.5Q291 675 252 675H209V930Z',
+  'M775 930V718L566 270H757L856 587H862L960 270H1144L938 717V930Z', 'M1166 930V270H1363L1578 700H1586L1581 270H1733V930H1548L1321 482H1313L1319 930Z',
+  'M1803 930V270H1962V930ZM1917 930V801H2232V930ZM1917 655V538H2192V655ZM1917 398V270H2231V398Z', 'M2400 930V270H2559V930ZM2243 401V270H2716V401Z',
+  'M2748 930V270H2909V930Z', 'M2938 930 3125 600 2941 270H3130L3229 520H3236L3335 270H3526L3340 598L3529 930H3338L3236 673H3229L3128 930Z'];
+document.getElementById('wmb').innerHTML = LETTERS.map((d) => `<path d="${d}"/>`).join('');
+document.getElementById('wmt').innerHTML = LETTERS.map((d) => `<path d="${d}"/>`).join('');
+
+// Intro words.
+const introA = el(`<div class="abs head" style="left:0;width:2560px;top:470px;text-align:center;font-size:190px;opacity:0">Real food.</div>`);
+const introB = el(`<div class="abs head" style="left:0;width:2560px;top:690px;text-align:center;font-size:190px;opacity:0">Real <em>lifts.</em></div>`);
+
+// Phone.
+const PHONE_X = 1640, PHONE_Y = 84;
+const phone = el(`<div class="abs phone" style="left:${PHONE_X}px;top:${PHONE_Y}px;opacity:0"><div class="screen" id="screen"></div></div>`);
+const screen = phone.querySelector('#screen');
+const videos = {};
+for (const s of SCENES) {
+  if (!s.clip || videos[s.clip]) continue;
+  const v = document.createElement('video');
+  v.src = `${CLIPS}/${s.clip}.mp4`; v.muted = true; v.preload = 'auto'; v.playsInline = true;
+  screen.appendChild(v); videos[s.clip] = v;
+}
+
+// Text blocks, one per scene.
+const TEXT_X = 230;
+for (const s of SCENES) {
+  if (!s.head) continue;
+  s.k = el(`<div class="abs kicker" style="left:${TEXT_X}px;top:360px;opacity:0">${s.kicker}</div>`);
+  s.h = el(`<div class="abs head" style="left:${TEXT_X}px;top:420px;opacity:0">${s.head}</div>`);
+  s.s = el(`<div class="abs sub" style="left:${TEXT_X}px;top:720px;opacity:0">${s.sub}</div>`);
+}
+
+// Scene extras.
+const typeNums = el(`<div class="abs row" style="left:${TEXT_X}px;top:880px;opacity:0">
+  <span class="num" id="kc">0</span><span class="unit">kcal</span><span style="width:40px"></span>
+  <span class="num" id="pr" style="color:#79D49B">0</span><span class="unit">g protein</span></div>`);
+const dalA = el(`<div class="abs row" style="left:${TEXT_X}px;top:880px;opacity:0;font:600 44px/1 'Inter K'">
+  <span style="color:#B9B8B2">2 roti</span><span class="arrow">→</span><span class="num" style="font-size:96px">70</span><span class="unit">g dal</span></div>`);
+const dalB = el(`<div class="abs row" style="left:${TEXT_X}px;top:1010px;opacity:0;font:600 44px/1 'Inter K'">
+  <span style="color:#B9B8B2">2 roti + 1 ladle rice</span><span class="arrow">→</span><span class="num" style="font-size:96px;color:var(--ember)">130</span><span class="unit">g dal</span></div>`);
+
+// Share cards (filled from cards/*.png when present).
+const CARDS = ['card-equivalent-graphite', 'card-sticker-on-tile', 'card-poster-paper', 'card-receipt-graphite', 'card-skyline-graphite'];
+const cardEls = CARDS.map((c, i) => el(`<div class="abs card" style="left:${1270 + i * 205}px;top:340px;opacity:0"><img src="../store-screenshots/public/cards/${c}.png"></div>`));
+
+// ── Per-frame state ─────────────────────────────────────────────────────────
+function textIn(s, t) {
+  // Enter: rise 28 px and fade over 0.55 s, staggered; exit: up 24 px over 0.3 s.
+  const parts = [[s.k, 0.05], [s.h, 0.12], [s.s, 0.22]];
+  for (const [n, d] of parts) {
+    const a = outCubic(prog(t, s.t0 + d, s.t0 + d + 0.55));
+    const x = inCubic(prog(t, s.t1 - 0.32, s.t1 - 0.02));
+    n.style.opacity = (a * (1 - x)).toFixed(4);
+    n.style.transform = `translateY(${(lerp(28, 0, a) - 24 * x).toFixed(2)}px)`;
+  }
+}
+
+function clipTime(s, t) {
+  // Local time inside the scene mapped through its segments.
+  let local = t - s.t0;
+  for (const [a, b, rate] of s.segs) {
+    const len = (b - a) / rate;
+    if (local < len || s.segs[s.segs.length - 1][0] === a) return Math.min(b, a + local * rate);
+    local -= len;
+  }
+  return s.segs[s.segs.length - 1][1];
+}
+
+function seek(v, time) {
+  if (Math.abs(v.currentTime - time) < 0.004 && v.readyState >= 2) return Promise.resolve();
+  return new Promise((res) => {
+    const done = () => { v.removeEventListener('seeked', done); res(); };
+    v.addEventListener('seeked', done);
+    v.currentTime = time;
+    setTimeout(done, 3000);
+  });
+}
+
+async function frame(t) {
+  const waits = [];
+  // Intro words.
+  const ia = outExpo(prog(t, B0, B0 + 0.5)), ib = outExpo(prog(t, B0 + BAR / 2, B0 + BAR / 2 + 0.5));
+  const iout = inCubic(prog(t, bar(1) - 0.45, bar(1) - 0.05));
+  introA.style.opacity = (ia * (1 - iout)).toFixed(4);
+  introA.style.transform = `translateY(${(lerp(30, 0, ia) - 40 * iout).toFixed(2)}px) scale(${lerp(1.04, 1, ia).toFixed(4)})`;
+  introB.style.opacity = (ib * (1 - iout)).toFixed(4);
+  introB.style.transform = `translateY(${(lerp(30, 0, ib) - 40 * iout).toFixed(2)}px) scale(${lerp(1.04, 1, ib).toFixed(4)})`;
+
+  // Phone: rises in with the first scene, leaves before the share cards.
+  const pin = outCubic(prog(t, bar(1) - 0.2, bar(1) + 0.6));
+  const pout = inCubic(prog(t, bar(14) - 0.4, bar(14) + 0.1));
+  phone.style.opacity = (pin * (1 - pout)).toFixed(4);
+  const drift = Math.sin(t * 0.35) * 6;
+  phone.style.transform = `translateY(${(lerp(260, 0, pin) + drift + 120 * pout).toFixed(2)}px) rotate(${(lerp(3, 0, pin) + Math.sin(t * 0.25) * 0.4).toFixed(3)}deg)`;
+
+  for (const s of SCENES) {
+    if (s.h) textIn(s, t);
+  }
+
+  // Active clip: crossfade 0.25 s at each scene start.
+  for (const [name, v] of Object.entries(videos)) {
+    const s = SCENES.find((x) => x.clip === name);
+    const on = t >= s.t0 - 0.25 && t < s.t1;
+    const a = prog(t, s.t0 - 0.25, s.t0) * (t < s.t1 - 0.25 ? 1 : 1);
+    const next = SCENES[SCENES.indexOf(s) + 1];
+    const out = next && next.clip ? prog(t, next.t0 - 0.25, next.t0) : 0;
+    v.style.opacity = on ? (a * (1 - out)).toFixed(4) : '0';
+    if (on) waits.push(seek(v, clipTime(s, Math.max(t, s.t0))));
+  }
+
+  // Type scene numbers: count up when the estimate lands in the clip.
+  const ty = SCENES[1], land = ty.t0 + (10.1 - 3.0) / 1.6;
+  const tn = outCubic(prog(t, land, land + 0.7));
+  typeNums.style.opacity = (prog(t, land - 0.05, land + 0.2) * (1 - inCubic(prog(t, ty.t1 - 0.32, ty.t1)))).toFixed(4);
+  typeNums.style.transform = `translateY(${lerp(20, 0, tn).toFixed(2)}px)`;
+  document.getElementById('kc').textContent = Math.round(383 * tn);
+  document.getElementById('pr').textContent = (13.7 * tn).toFixed(1);
+
+  // Dal scene: 70 g when the first dal row shows, 130 g when the second does.
+  const dl = SCENES[2];
+  const seg = (i) => dl.t0 + dl.segs.slice(0, i).reduce((sum, [a, b, r]) => sum + (b - a) / r, 0);
+  const aIn = outCubic(prog(t, seg(1) + 0.3, seg(1) + 0.8)), bIn = outCubic(prog(t, seg(3) + 0.4, seg(3) + 0.9));
+  const dOut = 1 - inCubic(prog(t, dl.t1 - 0.32, dl.t1));
+  dalA.style.opacity = (aIn * dOut).toFixed(4); dalA.style.transform = `translateX(${lerp(-24, 0, aIn).toFixed(2)}px)`;
+  dalB.style.opacity = (bIn * dOut).toFixed(4); dalB.style.transform = `translateX(${lerp(-24, 0, bIn).toFixed(2)}px)`;
+
+  // Share cards fan out from a stack.
+  const sh = SCENES[7];
+  cardEls.forEach((c, i) => {
+    const a = outExpo(prog(t, sh.t0 + 0.15 + i * 0.09, sh.t0 + 0.95 + i * 0.09));
+    const o = inCubic(prog(t, sh.t1 - 0.35, sh.t1));
+    const rot = (i - 2) * 7 * a;
+    c.style.opacity = (prog(t, sh.t0 + 0.1 + i * 0.09, sh.t0 + 0.4 + i * 0.09) * (1 - o)).toFixed(4);
+    c.style.transform = `translate(${lerp(-(i - 2) * 150, 0, a).toFixed(1)}px, ${(lerp(180, Math.abs(i - 2) * 28, a) + 60 * o).toFixed(1)}px) rotate(${rot.toFixed(2)}deg)`;
+  });
+
+  // End card: the shear assembles, then the lines.
+  const en = SCENES[8];
+  const w = outExpo(prog(t, en.t0, en.t0 + 0.9));
+  wordmark.style.opacity = prog(t, en.t0, en.t0 + 0.3).toFixed(4);
+  document.getElementById('wmt').setAttribute('transform', `translate(${lerp(-260, 70, w).toFixed(2)} 0)`);
+  document.getElementById('wmb').setAttribute('transform', `translate(${lerp(260, 0, w).toFixed(2)} 0)`);
+  document.getElementById('cut').setAttribute('width', (812 * outCubic(prog(t, en.t0 + 0.5, en.t0 + 1.1))).toFixed(1));
+  wordmark.style.transform = `scale(${lerp(1.06, 1, w).toFixed(4)})`;
+  const tg = outCubic(prog(t, en.t0 + 0.9, en.t0 + 1.5)), eg = outCubic(prog(t, en.t0 + 1.3, en.t0 + 1.9));
+  tagline.style.opacity = tg.toFixed(4); tagline.style.transform = `translateY(${lerp(20, 0, tg).toFixed(2)}px)`;
+  endline.style.opacity = eg.toFixed(4); endline.style.transform = `translateY(${lerp(16, 0, eg).toFixed(2)}px)`;
+
+  await Promise.all(waits);
+}
+
+const ready = (async () => {
+  await document.fonts.ready;
+  await Promise.all(Object.values(videos).map((v) => (v.readyState >= 2 ? null : new Promise((r) => {
+    v.addEventListener('loadeddata', r, { once: true }); v.addEventListener('error', r, { once: true }); setTimeout(r, 8000);
+  }))));
+  await Promise.all(cardEls.map((c) => c.querySelector('img').decode().catch(() => {})));
+})();
+
+window.FILM = { duration: DURATION, ready, frame };
+</script>
+</body>
+</html>

@@ -14,7 +14,7 @@
   "slidesByDevice": {
     "iphone": [
       {
-        "id": "s_mvfqebnv_0",
+        "id": "s_mxx74zb2_0",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -25,7 +25,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_1",
+        "id": "s_mxx74zb2_1",
         "layout": "device-bottom",
         "label": {
           "en": "FEATURE 01"
@@ -36,7 +36,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_2",
+        "id": "s_mxx74zb2_2",
         "layout": "two-devices",
         "label": {
           "en": "FEATURE 02"
@@ -48,7 +48,7 @@
         "screenshotSecondary": ""
       },
       {
-        "id": "s_mvfqebnv_3",
+        "id": "s_mxx74zb2_3",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 03"
@@ -60,7 +60,7 @@
         "inverted": true
       },
       {
-        "id": "s_mvfqebnv_4",
+        "id": "s_mxx74zb2_4",
         "layout": "no-device",
         "label": {
           "en": "MORE"
@@ -133,8 +133,8 @@
           "headlineScale": 1.12
         },
         "callout": {
-          "focusX": 0.475,
-          "focusY": 0.2375,
+          "focusX": 0.43,
+          "focusY": 0.198,
           "zoom": 1.5,
           "shape": "rounded"
         },
@@ -166,7 +166,132 @@
         }
       },
       {
-        "id": "k03-kyno",
+        "id": "k03-dal",
+        "layout": "two-devices",
+        "label": {
+          "en": "SIZED TO YOUR PLATE"
+        },
+        "headline": {
+          "en": "DAL THAT KNOWS\nYOUR [ROTI]."
+        },
+        "screenshot": "/screenshots/android/phone/en/dal_2.png",
+        "screenshotSecondary": "/screenshots/android/phone/en/dal_1.png",
+        "typography": {
+          "headlineScale": 1.12
+        },
+        "callout": {
+          "focusX": 0.22,
+          "focusY": 0.685,
+          "zoom": 2,
+          "shape": "rounded"
+        },
+        "transforms": {
+          "caption": {
+            "x": 40,
+            "y": 150,
+            "width": 1000,
+            "height": 330,
+            "rotation": 0,
+            "zIndex": 4
+          },
+          "deviceSecondary": {
+            "x": 70,
+            "y": 760,
+            "width": 520,
+            "height": 1127,
+            "rotation": -6,
+            "zIndex": 2
+          },
+          "device": {
+            "x": 420,
+            "y": 680,
+            "width": 600,
+            "height": 1300,
+            "rotation": 4,
+            "zIndex": 3
+          },
+          "callout": {
+            "x": 330,
+            "y": 1500,
+            "width": 700,
+            "height": 190,
+            "rotation": -2,
+            "zIndex": 6
+          }
+        },
+        "textElements": [
+          {
+            "id": "dal-a",
+            "text": {
+              "en": "2 roti  →  70 g dal"
+            },
+            "transform": {
+              "x": 60,
+              "y": 470,
+              "width": 960,
+              "height": 60,
+              "rotation": 0,
+              "zIndex": 6
+            },
+            "fontSize": 40,
+            "fontWeight": 600,
+            "color": "#B9B8B2",
+            "align": "center"
+          },
+          {
+            "id": "dal-b",
+            "text": {
+              "en": "+ 1 ladle rice  →  130 g dal"
+            },
+            "transform": {
+              "x": 60,
+              "y": 540,
+              "width": 960,
+              "height": 60,
+              "rotation": 0,
+              "zIndex": 6
+            },
+            "fontSize": 40,
+            "fontWeight": 700,
+            "color": "#FF6A3D",
+            "align": "center"
+          }
+        ]
+      },
+      {
+        "id": "k04-snap",
+        "layout": "device-bottom",
+        "label": {
+          "en": "THALI, KATORI, ROTI. SIZED."
+        },
+        "headline": {
+          "en": "POINT. SNAP.\n[LOGGED.]"
+        },
+        "screenshot": "/screenshots/android/phone/en/snap.png",
+        "typography": {
+          "headlineScale": 1.12
+        },
+        "transforms": {
+          "caption": {
+            "x": 40,
+            "y": 150,
+            "width": 1000,
+            "height": 360,
+            "rotation": 0,
+            "zIndex": 4
+          },
+          "device": {
+            "x": 215,
+            "y": 560,
+            "width": 650,
+            "height": 1408,
+            "rotation": 0,
+            "zIndex": 3
+          }
+        }
+      },
+      {
+        "id": "k05-kyno",
         "layout": "two-devices",
         "label": {
           "en": "MEET KYNO"
@@ -228,7 +353,7 @@
         ]
       },
       {
-        "id": "k04-sets",
+        "id": "k06-sets",
         "layout": "device-top",
         "label": {
           "en": "TRAINING"
@@ -256,154 +381,6 @@
             "height": 400,
             "rotation": 0,
             "zIndex": 4
-          }
-        }
-      },
-      {
-        "id": "k05-cards",
-        "layout": "no-device",
-        "label": {
-          "en": "SHARE CARDS"
-        },
-        "headline": {
-          "en": "MADE TO BE\n[POSTED]."
-        },
-        "screenshot": "",
-        "typography": {
-          "headlineScale": 1.3
-        },
-        "transforms": {
-          "caption": {
-            "x": 40,
-            "y": 150,
-            "width": 1000,
-            "height": 360,
-            "rotation": 0,
-            "zIndex": 4
-          }
-        },
-        "imageElements": [
-          {
-            "id": "eq",
-            "src": "/cards/card-equivalent-graphite.png",
-            "transform": {
-              "x": 72,
-              "y": 690,
-              "width": 370,
-              "height": 658,
-              "rotation": -11,
-              "zIndex": 4
-            },
-            "fit": "contain",
-            "radius": 22,
-            "border": "rgba(242,241,236,0.16)",
-            "shadow": 70
-          },
-          {
-            "id": "sticker",
-            "src": "/cards/card-sticker-on-tile.png",
-            "transform": {
-              "x": 225,
-              "y": 630,
-              "width": 370,
-              "height": 658,
-              "rotation": -5,
-              "zIndex": 5
-            },
-            "fit": "contain",
-            "radius": 22,
-            "border": "rgba(242,241,236,0.16)",
-            "shadow": 70
-          },
-          {
-            "id": "poster",
-            "src": "/cards/card-poster-paper.png",
-            "transform": {
-              "x": 430,
-              "y": 600,
-              "width": 370,
-              "height": 658,
-              "rotation": 2,
-              "zIndex": 6
-            },
-            "fit": "contain",
-            "radius": 22,
-            "border": "rgba(242,241,236,0.16)",
-            "shadow": 70
-          },
-          {
-            "id": "receipt",
-            "src": "/cards/card-receipt-graphite.png",
-            "transform": {
-              "x": 650,
-              "y": 650,
-              "width": 370,
-              "height": 658,
-              "rotation": 9,
-              "zIndex": 7
-            },
-            "fit": "contain",
-            "radius": 22,
-            "border": "rgba(242,241,236,0.16)",
-            "shadow": 70
-          },
-          {
-            "id": "skyline",
-            "src": "/brand/skyline-panorama.png",
-            "transform": {
-              "x": 128,
-              "y": 1190,
-              "width": 2020,
-              "height": 660,
-              "rotation": 0,
-              "zIndex": 1
-            },
-            "fit": "cover"
-          },
-          {
-            "id": "baseline",
-            "src": "/brand/ember-line.svg",
-            "transform": {
-              "x": -20,
-              "y": 1846,
-              "width": 2120,
-              "height": 8,
-              "rotation": 0,
-              "zIndex": 2
-            },
-            "fit": "cover"
-          }
-        ]
-      },
-      {
-        "id": "k06-story",
-        "layout": "device-bottom",
-        "label": {
-          "en": "STORIES READY"
-        },
-        "headline": {
-          "en": "STRAIGHT TO\nYOUR {STORY}."
-        },
-        "screenshot": "/screenshots/android/phone/en/share_skyline.png",
-        "typography": {
-          "headlineScale": 1.2
-        },
-        "transforms": {
-          "caption": {
-            "x": 40,
-            "y": 150,
-            "width": 1000,
-            "height": 360,
-            "rotation": 0,
-            "zIndex": 4
-          },
-          "device": {
-            "x": 425,
-            "y": 610,
-            "width": 590,
-            "height": 1278,
-            "rotation": 5,
-            "zIndex": 3
           }
         }
       },
@@ -441,103 +418,129 @@
         }
       },
       {
-        "id": "k08-widgets",
+        "id": "k08-cards",
         "layout": "no-device",
         "label": {
-          "en": "HOME SCREEN WIDGETS"
+          "en": "SHARE CARDS"
         },
         "headline": {
-          "en": "YOUR RINGS.\nNO APP [NEEDED]."
+          "en": "MADE TO BE\n[POSTED]."
         },
         "screenshot": "",
         "typography": {
-          "headlineScale": 1.15
+          "headlineScale": 1.3
         },
         "transforms": {
           "caption": {
             "x": 40,
             "y": 150,
             "width": 1000,
-            "height": 300,
+            "height": 360,
             "rotation": 0,
             "zIndex": 4
           }
         },
         "imageElements": [
           {
-            "id": "w-day",
-            "src": "/widgets/widget-4x4-day.png",
+            "id": "eq",
+            "src": "/cards/card-equivalent-graphite.png",
             "transform": {
-              "x": 60,
-              "y": 495,
-              "width": 614,
-              "height": 676,
-              "rotation": 0,
-              "zIndex": 5
+              "x": 72,
+              "y": 600,
+              "width": 330,
+              "height": 587,
+              "rotation": -11,
+              "zIndex": 4
             },
-            "fit": "cover",
-            "radius": 44,
+            "fit": "contain",
+            "radius": 22,
             "border": "rgba(242,241,236,0.16)",
-            "shadow": 55
+            "shadow": 70
           },
           {
-            "id": "w-wide",
-            "src": "/widgets/widget-4x2-wide.png",
+            "id": "sticker",
+            "src": "/cards/card-sticker-on-tile.png",
             "transform": {
-              "x": 60,
-              "y": 1195,
-              "width": 614,
-              "height": 331,
-              "rotation": 0,
+              "x": 230,
+              "y": 545,
+              "width": 330,
+              "height": 587,
+              "rotation": -4,
               "zIndex": 5
             },
-            "fit": "cover",
-            "radius": 44,
+            "fit": "contain",
+            "radius": 22,
             "border": "rgba(242,241,236,0.16)",
-            "shadow": 55
+            "shadow": 70
           },
           {
-            "id": "w-rings",
-            "src": "/widgets/widget-2x2-rings.png",
+            "id": "poster",
+            "src": "/cards/card-poster-paper.png",
             "transform": {
-              "x": 698,
-              "y": 495,
-              "width": 322,
-              "height": 329,
-              "rotation": 0,
-              "zIndex": 5
+              "x": 420,
+              "y": 520,
+              "width": 330,
+              "height": 587,
+              "rotation": 3,
+              "zIndex": 6
             },
-            "fit": "cover",
-            "radius": 44,
+            "fit": "contain",
+            "radius": 22,
             "border": "rgba(242,241,236,0.16)",
-            "shadow": 55
+            "shadow": 70
           },
           {
-            "id": "w-tall",
-            "src": "/widgets/widget-2x4-tall.png",
+            "id": "receipt",
+            "src": "/cards/card-receipt-graphite.png",
             "transform": {
-              "x": 698,
-              "y": 848,
-              "width": 322,
-              "height": 681,
-              "rotation": 0,
-              "zIndex": 5
+              "x": 640,
+              "y": 565,
+              "width": 330,
+              "height": 587,
+              "rotation": 10,
+              "zIndex": 7
             },
-            "fit": "cover",
-            "radius": 44,
+            "fit": "contain",
+            "radius": 22,
             "border": "rgba(242,241,236,0.16)",
-            "shadow": 55
+            "shadow": 70
+          },
+          {
+            "id": "skyline",
+            "src": "/brand/skyline-panorama.png",
+            "transform": {
+              "x": 0,
+              "y": 1640,
+              "width": 1080,
+              "height": 280,
+              "rotation": 0,
+              "zIndex": 1
+            },
+            "fit": "cover"
+          },
+          {
+            "id": "baseline",
+            "src": "/brand/ember-line.svg",
+            "transform": {
+              "x": 0,
+              "y": 1912,
+              "width": 1080,
+              "height": 8,
+              "rotation": 0,
+              "zIndex": 2
+            },
+            "fit": "cover"
           }
         ],
         "textElements": [
           {
             "id": "rest",
             "text": {
-              "en": "HEALTH CONNECT / BARCODE SCAN\nNO ADS / DELETE ANYTIME"
+              "en": "NO ADS / BARCODE SCAN\nHEALTH CONNECT / DELETE ANYTIME"
             },
             "transform": {
               "x": 40,
-              "y": 1590,
+              "y": 1300,
               "width": 1000,
               "height": 170,
               "rotation": 0,
@@ -554,7 +557,7 @@
             },
             "transform": {
               "x": 60,
-              "y": 1770,
+              "y": 1480,
               "width": 960,
               "height": 60,
               "rotation": 0,
@@ -570,7 +573,7 @@
     ],
     "ipad": [
       {
-        "id": "s_mvfqebnv_a",
+        "id": "s_mxx74zb3_a",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -581,7 +584,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_b",
+        "id": "s_mxx74zb3_b",
         "layout": "device-bottom",
         "label": {
           "en": "FEATURE 01"
@@ -592,7 +595,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_c",
+        "id": "s_mxx74zb3_c",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -606,7 +609,7 @@
     ],
     "tvos": [
       {
-        "id": "s_mvfqebnv_d",
+        "id": "s_mxx74zb3_d",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -617,7 +620,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_e",
+        "id": "s_mxx74zb3_e",
         "layout": "split-landscape",
         "label": {
           "en": "FEATURE 01"
@@ -628,7 +631,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_f",
+        "id": "s_mxx74zb3_f",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -640,7 +643,7 @@
         "inverted": true
       },
       {
-        "id": "s_mvfqebnv_g",
+        "id": "s_mxx74zb3_g",
         "layout": "no-device",
         "label": {
           "en": "MORE"
@@ -653,7 +656,7 @@
     ],
     "watchos": [
       {
-        "id": "s_mvfqebnv_h",
+        "id": "s_mxx74zb3_h",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -664,7 +667,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_i",
+        "id": "s_mxx74zb3_i",
         "layout": "device-bottom",
         "label": {
           "en": "FEATURE 01"
@@ -675,7 +678,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_j",
+        "id": "s_mxx74zb3_j",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -689,7 +692,7 @@
     ],
     "carplay": [
       {
-        "id": "s_mvfqebnv_k",
+        "id": "s_mxx74zb3_k",
         "layout": "split-landscape",
         "label": {
           "en": "CARPLAY"
@@ -700,7 +703,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_l",
+        "id": "s_mxx74zb3_l",
         "layout": "device-bottom",
         "label": {
           "en": "FEATURE 01"
@@ -711,7 +714,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_m",
+        "id": "s_mxx74zb3_m",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -725,7 +728,7 @@
     ],
     "mac": [
       {
-        "id": "s_mvfqebnv_n",
+        "id": "s_mxx74zb3_n",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -736,7 +739,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_o",
+        "id": "s_mxx74zb3_o",
         "layout": "split-landscape",
         "label": {
           "en": "FEATURE 01"
@@ -747,7 +750,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_p",
+        "id": "s_mxx74zb3_p",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -759,7 +762,7 @@
         "inverted": true
       },
       {
-        "id": "s_mvfqebnv_q",
+        "id": "s_mxx74zb3_q",
         "layout": "two-devices",
         "label": {
           "en": "FEATURE 03"
@@ -771,7 +774,7 @@
         "screenshotSecondary": ""
       },
       {
-        "id": "s_mvfqebnv_r",
+        "id": "s_mxx74zb3_r",
         "layout": "no-device",
         "label": {
           "en": "MORE"
@@ -784,7 +787,7 @@
     ],
     "android-7": [
       {
-        "id": "s_mvfqebnv_s",
+        "id": "s_mxx74zb3_s",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -795,7 +798,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_t",
+        "id": "s_mxx74zb3_t",
         "layout": "split-landscape",
         "label": {
           "en": "FEATURE 01"
@@ -808,7 +811,7 @@
     ],
     "android-10": [
       {
-        "id": "s_mvfqebnv_u",
+        "id": "s_mxx74zb3_u",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -819,7 +822,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_v",
+        "id": "s_mxx74zb3_v",
         "layout": "split-landscape",
         "label": {
           "en": "FEATURE 01"
@@ -898,7 +901,7 @@
     ],
     "duo-outer": [
       {
-        "id": "s_mvfqebnv_x",
+        "id": "s_mxx74zb3_x",
         "layout": "hero",
         "label": {
           "en": "MEET YOUR APP"
@@ -909,7 +912,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_y",
+        "id": "s_mxx74zb3_y",
         "layout": "device-bottom",
         "label": {
           "en": "FEATURE 01"
@@ -920,7 +923,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_z",
+        "id": "s_mxx74zb3_z",
         "layout": "two-devices",
         "label": {
           "en": "OPEN IT"
@@ -932,7 +935,7 @@
         "screenshotSecondary": ""
       },
       {
-        "id": "s_mvfqebnv_10",
+        "id": "s_mxx74zb3_10",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -944,7 +947,7 @@
         "inverted": true
       },
       {
-        "id": "s_mvfqebnv_11",
+        "id": "s_mxx74zb3_11",
         "layout": "no-device",
         "label": {
           "en": "MORE"
@@ -957,7 +960,7 @@
     ],
     "duo-outer-landscape": [
       {
-        "id": "s_mvfqebnv_12",
+        "id": "s_mxx74zb3_12",
         "layout": "hero",
         "label": {
           "en": "TURN IT"
@@ -968,7 +971,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_13",
+        "id": "s_mxx74zb3_13",
         "layout": "split-landscape",
         "label": {
           "en": "FEATURE 01"
@@ -979,7 +982,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_14",
+        "id": "s_mxx74zb3_14",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -993,7 +996,7 @@
     ],
     "duo-inner": [
       {
-        "id": "s_mvfqebnv_15",
+        "id": "s_mxx74zb3_15",
         "layout": "hero",
         "label": {
           "en": "UNFOLD IT"
@@ -1004,7 +1007,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_16",
+        "id": "s_mxx74zb3_16",
         "layout": "device-bottom",
         "label": {
           "en": "FEATURE 01"
@@ -1015,7 +1018,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_17",
+        "id": "s_mxx74zb3_17",
         "layout": "two-devices",
         "label": {
           "en": "FOLDED + OPEN"
@@ -1027,7 +1030,7 @@
         "screenshotSecondary": ""
       },
       {
-        "id": "s_mvfqebnv_18",
+        "id": "s_mxx74zb3_18",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 02"
@@ -1041,7 +1044,7 @@
     ],
     "duo-inner-landscape": [
       {
-        "id": "s_mvfqebnv_19",
+        "id": "s_mxx74zb3_19",
         "layout": "hero",
         "label": {
           "en": "UNFOLD IT"
@@ -1052,7 +1055,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_1a",
+        "id": "s_mxx74zb3_1a",
         "layout": "two-devices",
         "label": {
           "en": "FOLDED + OPEN"
@@ -1064,7 +1067,7 @@
         "screenshotSecondary": ""
       },
       {
-        "id": "s_mvfqebnv_1b",
+        "id": "s_mxx74zb3_1b",
         "layout": "split-landscape",
         "label": {
           "en": "FEATURE 02"
@@ -1075,7 +1078,7 @@
         "screenshot": ""
       },
       {
-        "id": "s_mvfqebnv_1c",
+        "id": "s_mxx74zb3_1c",
         "layout": "device-top",
         "label": {
           "en": "FEATURE 03"
@@ -1087,7 +1090,7 @@
         "inverted": true
       },
       {
-        "id": "s_mvfqebnv_1d",
+        "id": "s_mxx74zb3_1d",
         "layout": "no-device",
         "label": {
           "en": "MORE"
@@ -1100,7 +1103,7 @@
     ],
     "creative-universal": [
       {
-        "id": "s_mvfqebnv_1e",
+        "id": "s_mxx74zb3_1e",
         "layout": "split-landscape",
         "label": {
           "en": "NEW"
@@ -1113,7 +1116,7 @@
     ],
     "creative-header": [
       {
-        "id": "s_mvfqebnv_1f",
+        "id": "s_mxx74zb3_1f",
         "layout": "split-landscape",
         "label": {
           "en": "NEW"
@@ -1126,7 +1129,7 @@
     ],
     "creative-search": [
       {
-        "id": "s_mvfqebnv_1g",
+        "id": "s_mxx74zb3_1g",
         "layout": "split-landscape",
         "label": {
           "en": "NEW"

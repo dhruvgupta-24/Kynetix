@@ -56,7 +56,7 @@ def widget(id_, name, x, y, w, h):
 WM = {"id": "wordmark", "src": "/brand/kynetix-wordmark.svg", "fit": "contain"}
 
 android = [
-    # 01 HERO: the promise, dashboard rings.
+    # 01 HERO: the promise, dashboard rings mid-day.
     slide("k01-hero", "hero", "", "REAL FOOD.\nREAL {LIFTS.}", SHOT + "home.png",
           typography={"headlineScale": 1.3},
           transforms={"caption": t(40, 250, 1000, 300, 0, 4), "device": phone(175, 600, 730)},
@@ -64,59 +64,60 @@ android = [
     # 02 MEAL: type it in your own words, loupe on the input.
     slide("k02-meal", "device-bottom", "DAL, ROTI, KATORI. SORTED.", "TYPE IT LIKE\nYOU [SAY] IT.", SHOT + "meal.png",
           typography={"headlineScale": 1.12},
-          callout={"focusX": 0.475, "focusY": 0.206, "zoom": 1.5, "shape": "rounded"},
+          callout={"focusX": 0.43, "focusY": 0.198, "zoom": 1.5, "shape": "rounded"},
           transforms={"caption": t(40, 150, 1000, 360, 0, 4), "device": phone(215, 560, 650),
                       "callout": t(50, 740, 780, 220, -3, 5)}),
-    # 03 KYNO: the differentiator, on bone for contrast.
-    slide("k03-kyno", "two-devices", "MEET KYNO", "A COACH THAT\nREADS [BOTH].", SHOT + "kyno_answer.png",
+    # 03 PORTIONS: the same dal, sized to what it is eaten with.
+    slide("k03-dal", "two-devices", "SIZED TO YOUR PLATE", "DAL THAT KNOWS\nYOUR [ROTI].", SHOT + "dal_2.png",
+          screenshotSecondary=SHOT + "dal_1.png",
+          typography={"headlineScale": 1.12},
+          callout={"focusX": 0.22, "focusY": 0.685, "zoom": 2.0, "shape": "rounded"},
+          transforms={"caption": t(40, 150, 1000, 330, 0, 4),
+                      "deviceSecondary": phone(70, 760, 520, -6, 2),
+                      "device": phone(420, 680, 600, 4, 3),
+                      "callout": t(330, 1500, 700, 190, -2, 6)},
+          textElements=[
+              txt("dal-a", "2 roti  \u2192  70 g dal", 60, 470, 960, 60, 40, 600, "#B9B8B2", "center"),
+              txt("dal-b", "+ 1 ladle rice  \u2192  130 g dal", 60, 540, 960, 60, 40, 700, "#FF6A3D", "center"),
+          ]),
+    # 04 SNAP: point at the plate.
+    slide("k04-snap", "device-bottom", "THALI, KATORI, ROTI. SIZED.", "POINT. SNAP.\n[LOGGED.]", SHOT + "snap.png",
+          typography={"headlineScale": 1.12},
+          transforms={"caption": t(40, 150, 1000, 360, 0, 4), "device": phone(215, 560, 650)}),
+    # 05 KYNO: the coach, on bone for contrast.
+    slide("k05-kyno", "two-devices", "MEET KYNO", "A COACH THAT\nREADS [BOTH].", SHOT + "kyno_answer.png",
           screenshotSecondary=SHOT + "kyno_empty.png", inverted=True,
           typography={"headlineScale": 1.12},
           transforms={"caption": t(40, 150, 1000, 360, 0, 4),
                       "deviceSecondary": phone(80, 700, 560, -7, 2),
                       "device": phone(380, 590, 640, 4, 3)},
           textElements=[txt("sub", "Meals and lifts, read together.", 140, 430, 800, 70, 40, 500, "#55544F", "center")]),
-    # 04 WORKOUT: device on top, tilted, caption below.
-    slide("k04-sets", "device-top", "TRAINING", "EVERY SET.\n[ONE] TAP.", SHOT + "workout.png",
+    # 06 WORKOUT: device on top, tilted, caption below.
+    slide("k06-sets", "device-top", "TRAINING", "EVERY SET.\n[ONE] TAP.", SHOT + "workout.png",
           typography={"headlineScale": 1.3},
           transforms={"device": phone(185, -150, 710, -5, 3), "caption": t(40, 1440, 1000, 400, 0, 4)}),
-    # 05 + 06: share cards fanned across the seam (the connected moment).
-    slide("k05-cards", "no-device", "SHARE CARDS", "MADE TO BE\n[POSTED].",
-          typography={"headlineScale": 1.3},
-          transforms={"caption": t(40, 150, 1000, 360, 0, 4)},
-          imageElements=[
-              card("eq", "card-equivalent-graphite.png", 72, 690, 370, -11, 4),
-              card("sticker", "card-sticker-on-tile.png", 225, 630, 370, -5, 5),
-              card("poster", "card-poster-paper.png", 430, 600, 370, 2, 6),
-              card("receipt", "card-receipt-graphite.png", 650, 650, 370, 9, 7),
-              # Connected moment: the Skyline card's own bars, stretched into one
-              # skyline that runs across screens 5 and 6. The seam splits an ember
-              # bar, like the shear cut in the wordmark. No text crosses.
-              {"id": "skyline", "src": "/brand/skyline-panorama.png", "fit": "cover",
-               "transform": t(128, 1190, 2020, 660, 0, 1)},
-              {"id": "baseline", "src": "/brand/ember-line.svg", "fit": "cover",
-               "transform": t(-20, 1846, 2120, 8, 0, 2)},
-          ]),
-    slide("k06-story", "device-bottom", "STORIES READY", "STRAIGHT TO\nYOUR {STORY}.", SHOT + "share_skyline.png",
-          typography={"headlineScale": 1.2},
-          transforms={"caption": t(40, 150, 1000, 360, 0, 4), "device": phone(425, 610, 590, 5, 3)}),
-    # 07 PRS: bone contrast slide, workout done.
+    # 07 PRS: bone contrast slide, the finish screen.
     slide("k07-prs", "hero", "SPLITS, PRS, STREAKS", "EVERY PR,\n[COUNTED].", SHOT + "done.png", inverted=True,
           typography={"headlineScale": 1.3},
           transforms={"caption": t(40, 150, 1000, 380, 0, 4), "device": phone(175, 600, 730)}),
-    # 08 WIDGETS: real home-screen widget crops as a bento, plus the rest in one line.
-    slide("k08-widgets", "no-device", "HOME SCREEN WIDGETS", "YOUR RINGS.\nNO APP [NEEDED].",
-          typography={"headlineScale": 1.15},
-          transforms={"caption": t(40, 150, 1000, 300, 0, 4)},
+    # 08 CARDS + the rest: share cards fanned, the promises in one line.
+    slide("k08-cards", "no-device", "SHARE CARDS", "MADE TO BE\n[POSTED].",
+          typography={"headlineScale": 1.3},
+          transforms={"caption": t(40, 150, 1000, 360, 0, 4)},
           imageElements=[
-              widget("w-day", "widget-4x4-day", 60, 495, 614, 676),
-              widget("w-wide", "widget-4x2-wide", 60, 1195, 614, 331),
-              widget("w-rings", "widget-2x2-rings", 698, 495, 322, 329),
-              widget("w-tall", "widget-2x4-tall", 698, 848, 322, 681),
+              card("eq", "card-equivalent-graphite.png", 72, 600, 330, -11, 4),
+              card("sticker", "card-sticker-on-tile.png", 230, 545, 330, -4, 5),
+              card("poster", "card-poster-paper.png", 420, 520, 330, 3, 6),
+              card("receipt", "card-receipt-graphite.png", 640, 565, 330, 10, 7),
+              {"id": "skyline", "src": "/brand/skyline-panorama.png", "fit": "cover",
+               "transform": t(0, 1640, 1080, 280, 0, 1)},
+              {"id": "baseline", "src": "/brand/ember-line.svg", "fit": "cover",
+               "transform": t(0, 1912, 1080, 8, 0, 2)},
           ],
           textElements=[
-              txt("rest", "HEALTH CONNECT / BARCODE SCAN\nNO ADS / DELETE ANYTIME", 40, 1590, 1000, 170, 50, 800,
+              txt("rest", "NO ADS / BARCODE SCAN\nHEALTH CONNECT / DELETE ANYTIME", 40, 1300, 1000, 170, 50, 800,
                   None, "center"),
-              txt("rest-sub", "Steps, weight, sleep and HRV. Packaged food in one look.", 60, 1770, 960, 60, 32, 500,
+              txt("rest-sub", "Steps, weight, sleep and HRV. Packaged food in one look.", 60, 1480, 960, 60, 32, 500,
                   "#8A8984", "center"),
           ]),
 ]
