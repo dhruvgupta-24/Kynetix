@@ -22,10 +22,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 //   emphasized 460 ms  reveals and the dock's island morph
 //   slow       720 ms  rings, charts, numbers settling
 //
-// Purpose-built roles: [press] (finger down), [tab] (tab fade-through),
-// [page] (route push / pop). Curves: [easeOut] is the default for anything
-// entering or responding; [accelerate] for things leaving. Springs
-// ([pressSpring], [sheetSpring]) drive release and sheet motion.
+// Purpose-built roles: [press] (finger down), [tap] (a quick tap's press),
+// [tab] (tab cross-fade), [page] (route push / pop). Curves: [easeOut] is
+// the default for anything entering or responding; [accelerate] for things
+// leaving. Springs ([pressSpring], [sheetSpring]) drive release and sheet
+// motion.
 // [overshoot] and [spring] are for celebrations only (PRs, a finished
 // workout), never for routine UI.
 //
@@ -50,8 +51,10 @@ abstract class KMotion {
   /// release. Also the dock's tab press, which is tapped all day.
   static const tap = Duration(milliseconds: 70);
 
-  /// Tab fade-through in the app shell.
-  static const tab = Duration(milliseconds: 220);
+  /// Tab switch in the app shell: a plain cross-fade, opacity only, under
+  /// the 150 ms ceiling for something done all day. Also the dock growing
+  /// back.
+  static const tab = Duration(milliseconds: 140);
 
   /// Route push / pop (shared-axis slide + fade).
   static const page = Duration(milliseconds: 300);

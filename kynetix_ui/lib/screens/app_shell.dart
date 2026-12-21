@@ -710,15 +710,21 @@ class DockScrollRule {
 }
 
 // ─── _FadeThroughTabs ─────────────────────────────────────────────────────────
-// IndexedStack semantics (every tab keeps its state) with a fade-through
-// between tabs: the old tab fades out fast, the new one fades in while
-// settling from 98% scale. Inactive tabs are offstage with tickers muted, so
-// their animations don't run in the background.
+// IndexedStack semantics (every tab keeps its state) with a short cross-fade
+// between tabs (KMotion.tab, opacity only, no delay): switching tabs happens
+// all day, so it barely animates. The old tab is gone in the first ~45%.
+// Inactive tabs are offstage with tickers muted, so their animations don't
+// run in the background.
 //
-// Cost: the transitions are FadeTransition / ScaleTransition driven straight
-// by the controller, so a frame only updates an opacity and a transform layer
-// over each tab's cached RepaintBoundary. Nothing rebuilds per frame; the
-// tree only rebuilds when a switch starts and when it ends.
+// Cost: the transitions are FadeTransitions driven straight by the
+// controller, so a frame only updates an opacity over each tab's cached
+// RepaintBoundary. Nothing rebuilds per frame; the tree only rebuilds when
+// a switch starts and when it ends.
+
+/// The shell's tab stack on its own, for widget tests.
+@visibleForTesting
+Widget debugShellTabs({required int index, required List<Widget> children}) =>
+    _FadeThroughTabs(index: index, children: children);
 
 class _FadeThroughTabs extends StatefulWidget {
   const _FadeThroughTabs({required this.index, required this.children});
@@ -737,12 +743,8 @@ class _FadeThroughTabsState extends State<_FadeThroughTabs>
     value: 1,
   )..addStatusListener(_onStatus);
 
-  // The incoming tab: fades in after a short beat, scales 0.98 to 1.
-  static const _inFade = Interval(0.18, 1, curve: KMotion.easeOut);
-  late final Animation<double> _inOpacity = _ctrl.drive(CurveTween(curve: _inFade));
-  late final Animation<double> _inScale = _ctrl.drive(
-    Tween(begin: 0.98, end: 1.0).chain(CurveTween(curve: KMotion.easeOut)),
-  );
+  // The incoming tab: fades in at once. No scale, no delay.
+  late final Animation<double> _inOpacity = _ctrl.drive(CurveTween(curve: KMotion.easeOut));
 
   // The outgoing tab: gone in the first ~45%, so the two never read as a
   // double exposure. Starts from whatever opacity it had (a switch can
@@ -806,17 +808,14 @@ class _FadeThroughTabsState extends State<_FadeThroughTabs>
           ignoring: !active,
           child: ExcludeSemantics(
             excluding: !active,
-            child: ScaleTransition(
-              scale: active ? _inScale : kAlwaysCompleteAnimation,
-              child: FadeTransition(
-                opacity: active
-                    ? _inOpacity
-                    : (leaving ? _outOpacity : kAlwaysDismissedAnimation),
-                // Each tab paints into its own layer, so the fade only
-                // re-composites it, and repaints inside one tab never dirty
-                // the shell.
-                child: RepaintBoundary(child: child),
-              ),
+            child: FadeTransition(
+              opacity: active
+                  ? _inOpacity
+                  : (leaving ? _outOpacity : kAlwaysDismissedAnimation),
+              // Each tab paints into its own layer, so the fade only
+              // re-composites it, and repaints inside one tab never dirty
+              // the shell.
+              child: RepaintBoundary(child: child),
             ),
           ),
         ),
