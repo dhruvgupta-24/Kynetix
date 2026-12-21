@@ -11,6 +11,7 @@ import '../ui/k_format.dart';
 import '../ui/k_icons.dart';
 import '../ui/k_loaders.dart';
 import '../ui/k_motion.dart';
+import '../ui/k_shake.dart';
 import '../ui/k_surfaces.dart';
 import '../ui/k_transitions.dart';
 
@@ -1715,75 +1716,58 @@ class KEmptyState extends StatelessWidget {
 }
 
 // ─── KErrorCard ──────────────────────────────────────────────────────────────
+// A failure the user didn't act on (a load that failed in the background)
+// just appears, like any card. Only a retry the user tapped that failed
+// again earns the short sideways "no" (KShake), via [shake]. Under reduced
+// motion the shake is skipped; the words carry it.
 
 class KErrorCard extends StatefulWidget {
   final String title;
   final String message;
   final VoidCallback? onRetry;
 
+  /// Shake once when the card appears with this set, and again each time
+  /// it turns true. Set it only when a retry the user tapped has failed
+  /// again.
+  final bool shake;
+
   const KErrorCard({
     super.key,
     required this.title,
     required this.message,
     this.onRetry,
+    this.shake = false,
   });
 
   @override
   State<KErrorCard> createState() => _KErrorCardState();
 }
 
-class _KErrorCardState extends State<KErrorCard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _shakeController;
-  late final Animation<double> _shakeAnimation;
+class _KErrorCardState extends State<KErrorCard> {
+  final _shaker = GlobalKey<KShakeState>();
 
   @override
   void initState() {
     super.initState();
-    _shakeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 400),
-    );
-    _shakeAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween<double>(begin: 0.0, end: 8.0), weight: 1),
-      TweenSequenceItem(tween: Tween<double>(begin: 8.0, end: -8.0), weight: 2),
-      TweenSequenceItem(tween: Tween<double>(begin: -8.0, end: 6.0), weight: 2),
-      TweenSequenceItem(tween: Tween<double>(begin: 6.0, end: -4.0), weight: 2),
-      TweenSequenceItem(tween: Tween<double>(begin: -4.0, end: 0.0), weight: 1),
-    ]).animate(CurvedAnimation(parent: _shakeController, curve: Curves.easeIn));
-  }
-
-  bool _played = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_played) return;
-    _played = true;
-    // Rejection is acknowledged once; under reduced motion it's message-only.
-    if (KMotion.reduced(context)) {
-      _shakeController.value = 1.0;
-    } else {
-      _shakeController.forward();
-    }
+    if (widget.shake) _shakeAfterFrame();
   }
 
   @override
-  void dispose() {
-    _shakeController.dispose();
-    super.dispose();
+  void didUpdateWidget(covariant KErrorCard old) {
+    super.didUpdateWidget(old);
+    if (widget.shake && !old.shake) _shakeAfterFrame();
   }
+
+  // After the frame, so the card is on screen (and laid out) when it moves.
+  // No haptic here: the caller fires its reject on the failure itself.
+  void _shakeAfterFrame() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _shaker.currentState?.shake(haptic: false);
+      });
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _shakeAnimation,
-      builder: (context, child) {
-        return Transform.translate(
-          offset: Offset(_shakeAnimation.value, 0),
-          child: child,
-        );
-      },
+    return KShake(
+      key: _shaker,
       child: KCard(
         color: KColor.danger.withValues(alpha: 0.08),
         border: Border.all(
