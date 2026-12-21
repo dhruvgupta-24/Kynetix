@@ -127,6 +127,7 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
       child: KPage(
         tone: KTone.train,
         body: KSkeletonSwitcher(
+          fill: true,
           loading: !ready,
           skeleton: const _HistoryLoading(),
           child: ready ? _buildHistory(context, _getVm()) : const SizedBox.shrink(),

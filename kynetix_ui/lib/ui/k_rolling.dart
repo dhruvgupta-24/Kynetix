@@ -118,11 +118,18 @@ class _KRollingNumberState extends State<KRollingNumber> {
     final n = text.length;
     final newFromZero = widget.fromZero || _shown;
     _shown = true;
+    final scaled = _scaledMetrics(text, st, MediaQuery.textScalerOf(context));
     return RepaintBoundary(
       child: Semantics(
         label: widget.semanticsLabel ?? text,
         excludeSemantics: true,
-        child: LayoutBuilder(
+        // The LayoutBuilder below can't answer size questions asked before
+        // layout (IntrinsicHeight, a baseline Row's dry layout); the number's
+        // own measured text answers them instead.
+        child: _MeasuredBox(
+          size: scaled.$1,
+          baseline: scaled.$2,
+          child: LayoutBuilder(
           builder: (context, box) {
             // The number scales with the user's text size, never shrinks
             // below its normal size and is never cut. A hero number may cap
@@ -175,8 +182,32 @@ class _KRollingNumberState extends State<KRollingNumber> {
             );
           },
         ),
+        ),
       ),
     );
+  }
+
+  // Size and baseline of [text] at the user's text size: what the number
+  // takes when nothing limits it.
+  String? _scaledText;
+  TextStyle? _scaledStyle;
+  TextScaler? _scaledScaler;
+  (Size, double) _scaled = (Size.zero, 0);
+
+  (Size, double) _scaledMetrics(String text, TextStyle style, TextScaler scaler) {
+    if (text == _scaledText && style == _scaledStyle && scaler == _scaledScaler) return _scaled;
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    _scaled = (tp.size, tp.computeDistanceToActualBaseline(TextBaseline.alphabetic));
+    tp.dispose();
+    _scaledText = text;
+    _scaledStyle = style;
+    _scaledScaler = scaler;
+    return _scaled;
   }
 
   // Width of [text] at its normal size (tabular digits, no text scaling).
@@ -354,4 +385,56 @@ class _RenderBaseline extends RenderProxyBox {
 
   @override
   double? computeDistanceToActualBaseline(TextBaseline baseline) => _value;
+}
+
+/// Answers intrinsic and dry-layout questions from a measured size, and lays
+/// its child out normally. Lets a widget built by a LayoutBuilder sit under
+/// IntrinsicHeight, IntrinsicWidth or a baseline-aligned Row.
+class _MeasuredBox extends SingleChildRenderObjectWidget {
+  const _MeasuredBox({required this.size, required this.baseline, required super.child});
+
+  final Size size;
+  final double baseline;
+
+  @override
+  _RenderMeasuredBox createRenderObject(BuildContext context) => _RenderMeasuredBox(size, baseline);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasuredBox renderObject) => renderObject
+    ..measured = size
+    ..measuredBaseline = baseline;
+}
+
+class _RenderMeasuredBox extends RenderProxyBox {
+  _RenderMeasuredBox(this._measured, this._baseline);
+
+  Size _measured;
+  double _baseline;
+
+  set measured(Size v) {
+    if (v == _measured) return;
+    _measured = v;
+    markNeedsLayout();
+  }
+
+  set measuredBaseline(double v) {
+    if (v == _baseline) return;
+    _baseline = v;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _measured.width;
+  @override
+  double computeMaxIntrinsicWidth(double height) => _measured.width;
+  @override
+  double computeMinIntrinsicHeight(double width) => _measured.height;
+  @override
+  double computeMaxIntrinsicHeight(double width) => _measured.height;
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) => constraints.constrain(_measured);
+
+  @override
+  double? computeDryBaseline(covariant BoxConstraints constraints, TextBaseline baseline) => _baseline;
 }

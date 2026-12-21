@@ -944,8 +944,11 @@ class _Breath extends Animatable<double> {
 ///    for a refresh) until then;
 ///  * once shown, the skeleton stays at least [minShown] (400 ms), so it
 ///    never blinks on and off;
-///  * the height eases between skeleton and content (AnimatedSize) instead
-///    of jumping.
+///  * inline (a card, a section), the height eases between skeleton and
+///    content (AnimatedSize) instead of jumping;
+///  * as a page body ([fill]), both faces get the page's constraints and
+///    nothing eases its size: a scroll view must never be asked to be
+///    infinitely tall.
 /// The fades are instant under reduced motion; the timing rules still hold.
 class KSkeletonSwitcher extends StatefulWidget {
   const KSkeletonSwitcher({
@@ -956,6 +959,7 @@ class KSkeletonSwitcher extends StatefulWidget {
     this.duration = KMotion.standard,
     this.delay = const Duration(milliseconds: 200),
     this.minShown = const Duration(milliseconds: 400),
+    this.fill = false,
   });
 
   final bool loading;
@@ -968,6 +972,11 @@ class KSkeletonSwitcher extends StatefulWidget {
 
   /// The shortest time a skeleton stays once it has appeared.
   final Duration minShown;
+
+  /// The switcher is a page body that fills its parent (a scroll view or a
+  /// page inside it): the outgoing face keeps the page's constraints and the
+  /// height doesn't ease.
+  final bool fill;
 
   @override
   State<KSkeletonSwitcher> createState() => _KSkeletonSwitcherState();
@@ -1043,6 +1052,12 @@ class _KSkeletonSwitcherState extends State<KSkeletonSwitcher> {
         ],
       );
 
+  // A page body: every face is laid out in the page's own box.
+  static Widget _stackFill(Widget? current, List<Widget> previous) => Stack(
+        alignment: Alignment.topCenter,
+        children: [...previous, ?current],
+      );
+
   @override
   Widget build(BuildContext context) {
     final Widget face = switch (_face) {
@@ -1057,16 +1072,15 @@ class _KSkeletonSwitcherState extends State<KSkeletonSwitcher> {
       _SkeletonFace.skeleton => KeyedSubtree(key: const ValueKey('k-skeleton'), child: widget.skeleton),
       _SkeletonFace.content => KeyedSubtree(key: const ValueKey('k-content'), child: widget.child),
     };
-    return KEaseSize(
-      alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: KMotion.of(context, widget.duration),
-        switchInCurve: KMotion.easeOut,
-        switchOutCurve: Curves.easeIn,
-        layoutBuilder: _stackTop,
-        child: face,
-      ),
+    final switcher = AnimatedSwitcher(
+      duration: KMotion.of(context, widget.duration),
+      switchInCurve: KMotion.easeOut,
+      switchOutCurve: Curves.easeIn,
+      layoutBuilder: widget.fill ? _stackFill : _stackTop,
+      child: face,
     );
+    if (widget.fill) return switcher;
+    return KEaseSize(alignment: Alignment.topCenter, child: switcher);
   }
 }
 

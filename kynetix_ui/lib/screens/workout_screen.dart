@@ -346,6 +346,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     // Not ready: a skeleton shaped like the dashboard, only after ~200 ms so
     // a fast load never flashes it, then one cross-fade to the content.
     return KSkeletonSwitcher(
+      fill: true,
       loading: !ready,
       skeleton: const _DelayedSkeleton(child: _WorkoutDashboardSkeleton()),
       child: !ready
