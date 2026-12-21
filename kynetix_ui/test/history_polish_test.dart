@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/models/workout_split.dart';
@@ -150,5 +151,57 @@ void main() {
 
     await _openSessionsTab(tester);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the e1RM chart: a touch reads one session with one tick, a vertical swipe never leaves it stuck', (tester) async {
+    final now = DateTime.now();
+    await _seed([
+      for (var i = 0; i < 5; i++)
+        _session('ws_c$i', DateTime(now.year, now.month, now.day, 18).subtract(Duration(days: 3 * (5 - i))), 60.0 + i * 2.5),
+    ]);
+    var ticks = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') ticks++;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await _pumpHistory(tester);
+    // Visit Sessions and come back: KSegmented (lib/ui) only creates its
+    // thumb controller on a change, and creating it in dispose asserts.
+    await _openSessionsTab(tester);
+    await tester.tap(find.text('Analytics'));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.text('Recent e1RM change'),
+      find.byType(CustomScrollView).first,
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recent e1RM change'));
+    await tester.pumpAndSettle();
+    const hint = 'Touch and drag to inspect each session';
+    expect(find.text(hint), findsOneWidget);
+
+    final plot = find.byWidgetPredicate((w) => w is CustomPaint && w.painter.runtimeType.toString() == '_LineChartPainter');
+    expect(plot, findsOneWidget);
+
+    ticks = 0;
+    final hold = await tester.startGesture(tester.getCenter(plot));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text(hint), findsNothing, reason: 'a held touch reads the session under it');
+    expect(ticks, 1, reason: 'one tick when the finger lands');
+    await hold.up();
+    await tester.pump();
+    expect(find.text(hint), findsOneWidget, reason: 'lifting the finger clears the readout');
+
+    final swipe = await tester.startGesture(tester.getCenter(plot));
+    await tester.pump(const Duration(milliseconds: 150));
+    await swipe.moveBy(const Offset(0, -40));
+    await swipe.moveBy(const Offset(0, -40));
+    await tester.pump();
+    await swipe.up();
+    await tester.pumpAndSettle();
+    expect(find.text(hint), findsOneWidget, reason: 'losing the touch to the sheet scroll clears the readout');
   });
 }

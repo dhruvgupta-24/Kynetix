@@ -1,3 +1,4 @@
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
 
@@ -623,8 +624,8 @@ class _DrawInState extends State<_DrawIn> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => widget.builder(context, _ctrl);
 }
 
-/// Shared series renderer: an ink line with a fading ink area, revealed along
-/// its path length. Subclasses supply the point offsets for a size.
+/// Shared series renderer: an ink line over a flat, faint ink area, revealed
+/// along its path length. Subclasses supply the point offsets for a size.
 abstract class _RevealSeriesPainter extends CustomPainter {
   _RevealSeriesPainter(this.reveal) : super(repaint: reveal);
 
@@ -666,19 +667,14 @@ abstract class _RevealSeriesPainter extends CustomPainter {
       ..close();
     final metrics = _linePath.computeMetrics().toList();
     _metric = metrics.isEmpty ? null : metrics.first;
-    final rect = Offset.zero & size;
     _line
       ..strokeWidth = strokeWidth
       ..shader = null
       ..color = KColor.ink;
-    _area.shader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        KColor.ink.withValues(alpha: areaAlpha * 0.6),
-        KColor.ink.withValues(alpha: 0.0),
-      ],
-    ).createShader(rect);
+    // A flat, faint ink wash under the line: no decorative gradient.
+    _area
+      ..shader = null
+      ..color = KColor.ink.withValues(alpha: areaAlpha * 0.3);
   }
 
   /// Paints the revealed series and returns the x of the line's tip.
@@ -3038,31 +3034,44 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
                         _plotHeight,
                         values.length,
                       );
+                      // Touch shows a session; a sideways drag scrubs. Only a
+                      // horizontal drag is claimed (past the usual touch
+                      // slop), so a vertical swipe still scrolls the sheet,
+                      // and lifting the finger, or losing the gesture to the
+                      // scroll, always clears the readout.
                       return Semantics(
                         label:
                             'Estimated 1RM chart: ${values.first.toStringAsFixed(1)} kg on '
                             '${_formatDate(widget.dates.first)} to ${values.last.toStringAsFixed(1)} kg on '
                             '${_formatDate(widget.dates.last)}, ${plural(values.length, 'session')}',
                         child: ExcludeSemantics(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onPanUpdate: (details) => _handleTouch(
-                              geo.indexAt(details.localPosition.dx),
-                            ),
-                            onPanDown: (details) => _handleTouch(
-                              geo.indexAt(details.localPosition.dx),
-                            ),
-                            onTapUp: (_) =>
-                                setState(() => _selectedIndex = null),
-                            onPanEnd: (_) =>
-                                setState(() => _selectedIndex = null),
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                size: Size(box.maxWidth, _plotHeight),
-                                isComplex: true,
-                                painter: _LineChartPainter(
-                                  scene: scene,
-                                  reveal: _reveal,
+                          child: Listener(
+                            onPointerDown: (_) => _tickX = null,
+                            onPointerUp: (_) => _release(),
+                            onPointerCancel: (_) => _release(),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) => _scrub(geo, d.localPosition.dx),
+                              onTapCancel: () => scheduleMicrotask(() {
+                                // A drag that just won keeps the readout.
+                                if (!_dragging) _release();
+                              }),
+                              onHorizontalDragStart: (d) {
+                                _dragging = true;
+                                _scrub(geo, d.localPosition.dx);
+                              },
+                              onHorizontalDragUpdate: (d) =>
+                                  _scrub(geo, d.localPosition.dx),
+                              onHorizontalDragEnd: (_) => _release(),
+                              onHorizontalDragCancel: _release,
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  size: Size(box.maxWidth, _plotHeight),
+                                  isComplex: true,
+                                  painter: _LineChartPainter(
+                                    scene: scene,
+                                    reveal: _reveal,
+                                  ),
                                 ),
                               ),
                             ),
@@ -3115,14 +3124,29 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
     );
   }
 
-  void _handleTouch(int? idx) {
+  // Scrub haptics: one tick when the finger lands on a session, then one
+  // only when the selection has travelled at least 12 px from the last
+  // tick, so a dense chart never turns a drag into a buzz.
+  static const double _tickSpacing = 12;
+  double? _tickX;
+  bool _dragging = false;
+
+  void _scrub(_LineGeometry geo, double dx) {
+    final idx = geo.indexAt(dx);
     if (idx == null) return;
-    if (idx != _selectedIndex) {
+    final x = geo.xFor(idx);
+    final last = _tickX;
+    if (last == null || (idx != _selectedIndex && (x - last).abs() >= _tickSpacing)) {
       KHaptics.select();
-      setState(() {
-        _selectedIndex = idx;
-      });
+      _tickX = x;
     }
+    if (idx != _selectedIndex) setState(() => _selectedIndex = idx);
+  }
+
+  void _release() {
+    _dragging = false;
+    _tickX = null;
+    if (_selectedIndex != null && mounted) setState(() => _selectedIndex = null);
   }
 
   String _formatDate(DateTime d) => '${d.day} ${_shortMonth(d.month)}';
