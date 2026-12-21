@@ -243,6 +243,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     BodyMetricsService.instance.changes.removeListener(_onBodyChange);
     ProfileService.instance.profile.removeListener(_onProfileChange);
     WidgetsBinding.instance.removeObserver(this);
+    _centreNoteTimer?.cancel();
     _calendarPageController.dispose();
     _weekPageController.dispose();
     _scroll.dispose();
@@ -658,7 +659,71 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
 
   /// Moments that waited for the dashboard to come back into view.
   void _onBackOnScreen() {
-    WidgetsBinding.instance.addPostFrameCallback((_) => _flushCelebration());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _flushCelebration();
+      _checkTodayMoments();
+    });
+  }
+
+  // ── Targets met ─────────────────────────────────────────────────────────
+  //
+  // Moment declaration: targets met
+  //   trigger: once a day, the log that first meets both targets (protein
+  //            hit, calories within 88 to 108% of the day's target), seen
+  //            while the dashboard is in view
+  //   change:  the line under the ring's number morphs to "Targets met" for
+  //            ~2.4 s and back; today's calendar cell's brass wash fades in
+  //   duration role: KTextMorph's letters, the wash on standard
+  //   haptic:  KHaptics.success, once, on that log
+  //   reduced motion: the words and the wash just change; the haptic stays
+  //
+  // Kept static so a remounted dashboard neither repeats nor invents it.
+  static String _metDay = '';
+  static bool _metSeen = false;
+  static String _metCelebrated = '';
+
+  /// Today's brass wash as last shown in view: a day completed while the
+  /// editor was on top fades its wash in once the dashboard is back. Null
+  /// until the first look.
+  bool? _todayWashShown;
+  String? _centreNote;
+  Timer? _centreNoteTimer;
+  int _momentsCheckedTick = -1;
+
+  void _checkTodayMoments() {
+    if (!_onScreen) return;
+    final now = DateTime.now();
+    final todayKey = dateKey(now);
+    var changed = false;
+
+    final completed = _DayMarks(_weeklyPlan.avgDailyCalories).of(todayKey) == _DayMark.completed;
+    if (_todayWashShown != completed) {
+      _todayWashShown = completed;
+      changed = true;
+    }
+
+    final log = logFor(now);
+    final target = NutritionTargetEngine().effectiveTargetForDate(now, profile: _profile, health: _syncResult);
+    final tCal = target.calories.round();
+    final tPro = target.protein.round();
+    final cal = displayKcal(log);
+    final pro = displayProtein(log);
+    final met = tCal > 0 && tPro > 0 && pro >= tPro && cal >= tCal * 0.88 && cal <= tCal * 1.08;
+    if (_metDay != todayKey) {
+      // The first look today only records where the day stands.
+      _metDay = todayKey;
+    } else if (met && !_metSeen && _metCelebrated != todayKey && dateKey(_selectedDate) == todayKey) {
+      _metCelebrated = todayKey;
+      KHaptics.success();
+      _centreNote = 'Targets met';
+      _centreNoteTimer?.cancel();
+      _centreNoteTimer = Timer(const Duration(milliseconds: 2400), () {
+        if (mounted) setState(() => _centreNote = null);
+      });
+      changed = true;
+    }
+    _metSeen = met;
+    if (changed && mounted) setState(() {});
   }
 
   @override
@@ -1064,6 +1129,14 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Widget _buildBody(BuildContext context) {
+    // Logs changed since the last look: check today's moments once this
+    // frame is out (they wait while another screen is on top).
+    if (_momentsCheckedTick != _logTick) {
+      _momentsCheckedTick = _logTick;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkTodayMoments();
+      });
+    }
     // Inside AppShell this includes the floating dock's height (extendBody).
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final scrollBottom =
@@ -1100,9 +1173,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           _buildHeader),
       _section(1, [
         ...common, _logTick, _focusedMonth, selectedKey, _calendarExpanded,
-        _weekAnchor, _profile, _syncResult,
+        _weekAnchor, _profile, _syncResult, _todayWashShown,
       ], _buildCalendar),
-      _section(2, [...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult],
+      _section(2, [...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult, _centreNote],
           _buildFuelHero),
       _section(12, [...common, _logTick, selectedKey, _profile, _syncResult, _carryTick],
           _buildCarryForwardCard),
@@ -1413,6 +1486,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                               focusedMonth: month,
                               selectedDate: _selectedDate,
                               marks:        marks,
+                              holdTodayWash: _todayWashShown == false,
                               onSelect:     _selectDay,
                             );
                           },
@@ -1440,6 +1514,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                             focusedMonth: _focusedMonth,
                             selectedDate: _selectedDate,
                             marks:        marks,
+                            holdTodayWash: _todayWashShown == false,
                             onSelect:     _selectDay,
                           ),
                         ),
@@ -1927,6 +2002,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           key: ValueKey(dateKey(_selectedDate)),
           sweepIn: sweepIn,
           heroTag: FuelLabel.heroTagFor(_selectedDate),
+          centreNote: isToday ? _centreNote : null,
           title: isToday
               ? 'Today\'s fuel'
               : 'Fuel on ${_kMonthShort[_selectedDate.month - 1]} ${_selectedDate.day}',
@@ -2610,7 +2686,12 @@ class _WeekStrip extends StatelessWidget {
   final ValueChanged<DateTime> onSelect;
   final _DayMarks marks;
 
+  /// Today's wash waits for the dashboard to be in view (see
+  /// _checkTodayMoments), so its fade is seen.
+  final bool holdTodayWash;
+
   const _WeekStrip({
+    this.holdTodayWash = false,
     required this.weekStart,
     required this.focusedMonth,
     required this.selectedDate,
@@ -2630,7 +2711,7 @@ class _WeekStrip extends StatelessWidget {
                 date:        date,
                 isToday:     DateUtils.isSameDay(date, today),
                 isSelected:  DateUtils.isSameDay(date, selectedDate),
-                isCompleted: marks.of(dk) == _DayMark.completed,
+                isCompleted: marks.of(dk) == _DayMark.completed && !(holdTodayWash && DateUtils.isSameDay(date, today)),
                 isLogged:    marks.of(dk) == _DayMark.logged,
                 hasGym:      dayLogStore[dk]?.gymDay?.didGym == true,
                 dimmed:      date.month != focusedMonth.month,
@@ -2648,8 +2729,10 @@ class _CalendarGrid extends StatelessWidget {
   final DateTime selectedDate;
   final ValueChanged<DateTime> onSelect;
   final _DayMarks marks;
+  final bool holdTodayWash;
 
   const _CalendarGrid({
+    this.holdTodayWash = false,
     required this.focusedMonth,
     required this.selectedDate,
     required this.onSelect,
@@ -2694,7 +2777,7 @@ class _CalendarGrid extends StatelessWidget {
                   date:        date,
                   isToday:     DateUtils.isSameDay(date, today),
                   isSelected:  DateUtils.isSameDay(date, selectedDate),
-                  isCompleted: marks.of(dk) == _DayMark.completed,
+                  isCompleted: marks.of(dk) == _DayMark.completed && !(holdTodayWash && DateUtils.isSameDay(date, today)),
                   isLogged:    marks.of(dk) == _DayMark.logged,
                   hasGym:      dayLogStore[dk]?.gymDay?.didGym == true,
                   onTap:       () => onSelect(date),
@@ -2767,16 +2850,11 @@ class _DayCell extends StatelessWidget {
           height: height,
           margin: const EdgeInsets.all(2),
           decoration: BoxDecoration(
-            // Selected = a solid ink chip. Target met keeps a brass wash
-            // (shape, not just the dot); today gets an ink outline.
+            // Selected = a solid ink chip; today gets an ink outline.
             // Selected is convex and lifted off the strip, like the dock pill.
             gradient: isSelected ? KShade.convex(KColor.ink) : null,
             boxShadow: isSelected ? KShadow.lifted : null,
-            color: isSelected
-                ? null
-                : isCompleted
-                    ? KColor.goal.withValues(alpha: dark ? 0.18 : 0.16)
-                    : Colors.transparent,
+            color: isSelected ? null : Colors.transparent,
             borderRadius: KRadius.sm,
             border: isToday && !isSelected
                 ? Border.all(color: KColor.ink.withValues(alpha: dark ? 0.7 : 0.8), width: 1.4)
@@ -2785,6 +2863,21 @@ class _DayCell extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
+              // Target met keeps a brass wash (shape, not just the dot). Its
+              // own layer, so a day that reaches its target fades it in.
+              Positioned.fill(
+                child: AnimatedOpacity(
+                  opacity: isCompleted && !isSelected ? 1 : 0,
+                  duration: KMotion.of(context, KMotion.standard),
+                  curve: KMotion.easeOut,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: KColor.goal.withValues(alpha: dark ? 0.18 : 0.16),
+                      borderRadius: KRadius.sm,
+                    ),
+                  ),
+                ),
+              ),
               Text(
                 '${date.day}',
                 style: KText.numSmall.copyWith(
