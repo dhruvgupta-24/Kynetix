@@ -56,7 +56,7 @@ class KRing extends StatelessWidget {
               progress: v,
               colors: colors,
               stroke: stroke,
-              track: trackColor ?? KColor.fg.withValues(alpha: KColor.isDark ? 0.07 : 0.06),
+              track: trackColor ?? KColor.track,
               lap: colors.isNotEmpty && colors.first == KColor.ink ? KColor.bg : KColor.ink,
             ),
             child: child,
@@ -184,7 +184,7 @@ class KBar extends StatelessWidget {
               painter: _BarPainter(
                 progress: v,
                 fill: colors.isEmpty ? KColor.ink : colors.first,
-                track: trackColor ?? KColor.fg.withValues(alpha: KColor.isDark ? 0.07 : 0.06),
+                track: trackColor ?? KColor.track,
               ),
             ),
           ),

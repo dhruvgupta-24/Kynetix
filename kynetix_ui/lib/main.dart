@@ -398,7 +398,7 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: p.textPrimary,
-      linearTrackColor: hair,
+      linearTrackColor: p.track,
       circularTrackColor: Colors.transparent,
     ),
     switchTheme: SwitchThemeData(
@@ -414,7 +414,7 @@ ThemeData buildKynetixTheme([KPalette? palette]) {
     ),
     sliderTheme: SliderThemeData(
       activeTrackColor: p.textPrimary,
-      inactiveTrackColor: hair,
+      inactiveTrackColor: p.track,
       thumbColor: p.textPrimary,
       overlayColor: p.textPrimary.withValues(alpha: 0.1),
     ),

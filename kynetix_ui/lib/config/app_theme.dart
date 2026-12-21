@@ -145,7 +145,9 @@ class KPalette {
     textDisabled: Color(0xFF4A4A48),
     onAccent: Color(0xFF0B0B0C),
     shadow: Color(0xFF000000),
-    track: Color(0xFF232324),
+    // 1.41:1 on card: an empty ring still reads as a groove (#232324 was
+    // 1.15:1, so a morning with nothing logged showed a number in a void).
+    track: Color(0xFF323234),
     auroraStrength: 0,
   );
 
@@ -179,7 +181,8 @@ class KPalette {
     textDisabled: Color(0xFFBEBDB7),
     onAccent: Color(0xFFFFFFFF),
     shadow: Color(0xFF000000),
-    track: Color(0xFFE6E5DF),
+    // 1.35:1 on a white card (was 1.26:1).
+    track: Color(0xFFDFDED8),
     auroraStrength: 0,
   );
 }
@@ -612,16 +615,23 @@ abstract final class KShade {
     );
   }
 
-  /// A groove: the unfilled part of a ring or bar, shaded under its top lip
-  /// and lighter where the light reaches the floor. [base] is the flat track.
+  /// A groove: the unfilled part of a ring or bar, lit from above: on
+  /// Graphite the floor catches a little light and the top lip is never
+  /// darker than the track itself (a darker lip made the top of a ring,
+  /// where the calories start, vanish into the card); on Paper the lip
+  /// shades the top. [base] is the flat track.
   static Shader groove(Rect rect, Color base) {
-    final top = Color.lerp(base, KColor.palette.shadow, KColor.isDark ? 0.0 : 0.04)!;
+    final a = base.a;
+    final colors = KColor.isDark
+        ? [base, Color.lerp(base, KColor.fg, 0.04)!.withValues(alpha: math.min(1, a * 1.45))]
+        : [
+            Color.lerp(base, KColor.palette.shadow, 0.04)!.withValues(alpha: math.min(1, a * 1.5)),
+            base.withValues(alpha: a * 0.85),
+          ];
     return LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: KColor.isDark
-          ? [base.withValues(alpha: base.a * 0.55), base.withValues(alpha: math.min(1, base.a * 1.45))]
-          : [top.withValues(alpha: math.min(1, base.a * 1.5)), base.withValues(alpha: base.a * 0.7)],
+      colors: colors,
     ).createShader(rect);
   }
 
