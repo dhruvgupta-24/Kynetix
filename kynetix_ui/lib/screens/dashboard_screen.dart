@@ -2565,7 +2565,9 @@ class _DayCell extends StatelessWidget {
                       _Dot(color: KColor.goal, ring: isSelected)
                     else if (isLogged)
                       _Dot(color: KColor.textMuted, ring: isSelected),
-                    if (hasGym) _Dot(color: KColor.ember, ring: isSelected),
+                    // A gym day is a short ink dash, told apart by shape
+                    // (ember is for calories). On the ink chip it turns onInk.
+                    if (hasGym) _Dot(color: isSelected ? KColor.onInk : KColor.ink, dash: true),
                   ],
                 ),
               ),
@@ -2578,15 +2580,26 @@ class _DayCell extends StatelessWidget {
 }
 
 class _Dot extends StatelessWidget {
-  const _Dot({required this.color, this.ring = false});
+  const _Dot({required this.color, this.ring = false, this.dash = false});
   final Color color;
 
   /// On the ink-filled selected day the dot keeps its colour and gets a thin
   /// onInk rim so it still reads against the ink.
   final bool ring;
 
+  /// A short rounded dash instead of a dot (the gym-day mark).
+  final bool dash;
+
   @override
   Widget build(BuildContext context) {
+    if (dash) {
+      return Container(
+        width: 7,
+        height: 2.5,
+        margin: const EdgeInsets.symmetric(horizontal: 1),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+      );
+    }
     return Container(
       width: ring ? 6 : 4,
       height: ring ? 6 : 4,
@@ -3197,7 +3210,9 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
                             line: KColor.textPrimary,
                             dot: KColor.textMuted,
                             grid: KColor.divider,
-                            accent: KColor.ember,
+                            // A selected weigh-in is ink like its label:
+                            // ember means calories.
+                            accent: KColor.textPrimary,
                           ),
                         ),
                       ),
