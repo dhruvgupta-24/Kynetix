@@ -155,6 +155,9 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
   String? _resolvedUrl;
   ExerciseDefinition? _resolvedDefinition;
 
+  /// This card's shared-element tag for the zoom view.
+  final Object _heroTag = Object();
+
   @override
   void initState() {
     super.initState();
@@ -430,6 +433,17 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
       mediaContent = _buildAnatomicalFallback();
     }
 
+    final zoomable = widget.interactiveZoom && _hasLiveMedia && widget.height >= 100;
+    // The photo flies into the zoom view and back. The tag is this card's
+    // own: the same exercise can show twice on one screen.
+    if (zoomable && showsPhoto) {
+      mediaContent = Hero(
+        tag: _heroTag,
+        flightShuttleBuilder: _zoomShuttle,
+        child: mediaContent,
+      );
+    }
+
     final dark = KColor.isDark;
     final mediaCard = Container(
       height: widget.height,
@@ -472,41 +486,56 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
       ),
     );
 
-    if (widget.interactiveZoom && _hasLiveMedia && widget.height >= 100) {
-      return Semantics(
-        button: true,
-        label: 'Expand exercise demonstration',
-        child: GestureDetector(
-          onTap: () => _openZoomDialog(context, _resolvedUrl!),
-          child: Stack(
-            children: [
-              mediaCard,
-              Positioned(
-                right: KSpacing.sm,
-                top: KSpacing.sm,
-                child: ExcludeSemantics(
-                  child: Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: KColor.surface.withValues(alpha: 0.82),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: KColor.fg.withValues(alpha: dark ? 0.12 : 0.10), width: 0.8),
-                    ),
-                    child: Icon(
-                      Icons.fullscreen_rounded,
-                      size: 18,
-                      color: KColor.textPrimary,
-                    ),
+    if (zoomable) {
+      // Squashes under the finger like every other tappable card; the
+      // Pressable speaks as a button and keeps its tap for screen readers.
+      return Pressable(
+        onTap: () => _openZoom(context, _resolvedUrl!),
+        semanticLabel: 'Expand exercise demonstration',
+        borderRadius: effectiveRadius,
+        scale: 0.98,
+        child: Stack(
+          children: [
+            mediaCard,
+            Positioned(
+              right: KSpacing.sm,
+              top: KSpacing.sm,
+              child: ExcludeSemantics(
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: KColor.surface.withValues(alpha: 0.82),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: KColor.fg.withValues(alpha: dark ? 0.12 : 0.10), width: 0.8),
+                  ),
+                  child: Icon(
+                    Icons.fullscreen_rounded,
+                    size: 18,
+                    color: KColor.textPrimary,
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
 
     return mediaCard;
+  }
+
+  /// Both ways the zoom view's face flies (clipped to its corners, with the
+  /// card's own decode under it while the larger one arrives), so the photo
+  /// never shows square corners mid-flight.
+  static Widget _zoomShuttle(
+    BuildContext flightContext,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext fromContext,
+    BuildContext toContext,
+  ) {
+    final zoom = direction == HeroFlightDirection.push ? toContext.widget : fromContext.widget;
+    return (zoom as Hero).child;
   }
 
   Widget _buildLoadingPlaceholder() {
@@ -615,33 +644,117 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
     );
   }
 
-  void _openZoomDialog(BuildContext context, String url) {
-    showDialog(
-      context: context,
-      barrierColor: KColor.bg.withValues(alpha: 0.9),
-      builder: (ctx) {
-        final title = _resolvedDefinition?.displayName ??
-            widget.exercise?.name ??
-            widget.exerciseName ??
-            'Visual demonstration';
+  // Moment declaration: demo zoom
+  //   trigger: tapping a zoomable demo card
+  //   change:  the photo flies from the card into a large frame (Hero) while
+  //            the frame's chrome and the scrim fade in; back on Close, a tap
+  //            outside, or system back
+  //   duration role: KMotion.page in, 40 ms less out
+  //   haptic:  none (opening a view is not a commit)
+  //   reduced motion: the route is instant, so nothing flies
+  void _openZoom(BuildContext context, String url) {
+    final reduced = KMotion.reduced(context);
+    final title = _resolvedDefinition?.displayName ??
+        widget.exercise?.name ??
+        widget.exerciseName ??
+        'Visual demonstration';
+    final preview = ExerciseMediaWidget.decodeWidthFor(
+      width: widget.width,
+      height: widget.height,
+      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+    );
+    final full = _decodeWidth(context);
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        opaque: false,
+        barrierDismissible: true,
+        barrierLabel: 'Close the demonstration',
+        barrierColor: KColor.bg.withValues(alpha: 0.9),
+        transitionDuration: reduced ? Duration.zero : KMotion.page,
+        reverseTransitionDuration: reduced
+            ? Duration.zero
+            : KMotion.page - const Duration(milliseconds: 40),
+        pageBuilder: (context, animation, secondaryAnimation) => _MediaZoomPage(
+          heroTag: _heroTag,
+          url: url,
+          title: title,
+          previewDecodeWidth: preview,
+          decodeWidth: full,
+        ),
+        // The chrome fades (easing out on the way in; run backwards it
+        // speeds up as it leaves); the photo itself flies as the Hero.
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(
+              opacity: animation.drive(CurveTween(curve: KMotion.easeOut)),
+              child: child,
+            ),
+      ),
+    );
+  }
+}
 
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.all(KSpacing.lg),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              InteractiveViewer(
-                minScale: 0.8,
-                maxScale: 3.5,
+/// The demo, large. Pinch and pan move the picture only; the title, Close
+/// and the credit stay put. Until the screen-width decode arrives, the
+/// card's own (already cached) picture stands in, so it is never blank.
+class _MediaZoomPage extends StatelessWidget {
+  const _MediaZoomPage({
+    required this.heroTag,
+    required this.url,
+    required this.title,
+    required this.previewDecodeWidth,
+    required this.decodeWidth,
+  });
+
+  final Object heroTag;
+  final String url;
+  final String title;
+  final int previewDecodeWidth;
+  final int decodeWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = KColor.isDark;
+    final hairline = dark ? KColor.fg.withValues(alpha: 0.08) : KColor.border;
+    final matte = dark ? _ExerciseMediaWidgetState._photoDim : Colors.white;
+
+    Widget picture(int decode, {ImageFrameBuilder? frameBuilder}) => Image.network(
+          url,
+          fit: BoxFit.contain,
+          cacheWidth: decode,
+          gaplessPlayback: true,
+          color: dark ? _ExerciseMediaWidgetState._photoDim : null,
+          colorBlendMode: dark ? BlendMode.modulate : null,
+          frameBuilder: frameBuilder,
+          errorBuilder: (context, error, stackTrace) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(KSpacing.lg),
+              child: Text(
+                'The demo could not load right now.',
+                textAlign: TextAlign.center,
+                style: KText.body.copyWith(color: KColor.textSecondary),
+              ),
+            ),
+          ),
+        );
+
+    return SafeArea(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(KSpacing.lg),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 450),
+            child: Semantics(
+              scopesRoute: true,
+              namesRoute: true,
+              explicitChildNodes: true,
+              label: title,
+              child: Material(
+                type: MaterialType.transparency,
                 child: Container(
-                  constraints: const BoxConstraints(maxWidth: 450, maxHeight: 450),
                   decoration: BoxDecoration(
                     color: KColor.surface,
                     borderRadius: KRadius.xl,
-                    border: Border.all(
-                      color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border,
-                    ),
+                    border: Border.all(color: hairline),
                     boxShadow: KShadow.card,
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -662,48 +775,52 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
                               ),
                             ),
                             Expanded(
-                              child: Text(
-                                title,
-                                style: KText.h3,
-                                maxLines: 2,
-                              ),
+                              child: Text(title, style: KText.h3),
                             ),
                             IconButton(
                               tooltip: 'Close',
-                              onPressed: () => Navigator.of(ctx).pop(),
+                              onPressed: () => Navigator.of(context).pop(),
                               icon: Icon(Icons.close_rounded, color: KColor.textSecondary),
                             ),
                           ],
                         ),
                       ),
-                      Divider(height: 1, color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
+                      Divider(height: 1, color: hairline),
                       Flexible(
                         child: Padding(
                           padding: const EdgeInsets.all(KSpacing.md),
-                          child: ClipRRect(
-                            borderRadius: KRadius.md,
-                            child: Image.network(
-                              url,
-                              fit: BoxFit.contain,
-                              cacheWidth: _decodeWidth(context),
-                              gaplessPlayback: true,
-                              errorBuilder: (context, error, stackTrace) => Padding(
-                                padding: const EdgeInsets.all(KSpacing.lg),
-                                child: Text(
-                                  'The demo could not load right now.',
-                                  textAlign: TextAlign.center,
-                                  style: KText.body.copyWith(color: KColor.textSecondary),
+                          // A square frame: both decodes fill the same box,
+                          // so nothing jumps when the larger one lands.
+                          child: AspectRatio(
+                            aspectRatio: 1,
+                            child: InteractiveViewer(
+                              minScale: 1,
+                              maxScale: 3.5,
+                              child: Hero(
+                                tag: heroTag,
+                                child: ClipRRect(
+                                  borderRadius: KRadius.md,
+                                  child: ColoredBox(
+                                    color: matte,
+                                    child: SizedBox.expand(
+                                      child: picture(
+                                        decodeWidth,
+                                        frameBuilder: (context, child, frame, sync) =>
+                                            sync || frame != null ? child : picture(previewDecodeWidth),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      Container(
+                      Padding(
                         padding: const EdgeInsets.all(KSpacing.sm),
-                        alignment: Alignment.center,
                         child: Text(
                           ExerciseMediaService.attribution,
+                          textAlign: TextAlign.center,
                           style: KText.caption.copyWith(color: KColor.textMuted, fontSize: 11),
                         ),
                       ),
@@ -711,10 +828,10 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
                   ),
                 ),
               ),
-            ],
+            ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
