@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/models/workout_split.dart';
+import 'package:kynetix/screens/workout_history_screen.dart';
 import 'package:kynetix/screens/workout_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -135,6 +136,49 @@ void main() {
     expect(pos.pixels, 0);
     expect(find.bySemanticsLabel(RegExp(r'^Train, .*Back to top$')), findsNothing);
     semantics.dispose();
+  });
+
+  testWidgets('the last workout opens its page with the date flying in, and back', (tester) async {
+    final svc = WorkoutService.instance;
+    final yesterday = DateTime.now().subtract(const Duration(days: 1));
+    await tester.runAsync(() => svc.saveSession(WorkoutSession(
+          id: 'ws_1766000000000',
+          date: yesterday,
+          splitDayName: 'Push',
+          entries: [
+            ExerciseEntry(exercise: _bench, sets: const [SetEntry(weight: 60, reps: 8)]),
+          ],
+          durationMinutes: 50,
+        )));
+
+    await tester.pumpWidget(const MaterialApp(home: WorkoutScreen()));
+    await tester.pumpAndSettle();
+    final details = find.text('View session details');
+    await tester.scrollUntilVisible(details, 300, scrollable: find.byType(Scrollable).first);
+    // Mid-screen: clear of the compact bar at the top and the screen's edge.
+    Scrollable.ensureVisible(tester.element(details), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(find.byType(Hero), findsOneWidget, reason: 'one session hero on the tab');
+
+    await tester.tap(details);
+    // Through the flight frame by frame: the shuttle must lay out cleanly.
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionDetailPage), findsOneWidget);
+    // The page's header carries the same tag, so the date had somewhere to land.
+    final landing = find.descendant(of: find.byType(SessionDetailPage), matching: find.byType(Hero));
+    expect(landing, findsOneWidget);
+    expect(tester.widget<Hero>(landing).tag, SessionHero.tagFor('ws_1766000000000'));
+
+    await tester.pageBack();
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionDetailPage), findsNothing);
+    expect(find.text('Last workout'), findsOneWidget);
   });
 
   for (final (width, scale) in [(320.0, 1.0), (320.0, 2.0), (411.0, 1.5)]) {
