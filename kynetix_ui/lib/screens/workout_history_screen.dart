@@ -51,6 +51,11 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
   late final TabController _tabCtrl;
   WorkoutHistoryViewModel? _cachedVm;
 
+  /// The session rows' heroes fly only to a session's own page. Train's last
+  /// workout chip shares a tag with one row, so they are switched off the
+  /// moment this screen pops: closing history never flings a row at Train.
+  final _sessionHeroes = ValueNotifier<bool>(true);
+
   @override
   void initState() {
     super.initState();
@@ -62,6 +67,7 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
   void dispose() {
     _tabCtrl.dispose();
     _svc.removeListener(_onServiceChange);
+    _sessionHeroes.dispose();
     super.dispose();
   }
 
@@ -100,22 +106,21 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
   @override
   Widget build(BuildContext context) {
     // History lives in WorkoutService; until it has hydrated, an empty view
-    // model would wrongly read as "nothing logged yet".
+    // model would wrongly read as "nothing logged yet". The wait is a
+    // skeleton shaped like the screen (shown only if it lasts), cross-faded
+    // to the real thing.
     final ready = _svc.isReady;
-    return KPage(
-      tone: KTone.train,
-      body: AnimatedSwitcher(
-        duration: KMotion.of(context, KMotion.standard),
-        switchInCurve: KMotion.emphasizedCurve,
-        switchOutCurve: KMotion.accelerate,
-        layoutBuilder: (current, previous) =>
-            Stack(fit: StackFit.expand, children: [...previous, ?current]),
-        child: ready
-            ? KeyedSubtree(
-                key: const ValueKey('history-ready'),
-                child: _buildHistory(context, _getVm()),
-              )
-            : const _HistoryLoading(key: ValueKey('history-loading')),
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _sessionHeroes.value = false;
+      },
+      child: KPage(
+        tone: KTone.train,
+        body: KSkeletonSwitcher(
+          loading: !ready,
+          skeleton: const _HistoryLoading(),
+          child: ready ? _buildHistory(context, _getVm()) : const SizedBox.shrink(),
+        ),
       ),
     );
   }
@@ -169,17 +174,71 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
               });
             },
           ),
-          _SessionsTab(vm: vm, service: _svc),
+          ValueListenableBuilder<bool>(
+            valueListenable: _sessionHeroes,
+            builder: (context, on, tab) => HeroMode(enabled: on, child: tab!),
+            child: _SessionsTab(vm: vm, service: _svc),
+          ),
         ],
       ),
     );
   }
 }
 
-/// Waiting state while workout history hydrates: back button, title and the
-/// rep loader with an honest line about what is happening.
-class _HistoryLoading extends StatelessWidget {
-  const _HistoryLoading({super.key});
+/// Waiting state while workout history hydrates. The back button and title
+/// are there at once; the body is a skeleton shaped like the Analytics page
+/// (tabs, range chips, the overview bento, the heatmap) that only appears if
+/// the wait passes ~200 ms, so a quick load never flashes it. No Timer: one
+/// controller holds the delay and the fade.
+class _HistoryLoading extends StatefulWidget {
+  const _HistoryLoading();
+
+  /// How long a load may take before the skeleton shows.
+  static const Duration delay = Duration(milliseconds: 200);
+
+  @override
+  State<_HistoryLoading> createState() => _HistoryLoadingState();
+}
+
+class _HistoryLoadingState extends State<_HistoryLoading>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this);
+  Animation<double> _shown = kAlwaysDismissedAnimation;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // The delay holds under reduced motion too (it avoids a flash, it is
+    // not motion); only the fade after it goes.
+    final fade = KMotion.of(context, KMotion.quick);
+    final total = _HistoryLoading.delay + fade;
+    final start = _HistoryLoading.delay.inMicroseconds / total.inMicroseconds;
+    _shown = _ctrl.drive(CurveTween(
+      curve: fade == Duration.zero
+          ? const Threshold(1.0)
+          : Interval(start, 1.0, curve: KMotion.easeOut),
+    ));
+    _ctrl
+      ..duration = total
+      ..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  static Widget _box({double? width, required double height, BorderRadius radius = KRadius.md}) =>
+      Container(
+        width: width,
+        height: height,
+        // A mask only: KShimmer tints it.
+        decoration: BoxDecoration(color: Colors.white, borderRadius: radius),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -197,11 +256,64 @@ class _HistoryLoading extends StatelessWidget {
             style: KText.h2.copyWith(fontSize: 17, height: 1.15),
           ),
         ),
-        const Expanded(
-          child: KLoaderPanel(
-            loader: KRepLoader(size: 64, semanticsLabel: null),
-            messages: ['Pulling your history…'],
-            semanticsLabel: 'Loading workout history',
+        Expanded(
+          child: Semantics(
+            label: 'Loading workout history',
+            child: FadeTransition(
+              opacity: _shown,
+              child: KShimmer(
+                child: ListView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(KSpacing.lg, 2, KSpacing.lg, KSpacing.lg),
+                  children: [
+                    // Analytics / Sessions switch
+                    _box(height: 48, radius: KRadius.md),
+                    const SizedBox(height: KSpacing.lg),
+                    // Range chips
+                    Row(
+                      children: [
+                        for (final w in const [92.0, 84.0, 96.0])
+                          Padding(
+                            padding: const EdgeInsets.only(right: KSpacing.sm),
+                            child: _box(width: w, height: 40, radius: KRadius.pill),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: KSpacing.lg),
+                    // Overview: the hero and its two satellites
+                    _box(width: 96, height: 14, radius: KRadius.pill),
+                    const SizedBox(height: KSpacing.md),
+                    SizedBox(
+                      height: 176,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(flex: 11, child: _box(height: 176, radius: KRadius.xl)),
+                          const SizedBox(width: KSpacing.sm),
+                          Expanded(
+                            flex: 9,
+                            child: Column(
+                              children: [
+                                Expanded(child: _box(height: 84, radius: KRadius.lg)),
+                                const SizedBox(height: KSpacing.sm),
+                                Expanded(child: _box(height: 84, radius: KRadius.lg)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: KSpacing.sm),
+                    _box(height: 80, radius: KRadius.lg),
+                    const SizedBox(height: KSpacing.xxl),
+                    // Workout consistency
+                    _box(width: 150, height: 14, radius: KRadius.pill),
+                    const SizedBox(height: KSpacing.md),
+                    _box(height: 132, radius: KRadius.lg),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ],
@@ -310,14 +422,17 @@ class _SectionHeader extends StatelessWidget {
             ),
           ),
           Expanded(
+            flex: 3,
             child: Semantics(
               header: true,
               child: Text(title, style: KText.h3.copyWith(fontSize: 16)),
             ),
           ),
+          // The trailing tag may shrink and wrap at large text instead of
+          // pushing the row past the edge.
           if (trailing case final t?) ...[
             const SizedBox(width: KSpacing.sm),
-            t,
+            Flexible(flex: 2, child: t),
           ],
         ],
       ),
@@ -2368,6 +2483,7 @@ class _ExerciseAnalyticsList extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
+                    flex: 3,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -2388,28 +2504,39 @@ class _ExerciseAnalyticsList extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: KSpacing.sm),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ExcludeSemantics(
-                            child: Icon(trendIcon, size: 14, color: trendColor),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(deltaLabel, style: _num(13, color: trendColor)),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Recent e1RM change',
-                        style: KText.caption.copyWith(
-                          fontSize: 11,
-                          color: KColor.textMuted,
+                  // May wrap at large text rather than push past the edge.
+                  Flexible(
+                    flex: 2,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ExcludeSemantics(
+                              child: Icon(trendIcon, size: 14, color: trendColor),
+                            ),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                deltaLabel,
+                                textAlign: TextAlign.end,
+                                style: _num(13, color: trendColor),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          'Recent e1RM change',
+                          textAlign: TextAlign.end,
+                          style: KText.caption.copyWith(
+                            fontSize: 11,
+                            color: KColor.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 6),
                   ExcludeSemantics(
@@ -3913,30 +4040,35 @@ class _SessionTile extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Date block
-                  Container(
-                    width: 44,
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    decoration: BoxDecoration(
-                      color: _insetFill,
-                      borderRadius: KRadius.sm,
-                      border: Border.all(color: _hairline),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          '${session.date.day}',
-                          style: _num(17, weight: FontWeight.w800),
-                        ),
-                        Text(
-                          _kMonthsShort[session.date.month],
-                          style: KText.caption.copyWith(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: KColor.textSecondary,
+                  // Date block: flies into the date line of the session's
+                  // own page (SessionHero), and back.
+                  SessionHero(
+                    sessionId: session.id,
+                    child: Container(
+                      width: 44,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: _insetFill,
+                        borderRadius: KRadius.sm,
+                        border: Border.all(color: _hairline),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${session.date.day}',
+                            style: _num(17, weight: FontWeight.w800),
                           ),
-                        ),
-                      ],
+                          Text(
+                            _kMonthsShort[session.date.month],
+                            style: KText.caption.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: KColor.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: KSpacing.md),
@@ -4350,25 +4482,34 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      ExcludeSemantics(
-                        child: Icon(
-                          Icons.event_rounded,
-                          size: 14,
-                          color: KColor.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _formatDate(_currentSession.date),
-                          style: KText.caption.copyWith(
-                            color: KColor.textSecondary,
+                  // Where the history row's date block (or Train's last
+                  // workout chip) lands. One flex-free Text so it can fly,
+                  // and still wraps in place at large text.
+                  SessionHero(
+                    sessionId: _currentSession.id,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 6),
+                              child: ExcludeSemantics(
+                                child: Icon(
+                                  Icons.event_rounded,
+                                  size: 14,
+                                  color: KColor.textSecondary,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          TextSpan(text: _formatDate(_currentSession.date)),
+                        ],
                       ),
-                    ],
+                      style: KText.caption.copyWith(
+                        color: KColor.textSecondary,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: KSpacing.lg),
                   Row(
