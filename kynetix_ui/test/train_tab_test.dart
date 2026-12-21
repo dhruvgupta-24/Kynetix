@@ -118,6 +118,37 @@ void main() {
     expect(_fadesAbove(tester, find.text('Train')), everyElement(1.0));
   });
 
+  for (final (width, scale) in [(320.0, 1.0), (320.0, 2.0), (411.0, 1.5)]) {
+    testWidgets('lays out at ${width.toInt()} px and ${scale}x text without overflow', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(() {
+        tester.view.reset();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      final overflows = <String>[];
+      final previous = FlutterError.onError;
+      FlutterError.onError = (details) {
+        final msg = details.exceptionAsString();
+        if (msg.contains('overflowed')) overflows.add(msg);
+        previous?.call(details);
+      };
+      addTearDown(() => FlutterError.onError = previous);
+
+      await tester.runAsync(() => WorkoutService.instance.saveDraftSession(_draft()));
+      await tester.pumpWidget(const MaterialApp(home: WorkoutScreen()));
+      await tester.pumpAndSettle();
+      final pos = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+      // Walk the whole page so every section lays out at least once on screen.
+      for (var y = 0.0; y < pos.maxScrollExtent; y += 300) {
+        pos.jumpTo(y);
+        await tester.pump();
+      }
+      expect(overflows, isEmpty);
+    });
+  }
+
   testWidgets('a hidden tab marks itself stale instead of recomputing, and catches up when shown', (tester) async {
     final svc = WorkoutService.instance;
     var visible = true;
@@ -144,6 +175,7 @@ void main() {
     await tester.pump();
     expect(WorkoutScreen.debugDashboardComputes, before + 1, reason: 'one catch-up when the tab shows again');
     await tester.pumpAndSettle();
-    expect(find.textContaining('8.0 h'), findsOneWidget, reason: 'the catch-up shows the latest data');
+    expect(find.textContaining('8.0 h', skipOffstage: false), findsOneWidget,
+        reason: 'the catch-up shows the latest data');
   });
 }

@@ -8,6 +8,7 @@ import '../models/workout_view_model.dart';
 import '../services/persistence_service.dart';
 import '../services/workout_service.dart';
 import '../services/recovery_service.dart';
+import '../ui/k_rolling.dart';
 import '../ui/k_toast.dart';
 import 'workout_setup_screen.dart';
 import 'workout_session_screen.dart';
@@ -22,16 +23,23 @@ import '../widgets/weekly_hypertrophy_card.dart';
 // base, so this Scaffold is transparent.
 //
 // States (resolved in one place, [build]):
-//   1. Not Ready    → shimmer skeleton shaped like the dashboard
+//   1. Not Ready    → after ~200 ms, a skeleton shaped like the dashboard
 //   2. Setup Needed → onboarding prompt
-//   3. Dashboard    → today's session hero, weekly ring, recovery and trends
+//   3. Dashboard    → today's session hero, this week, recovery and trends
+//
+// Each dashboard section is its own SliverToBoxAdapter, so scrolling never
+// disposes one: no section remounts, nothing replays or regrows, and an
+// expanded card stays expanded.
 //
 // Motion moments:
-//   • Entrance  — one staggered reveal of the dashboard sections (plays once).
+//   • Entrance  — the first time the dashboard is seen (not when the shell
+//                 builds it hidden at launch): header and the first sections
+//                 rise 8 px and fade in, 50 ms apart (KMotion.standard,
+//                 easeOut). Never replays. Reduced motion: no entrance.
 //   • Hero CTA  — the accent "Start workout" pill (the log action). Static:
 //                 Graphite draws no glow, so nothing loops. Every other
 //                 surface stays monochrome.
-//   • Data      — weekly ring springs to value, numbers count, bars grow.
+//   • Data      — numbers roll only when they really change, bars grow.
 //   • State     — the draft card and hero state cross-fade (AnimatedSwitcher).
 
 class WorkoutScreen extends StatefulWidget {
@@ -66,6 +74,10 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
 
   final _svc = WorkoutService.instance;
   WorkoutDashboardViewModel? _viewModel;
+
+  /// The fatigue line's ACWR, worked out with the view model (never in
+  /// build). Null while there is no baseline to compare against.
+  double? _acwr;
   final ScrollController _scrollController = ScrollController();
 
   @override
@@ -76,9 +88,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     AppShell.tabReselected.addListener(_onTabReselected);
     // The day's pick on the Nutrition tab (Push, Pull, rest) drives the hero.
     PersistenceService.dayLogNotifier.addListener(_onServiceChange);
-    if (_svc.isReady) {
-      _viewModel = WorkoutDashboardViewModel.from(_svc);
-    }
+    _recompute();
   }
 
   @override
@@ -92,21 +102,74 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 
   void _onTabReselected() {
-    if (AppShell.tabReselected.value == 1 && mounted) {
-      AppShell.scrollControllerToTop(context, _scrollController);
+    if (AppShell.tabReselected.value == 1 && mounted) _scrollToTop();
+  }
+
+  void _scrollToTop() => AppShell.scrollControllerToTop(context, _scrollController);
+
+  // ── Work only while seen ───────────────────────────────────────────────────
+  // The tab is seen while its tickers run: the shell mutes the inactive tabs,
+  // and the navigator mutes a route covered by an opaque one (the live
+  // session). While unseen, a change only marks the numbers stale; they are
+  // worked out once, when the tab shows again. A set logged under the live
+  // session costs this tab nothing.
+
+  bool _seen = true;
+  bool _stale = false;
+
+  void _recompute() {
+    _stale = false;
+    if (!_svc.isReady) {
+      _viewModel = null;
+      _acwr = null;
+      return;
     }
+    final vm = WorkoutDashboardViewModel.from(_svc);
+    _viewModel = vm;
+    _acwr = vm.acwrBand.hasRatio ? _svc.calculateAcwr() : null;
+    WorkoutScreen.debugDashboardComputes++;
   }
 
   void _onServiceChange() {
-    if (mounted) {
-      setState(() {
-        if (_svc.isReady) {
-          _viewModel = WorkoutDashboardViewModel.from(_svc);
-          WorkoutScreen.debugDashboardComputes++;
-        }
-      });
+    if (!mounted) return;
+    if (!_seen) {
+      _stale = true;
+      return;
     }
+    setState(_recompute);
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final seen = TickerMode.valuesOf(context).enabled;
+    // Shown again: catch up once. The build that follows shows it.
+    if (seen && !_seen && _stale) _recompute();
+    _seen = seen;
+  }
+
+  // ── Entrance ───────────────────────────────────────────────────────────────
+  // Played the first time the dashboard is built while seen. The shell
+  // builds Train hidden at launch with its tickers muted; an entrance started
+  // then would be stamped at that build and land finished. The KReveals
+  // replay only when [_entranceKey] changes, so rebuilds, tab returns and
+  // scrolling never replay it.
+
+  bool _entered = false;
+  bool _entrancePlay = false;
+  int _entranceKey = 0;
+
+  Widget _entrance(int index, Widget child) => KReveal(
+        index: index,
+        maxIndex: 3,
+        rise: 8,
+        stagger: const Duration(milliseconds: 50),
+        duration: KMotion.standard,
+        curve: KMotion.easeOut,
+        enabled: _entrancePlay,
+        replayKey: _entranceKey,
+        child: child,
+      );
 
   // ── Paused workout: discard with Undo ─────────────────────────────────────
   // One tap, no confirmation: the toast's Undo puts the same draft back with
@@ -152,9 +215,12 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     }
   }
 
+  // The split editor and the live session are raised layers (each closes
+  // with an X), so they rise from below rather than slide in sideways.
+
   Future<void> _openSetup({bool editMode = false}) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      kRiseRoute<void>(
         builder: (_) => WorkoutSetupScreen(editMode: editMode),
         fullscreenDialog: true,
       ),
@@ -186,7 +252,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   Future<void> _launch(_WorkoutStartSelection picked) async {
     final prev = _svc.lastSessionFor(picked.splitDay.name);
     final result = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
+      kRiseRoute<bool>(
         builder: (_) => WorkoutSessionScreen(
           splitDay: picked.splitDay,
           date: DateTime.now(),
@@ -211,7 +277,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
 
     final prev = _svc.lastSessionFor(splitDay.name);
     final result = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
+      kRiseRoute<bool>(
         builder: (_) => WorkoutSessionScreen(
           splitDay: splitDay,
           date: draft.date,
@@ -243,103 +309,153 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_svc.isReady) {
-      return const _WorkoutDashboardSkeleton();
-    }
+    final ready = _svc.isReady;
+    // Seen while loading: the cross-fade from the skeleton is the entrance.
+    if (!ready && _seen) _entered = true;
+    // Not ready: a skeleton shaped like the dashboard, only after ~200 ms so
+    // a fast load never flashes it, then one cross-fade to the content.
+    return KSkeletonSwitcher(
+      loading: !ready,
+      skeleton: const _DelayedSkeleton(child: _WorkoutDashboardSkeleton()),
+      child: !ready
+          ? const SizedBox.shrink()
+          : _svc.isSetupDone
+              ? _buildDashboard(context)
+              : _buildSetupPrompt(),
+    );
+  }
 
-    if (!_svc.isSetupDone) return _buildSetupPrompt();
-
-    final vm = _viewModel ?? WorkoutDashboardViewModel.from(_svc);
+  Widget _buildDashboard(BuildContext context) {
+    // A safety net: the numbers are normally worked out before any build.
+    if (_viewModel == null) _recompute();
+    final vm = _viewModel!;
     final todaySplit = _svc.todaySplitDay;
     final draft = _svc.draftSession;
 
-    final sections = <Widget>[
+    // The entrance starts on the first build that is seen, and only then.
+    _entrancePlay = false;
+    if (!_entered && _seen) {
+      _entered = true;
+      _entrancePlay = true;
+      _entranceKey++;
+    }
+    // Header, the paused workout (when there is one), hero and week take
+    // part; an empty draft slot gives up its turn.
+    final heroTurn = draft == null ? 1 : 2;
+
+    // (name, entrance turn or null, content) in screen order. Each one is a
+    // SliverToBoxAdapter of its own, so scrolling never disposes it.
+    final sections = <(String, int?, Widget)>[
       // 1. Draft session (only while a workout is paused)
-      _AnimatedSlot(
-        key: const ValueKey('draft-slot'),
-        child: draft == null
-            ? const SizedBox(key: ValueKey('no-draft'), width: double.infinity)
-            : Padding(
-                key: ValueKey('draft-${draft.id}'),
-                padding: const EdgeInsets.only(bottom: KSpacing.lg),
-                child: _DraftSessionCard(
-                  session: draft,
-                  onResume: () => _resumeWorkout(_svc.draftSession!),
-                  onDiscard: _discardDraft,
+      (
+        'draft',
+        1,
+        _AnimatedSlot(
+          child: draft == null
+              ? const SizedBox(key: ValueKey('no-draft'), width: double.infinity)
+              : Padding(
+                  key: ValueKey('draft-${draft.id}'),
+                  padding: const EdgeInsets.only(bottom: KSpacing.lg),
+                  child: _DraftSessionCard(
+                    session: draft,
+                    onResume: () => _resumeWorkout(_svc.draftSession!),
+                    onDiscard: _discardDraft,
+                  ),
                 ),
-              ),
+        ),
       ),
 
       // 2. Hero: today's session or a rest day
-      Padding(
-        key: const ValueKey('hero'),
-        padding: const EdgeInsets.only(bottom: KSpacing.lg),
-        child: todaySplit != null
-            ? _TodaySplitCard(
-                splitDay: todaySplit,
-                viewModel: vm,
-                onStart: _startWorkout,
-                onPickAnother: _pickAnotherDay,
-                hasDraft: draft != null,
-              )
-            : _RecoveryBannerCard(viewModel: vm, onStartManual: _pickAnotherDay),
+      (
+        'hero',
+        heroTurn,
+        Padding(
+          padding: const EdgeInsets.only(bottom: KSpacing.lg),
+          child: todaySplit != null
+              ? _TodaySplitCard(
+                  splitDay: todaySplit,
+                  viewModel: vm,
+                  onStart: _startWorkout,
+                  onPickAnother: _pickAnotherDay,
+                  hasDraft: draft != null,
+                )
+              : _RecoveryBannerCard(viewModel: vm, onStartManual: _pickAnotherDay),
+        ),
       ),
 
-      // 3. Weekly consistency ring
-      Padding(
-        key: const ValueKey('weekly'),
-        padding: const EdgeInsets.fromLTRB(4, KSpacing.md, 4, KSpacing.lg),
-        child: _WeeklyRingCard(viewModel: vm, service: _svc),
+      // 3. This week
+      (
+        'weekly',
+        heroTurn + 1,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, KSpacing.md, 4, KSpacing.lg),
+          child: _WeeklyRingCard(viewModel: vm, service: _svc),
+        ),
       ),
 
       // 4. Quick stats
-      Padding(
-        key: const ValueKey('stats'),
-        padding: const EdgeInsets.fromLTRB(4, 0, 4, KSpacing.xxl),
-        child: _QuickStatsRow(viewModel: vm),
+      (
+        'stats',
+        null,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, KSpacing.xxl),
+          child: _QuickStatsRow(viewModel: vm),
+        ),
       ),
 
       // 4.5 Weekly Hypertrophy Volume
-      Padding(
-        key: const ValueKey('hypertrophy'),
-        padding: const EdgeInsets.fromLTRB(4, 0, 4, KSpacing.xxl),
-        child: _Section(
-          title: 'Hypertrophy volume',
-          trailing: '10-20 sets optimal',
-          child: WeeklyHypertrophyCard(report: vm.weeklyHypertrophy),
+      (
+        'hypertrophy',
+        null,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, KSpacing.xxl),
+          child: _Section(
+            title: 'Hypertrophy volume',
+            trailing: '10-20 sets optimal',
+            child: WeeklyHypertrophyCard(report: vm.weeklyHypertrophy),
+          ),
         ),
       ),
 
       // 5. Last workout
-      Padding(
-        key: const ValueKey('recent'),
-        padding: const EdgeInsets.only(bottom: KSpacing.lg),
-        child: _RecentWorkoutCard(
-          viewModel: vm,
-          onStart: _startWorkout,
-          onViewDetails: (session) {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) =>
-                    SessionDetailPage(session: session, service: _svc),
-              ),
-            );
-          },
+      (
+        'recent',
+        null,
+        Padding(
+          padding: const EdgeInsets.only(bottom: KSpacing.lg),
+          child: _RecentWorkoutCard(
+            viewModel: vm,
+            onStart: _startWorkout,
+            onViewDetails: (session) {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      SessionDetailPage(session: session, service: _svc),
+                ),
+              );
+            },
+          ),
         ),
       ),
 
       // 6. Recovery insights
-      Padding(
-        key: const ValueKey('recovery'),
-        padding: const EdgeInsets.fromLTRB(4, KSpacing.lg, 4, KSpacing.xxl),
-        child: _RecoveryInsightsCard(viewModel: vm),
+      (
+        'recovery',
+        null,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, KSpacing.lg, 4, KSpacing.xxl),
+          child: _RecoveryInsightsCard(viewModel: vm, acwr: _acwr),
+        ),
       ),
 
       // 7. Analytics & trends
-      Padding(
-        key: const ValueKey('analytics'),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: _AnalyticsCard(viewModel: vm),
+      (
+        'analytics',
+        null,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: _AnalyticsCard(viewModel: vm),
+        ),
       ),
     ];
 
@@ -351,32 +467,26 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
           SliverSafeArea(
             bottom: false,
             sliver: SliverToBoxAdapter(
-              child: KReveal(
-                child: _TrainHeader(
+              key: const ValueKey('train-header'),
+              child: _entrance(
+                0,
+                _TrainHeader(
                   onHistory: _openHistory,
                   onEditSplit: () => _openSetup(editMode: true),
                 ),
               ),
             ),
           ),
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              KSpacing.p,
-              KSpacing.sm,
-              KSpacing.p,
-              _bottomClearance(context),
+          const SliverToBoxAdapter(child: SizedBox(height: KSpacing.sm)),
+          for (final (name, turn, child) in sections)
+            SliverToBoxAdapter(
+              key: ValueKey('train-$name'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                child: turn == null ? child : _entrance(turn, child),
+              ),
             ),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                for (var i = 0; i < sections.length; i++)
-                  KReveal(
-                    key: sections[i].key,
-                    index: i + 1,
-                    child: sections[i],
-                  ),
-              ]),
-            ),
-          ),
+          SliverToBoxAdapter(child: SizedBox(height: _bottomClearance(context))),
         ],
       ),
     );
@@ -567,7 +677,7 @@ class _Eyebrow extends StatelessWidget {
 /// Cross-fades and resizes when its child (by key) changes.
 class _AnimatedSlot extends StatelessWidget {
   final Widget child;
-  const _AnimatedSlot({super.key, required this.child});
+  const _AnimatedSlot({required this.child});
 
   @override
   Widget build(BuildContext context) {
@@ -794,7 +904,7 @@ class _TodaySplitCard extends StatelessWidget {
           const SizedBox(height: 14),
           Text(
             splitDay.name,
-            style: KText.display.copyWith(fontSize: 38, height: 1.04, color: KHeroInk.primary),
+            style: KText.display.copyWith(color: KHeroInk.primary),
           ),
           const SizedBox(height: 6),
           Text(
@@ -921,13 +1031,14 @@ class _HeroMetric extends StatelessWidget {
       children: [
         KIcon(icon, color: KHeroInk.muted, size: KIcons.sm),
         const SizedBox(width: 6),
-        KAnimatedCount(
-          value: value,
-          prefix: prefix,
+        // Rolls only when the plan really changes, never on a rebuild.
+        KRollingNumber(
+          '$prefix$value',
           style: KText.numMedium.copyWith(fontSize: 24, color: KHeroInk.primary),
         ),
         const SizedBox(width: KSpacing.xs),
-        Text(label, style: KText.caption.copyWith(color: KHeroInk.muted)),
+        // Wraps at large text rather than running off the card.
+        Flexible(child: Text(label, style: KText.caption.copyWith(color: KHeroInk.muted))),
       ],
     );
   }
@@ -1157,7 +1268,9 @@ class _DraftSessionCard extends StatelessWidget {
 
 // ─── _Section ────────────────────────────────────────────────────────────────
 // Editorial grouping: a sentence-case heading and an optional trailing value,
-// then content on the page itself. No card.
+// then content on the page itself. No card. When the two don't fit on one
+// line (a long "Last workout ..." note, large text), the value wraps under
+// the heading instead of running off the edge.
 
 class _Section extends StatelessWidget {
   final String title;
@@ -1171,15 +1284,15 @@ class _Section extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          spacing: KSpacing.md,
+          runSpacing: 2,
           children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(title, style: KText.h2.copyWith(fontSize: 20)),
-              ),
+            Semantics(
+              header: true,
+              child: Text(title, style: KText.h2.copyWith(fontSize: 20)),
             ),
             if (trailing != null)
               Text(
@@ -1323,6 +1436,35 @@ class _DayPip extends StatelessWidget {
   Widget build(BuildContext context) {
     final training = day != null && !day!.isRestDay;
     final state = done ? 'done' : (training ? 'planned' : 'rest');
+    final Widget pip = AnimatedContainer(
+      duration: KMotion.of(context, KMotion.standard),
+      curve: KMotion.easeOut,
+      width: 24,
+      height: 24,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: done ? KShade.convex(KColor.ink) : null,
+        border: done
+            ? null
+            : Border.all(
+                color: training
+                    ? KColor.ink.withValues(
+                        alpha: isToday ? 0.9 : 0.45,
+                      )
+                    : KColor.fg.withValues(
+                        alpha: KColor.isDark ? 0.12 : 0.14,
+                      ),
+                width: isToday ? 2 : 1.2,
+              ),
+      ),
+      child: Center(
+        child: done
+            ? Icon(Icons.check_rounded, size: 14, color: KColor.onInk)
+            : training
+            ? null
+            : Container(width: 8, height: 2, color: KColor.textDisabled),
+      ),
+    );
     return Semantics(
       label: '$initial ${day?.name ?? 'Rest day'}, $state',
       excludeSemantics: true,
@@ -1338,35 +1480,7 @@ class _DayPip extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          AnimatedContainer(
-            duration: KMotion.of(context, KMotion.standard),
-            curve: KMotion.overshoot,
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: done ? KShade.convex(KColor.ink) : null,
-              border: done
-                  ? null
-                  : Border.all(
-                      color: training
-                          ? KColor.ink.withValues(
-                              alpha: isToday ? 0.9 : 0.45,
-                            )
-                          : KColor.fg.withValues(
-                              alpha: KColor.isDark ? 0.12 : 0.14,
-                            ),
-                      width: isToday ? 2 : 1.2,
-                    ),
-            ),
-            child: Center(
-              child: done
-                  ? Icon(Icons.check_rounded, size: 14, color: KColor.onInk)
-                  : training
-                  ? null
-                  : Container(width: 8, height: 2, color: KColor.textDisabled),
-            ),
-          ),
+          pip,
         ],
       ),
     );
@@ -1386,43 +1500,63 @@ class _QuickStatsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final vol = viewModel.totalVolumeThisWeek;
     final big = vol >= 1000;
-    // Four recessed wells in one tray: shade, not colour, separates them.
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _QuickStatCard(
-            label: 'kg lifted',
-            value: big ? vol / 1000 : vol,
-            decimals: big ? 1 : 0,
-            suffix: big ? 'k' : '',
-          ),
-          const SizedBox(width: KSpacing.sm),
-          _QuickStatCard(
-            label: viewModel.totalSetsThisWeek == 1 ? 'set' : 'sets',
-            value: viewModel.totalSetsThisWeek,
-          ),
-          const SizedBox(width: KSpacing.sm),
-          _QuickStatCard(
-            label: 'day streak',
-            value: viewModel.currentStreak,
-          ),
-          const SizedBox(width: KSpacing.sm),
-          _QuickStatCard(
-            label: viewModel.totalPrsAllTime == 1 ? 'PR, all time' : 'PRs, all time',
-            value: viewModel.totalPrsAllTime,
-            hot: viewModel.totalPrsAllTime > 0,
-          ),
-        ],
+    final wells = [
+      _QuickStatCard(
+        label: 'kg lifted',
+        value: big ? (vol / 1000).toStringAsFixed(1) : vol.round().toString(),
+        suffix: big ? 'k' : '',
       ),
+      _QuickStatCard(
+        label: viewModel.totalSetsThisWeek == 1 ? 'set' : 'sets',
+        value: '${viewModel.totalSetsThisWeek}',
+      ),
+      _QuickStatCard(
+        label: 'day streak',
+        value: '${viewModel.currentStreak}',
+      ),
+      _QuickStatCard(
+        label: viewModel.totalPrsAllTime == 1 ? 'PR, all time' : 'PRs, all time',
+        value: '${viewModel.totalPrsAllTime}',
+        hot: viewModel.totalPrsAllTime > 0,
+      ),
+    ];
+    // Wells of equal height in a row.
+    Widget row(List<Widget> items) => IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(width: KSpacing.sm),
+                Expanded(child: items[i]),
+              ],
+            ],
+          ),
+        );
+    // Four recessed wells in one tray: shade, not colour, separates them.
+    // At large text, or when a well would be too narrow for its number,
+    // they wrap to two rows of two instead of shrinking the numbers.
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context).scale(20) / 20;
+        final perWell = (box.maxWidth - KSpacing.sm * 3) / 4;
+        if (scale <= 1.25 && perWell >= 72) return row(wells);
+        return Column(
+          children: [
+            row(wells.sublist(0, 2)),
+            const SizedBox(height: KSpacing.sm),
+            row(wells.sublist(2)),
+          ],
+        );
+      },
     );
   }
 }
 
 class _QuickStatCard extends StatelessWidget {
   final String label;
-  final num value;
-  final int decimals;
+
+  /// The number as printed ("12.5", "3").
+  final String value;
   final String suffix;
 
   /// Records: the one number that wears the accent.
@@ -1431,41 +1565,35 @@ class _QuickStatCard extends StatelessWidget {
   const _QuickStatCard({
     required this.label,
     required this.value,
-    this.decimals = 0,
     this.suffix = '',
     this.hot = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
-        decoration: BoxDecoration(
-          gradient: KShade.raised(KColor.card),
-          borderRadius: KRadius.sm,
-          border: Border.all(color: KColor.hairline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: KAnimatedCount(
-                value: value,
-                decimalPlaces: decimals,
-                suffix: suffix,
-                style: KText.numMedium.copyWith(fontSize: 20, color: hot ? KColor.ember : null),
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: KText.caption.copyWith(color: KColor.textSecondary, fontSize: 11.5, height: 1.2),
-            ),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+      decoration: BoxDecoration(
+        gradient: KShade.raised(KColor.card),
+        borderRadius: KRadius.sm,
+        border: Border.all(color: KColor.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Rolls only when the number really changes; a rebuild or a scroll
+          // back never counts it up from zero again.
+          KRollingNumber(
+            '$value$suffix',
+            alignment: AlignmentDirectional.centerStart,
+            style: KText.numMedium.copyWith(fontSize: 20, color: hot ? KColor.ember : null),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: KText.caption.copyWith(color: KColor.textSecondary, fontSize: 11.5, height: 1.2),
+          ),
+        ],
       ),
     );
   }
@@ -1602,7 +1730,10 @@ class _RecentStat extends StatelessWidget {
 
 class _RecoveryInsightsCard extends StatelessWidget {
   final WorkoutDashboardViewModel viewModel;
-  const _RecoveryInsightsCard({required this.viewModel});
+
+  /// Worked out with the view model; null when the band has no ratio.
+  final double? acwr;
+  const _RecoveryInsightsCard({required this.viewModel, this.acwr});
 
   @override
   Widget build(BuildContext context) {
@@ -1675,7 +1806,7 @@ class _RecoveryInsightsCard extends StatelessWidget {
           const SizedBox(height: 10),
           KBar(
             progress: overall,
-            colors: [readyColor.withValues(alpha: 0.7), readyColor],
+            colors: [readyColor],
             height: 4,
           ),
           const SizedBox(height: KSpacing.lg),
@@ -1788,9 +1919,9 @@ class _RecoveryInsightsCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (acwrBand.hasRatio)
+                          if (acwrBand.hasRatio && acwr != null)
                           Text(
-                            'ACWR ${WorkoutService.instance.calculateAcwr().toStringAsFixed(2)}',
+                            'ACWR ${acwr!.toStringAsFixed(2)}',
                             style: KText.numSmall.copyWith(
                               color: KColor.textMuted,
                               fontSize: 12,
@@ -1944,19 +2075,19 @@ class _TrendBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        // Title left, latest value right; the value wraps under the title
+        // when both don't fit (large text).
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: KSpacing.sm,
           children: [
-            Expanded(
-              child: Text(
-                title,
-                style: KText.caption.copyWith(
-                  color: KColor.textPrimary,
-                  fontWeight: FontWeight.w700,
-                ),
+            Text(
+              title,
+              style: KText.caption.copyWith(
+                color: KColor.textPrimary,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(width: KSpacing.sm),
             Text(
               valueFormatter(latest),
               style: KText.numSmall.copyWith(
@@ -2045,9 +2176,62 @@ class _MiniBarChart extends StatelessWidget {
   }
 }
 
+// ─── _DelayedSkeleton ────────────────────────────────────────────────────────
+// Holds the skeleton back for ~200 ms so a fast load never flashes it, then
+// fades it in quickly. Driven by an AnimationController, not a Timer, so it
+// stops with the widget and settles in tests. Reduced motion: it still waits,
+// then appears without the fade.
+
+class _DelayedSkeleton extends StatefulWidget {
+  const _DelayedSkeleton({required this.child});
+  final Widget child;
+
+  static const _wait = Duration(milliseconds: 200);
+
+  @override
+  State<_DelayedSkeleton> createState() => _DelayedSkeletonState();
+}
+
+class _DelayedSkeletonState extends State<_DelayedSkeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: _DelayedSkeleton._wait + KMotion.quick,
+  );
+  Animation<double> _opacity = kAlwaysDismissedAnimation;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final total = _ctrl.duration!.inMicroseconds;
+    final wait = _DelayedSkeleton._wait.inMicroseconds / total;
+    _opacity = CurvedAnimation(
+      parent: _ctrl,
+      curve: KMotion.reduced(context)
+          ? Threshold(wait)
+          : Interval(wait, 1, curve: KMotion.easeOut),
+    );
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(opacity: _opacity, child: widget.child);
+}
+
 // ─── _WorkoutDashboardSkeleton ───────────────────────────────────────────────
-// Shimmer shaped like the dashboard (header, hero, ring card, stats). The
-// shimmer loop is owned by KShimmer and gated by ambient motion.
+// Shaped like the dashboard as it really lays out: the header (day, title,
+// two round actions), the hero card, "This week" with its seven pips, bar
+// and line, the four stat wells and the start of the volume list, so nothing
+// jumps when the content cross-fades in. The pulse is owned by KShimmer and
+// gated by ambient motion.
 
 class _WorkoutDashboardSkeleton extends StatelessWidget {
   const _WorkoutDashboardSkeleton();
@@ -2064,6 +2248,12 @@ class _WorkoutDashboardSkeleton extends StatelessWidget {
     );
   }
 
+  static Widget _circle(double size) => Container(
+        width: size,
+        height: size,
+        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+      );
+
   @override
   Widget build(BuildContext context) {
     final bottom = math.max(
@@ -2075,60 +2265,99 @@ class _WorkoutDashboardSkeleton extends StatelessWidget {
       body: SafeArea(
         bottom: false,
         child: Semantics(
-          label: 'Warming up…',
+          label: 'Loading your training',
           child: KShimmer(
             child: ListView(
               physics: const NeverScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                KSpacing.p,
-                KSpacing.lg,
-                KSpacing.p,
-                bottom,
-              ),
+              padding: EdgeInsets.only(bottom: bottom),
               children: [
-                _box(width: 80, height: 10, radius: KRadius.pill),
-                const SizedBox(height: 10),
-                _box(width: 120, height: 30),
-                const SizedBox(height: KSpacing.xl),
-                // Hero
-                _box(height: 230, radius: KRadius.xl),
-                const SizedBox(height: KSpacing.lg),
-                // Ring card
-                Row(
-                  children: [
-                    Container(
-                      width: 96,
-                      height: 96,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
+                // Header: the day, "Train", history and edit.
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.md, KSpacing.md),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _box(width: 64, height: 10, radius: KRadius.pill),
+                            const SizedBox(height: KSpacing.sm),
+                            _box(width: 96, height: 30, radius: KRadius.xs),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: KSpacing.lg),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _box(width: 90, height: 10, radius: KRadius.pill),
-                          const SizedBox(height: 10),
-                          _box(width: 120, height: 20),
-                          const SizedBox(height: 10),
-                          _box(width: 140, height: 10, radius: KRadius.pill),
-                        ],
+                      _circle(48),
+                      const SizedBox(width: KSpacing.sm),
+                      _circle(48),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: KSpacing.sm),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Hero: today's session.
+                      _box(height: 276, radius: KRadius.xl),
+                      const SizedBox(height: KSpacing.lg + KSpacing.md),
+                      // This week.
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                _box(width: 92, height: 20, radius: KRadius.xs),
+                                const Spacer(),
+                                _box(width: 64, height: 12, radius: KRadius.pill),
+                              ],
+                            ),
+                            const SizedBox(height: KSpacing.md),
+                            Row(
+                              children: [
+                                for (var i = 0; i < 7; i++)
+                                  Expanded(
+                                    child: Column(
+                                      children: [
+                                        _box(width: 8, height: 10, radius: KRadius.pill),
+                                        const SizedBox(height: 6),
+                                        _circle(24),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: KSpacing.md),
+                            _box(height: 4, radius: KRadius.pill),
+                            const SizedBox(height: KSpacing.sm),
+                            _box(width: 150, height: 10, radius: KRadius.pill),
+                            const SizedBox(height: KSpacing.lg),
+                            // Four stat wells.
+                            Row(
+                              children: [
+                                for (var i = 0; i < 4; i++) ...[
+                                  if (i > 0) const SizedBox(width: KSpacing.sm),
+                                  Expanded(child: _box(height: 58, radius: KRadius.sm)),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: KSpacing.xxl),
+                            // Hypertrophy volume.
+                            _box(width: 168, height: 20, radius: KRadius.xs),
+                            const SizedBox(height: KSpacing.md),
+                            for (var i = 0; i < 3; i++) ...[
+                              _box(height: 12, radius: KRadius.pill),
+                              const SizedBox(height: KSpacing.md),
+                            ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: KSpacing.lg),
-                Row(
-                  children: [
-                    Expanded(child: _box(height: 92, radius: KRadius.lg)),
-                    const SizedBox(width: KSpacing.sm),
-                    Expanded(child: _box(height: 92, radius: KRadius.lg)),
-                  ],
-                ),
-                const SizedBox(height: KSpacing.lg),
-                _box(height: 150, radius: KRadius.xl),
               ],
             ),
           ),
