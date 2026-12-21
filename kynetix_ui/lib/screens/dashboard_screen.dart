@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, ValueListenable;
 import 'package:flutter/material.dart';
 import 'dart:async' show Timer;
 import 'dart:convert';
@@ -38,6 +38,7 @@ import 'workout_screen.dart';
 import 'add_meal_screen.dart';
 import 'meal_camera_screen.dart';
 import '../ui/k_rolling.dart';
+import '../ui/k_segmented.dart';
 import '../ui/k_text_morph.dart';
 import '../services/day_fuel.dart';
 // The display totals moved to day_fuel.dart; screens that import this one
@@ -3181,8 +3182,33 @@ class _WeightTrendCard extends StatefulWidget {
 class _WeightTrendCardState extends State<_WeightTrendCard> {
   int _days = 30;
 
-  /// The weigh-in being inspected (tap or drag on the chart), or null.
-  int? _selected;
+  /// The weigh-in being inspected (tap or drag on the chart), or null. A
+  /// notifier: scrubbing repaints the chart and rewrites the headline, and
+  /// rebuilds nothing else.
+  final ValueNotifier<int?> _selected = ValueNotifier<int?>(null);
+
+  // The trend for the range on show, worked out when one of its inputs
+  // changes (the range, the Health Connect readings, a weigh-in logged
+  // here), not on every build. The same list then reaches the painter, so
+  // it repaints for a new trend or a new selection only.
+  WeightTrend? _trend;
+  Object? _trendKey;
+
+  WeightTrend get _currentTrend {
+    final key = (_days, widget.healthReadings, BodyMetricsService.instance.changes.value);
+    if (_trend == null || key != _trendKey) {
+      _trend = BodyMetricsService.instance.trend(days: _days, external: widget.healthReadings);
+      _trendKey = key;
+      _selected.value = null;
+    }
+    return _trend!;
+  }
+
+  @override
+  void dispose() {
+    _selected.dispose();
+    super.dispose();
+  }
 
   static String _day(DateTime d) => '${d.day} ${_kMonthShort[d.month - 1]}';
 
@@ -3203,14 +3229,66 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
       }
     }
     if (tick) KHaptics.select();
-    if (best != _selected) setState(() => _selected = best);
+    _selected.value = best;
+  }
+
+  void _setRange(int days) {
+    if (days == _days) return;
+    setState(() => _days = days);
   }
 
   @override
   Widget build(BuildContext context) {
-    final trend = BodyMetricsService.instance.trend(days: _days, external: widget.healthReadings);
+    final trend = _currentTrend;
     final pts = trend.points;
-    final sel = (_selected != null && _selected! < pts.length) ? pts[_selected!] : null;
+    final hasLine = pts.length >= 2;
+    final muted = KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary);
+    return KCard(
+      padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.md, KSpacing.lg, KSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: ValueListenableBuilder<int?>(
+                  valueListenable: _selected,
+                  builder: (context, s, _) => Text(s != null ? 'Weigh-in' : 'Weight trend', style: muted),
+                ),
+              ),
+              _rangeToggle(_days, _setRange),
+            ],
+          ),
+          const SizedBox(height: 2),
+          ValueListenableBuilder<int?>(
+            valueListenable: _selected,
+            builder: (context, s, _) => _headline(trend, s),
+          ),
+          const SizedBox(height: KSpacing.md),
+          // A line once the range holds two weigh-ins; until then a compact
+          // strip. A new range cross-fades in place (fade only) and the card
+          // eases to the new height.
+          _EaseSize(
+            child: AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.quick),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [...previous, ?current],
+              ),
+              child: KeyedSubtree(
+                key: ValueKey('$_days ${hasLine ? 'line' : 'few'}'),
+                child: hasLine ? _chart(pts) : _fewWeighIns(pts),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _headline(WeightTrend trend, int? selected) {
+    final pts = trend.points;
+    final sel = (selected != null && selected < pts.length) ? pts[selected] : null;
     final latest = trend.latest;
     final rate = trend.weeklyRateKg;
     String sub;
@@ -3224,113 +3302,126 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
       sub = '${rate > 0 ? 'Up' : 'Down'} ${rate.abs().toStringAsFixed(2)} kg a week';
     }
     final headline = sel?.scaleKg ?? latest?.trendKg;
-    return KCard(
-      // The range switch's 48dp target spills about 7dp above and below its
-      // track, so the top inset and the gap under the header give that back.
-      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 10, KSpacing.lg, KSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  sel != null ? 'Weigh-in' : 'Weight trend',
-                  style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
-                ),
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: headline == null ? '-' : headline.toStringAsFixed(1),
+                    style: KText.numDisplay.copyWith(fontSize: 34),
+                  ),
+                  TextSpan(text: ' kg', style: KText.caption.copyWith(fontSize: 14, color: KColor.textMuted)),
+                ]),
               ),
-              _RangeToggle(
-                value: _days,
-                onChanged: (d) => setState(() {
-                  _days = d;
-                  _selected = null;
-                }),
-              ),
+              const SizedBox(height: 2),
+              Text(sub, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textMuted)),
             ],
           ),
-          const SizedBox(height: 2),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text.rich(
-                      TextSpan(children: [
-                        TextSpan(
-                          text: headline == null ? '-' : headline.toStringAsFixed(1),
-                          style: KText.numDisplay.copyWith(fontSize: 34),
-                        ),
-                        TextSpan(text: ' kg', style: KText.caption.copyWith(fontSize: 14, color: KColor.textMuted)),
-                      ]),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(sub, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textMuted)),
-                  ],
-                ),
-              ),
-              KTextAction('Log', onTap: widget.onLogWeight),
-            ],
-          ),
-          const SizedBox(height: KSpacing.md),
-          SizedBox(
-            height: 140,
-            child: pts.length < 2
-                ? Center(
-                    child: Text(
-                      'Two weigh-ins draw the line.',
-                      style: KText.caption.copyWith(color: KColor.textMuted),
-                    ),
-                  )
-                : LayoutBuilder(
-                    builder: (context, box) => Semantics(
-                      label: 'Weight chart, ${pts.length} weigh-ins. '
-                          'Tap a point to read it.',
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (d) {
-                          // Tapping the point that is already open closes it.
-                          final before = _selected;
-                          _pick(pts, d.localPosition.dx, box.maxWidth, tick: true);
-                          if (before != null && before == _selected) setState(() => _selected = null);
-                        },
-                        onHorizontalDragStart: (d) => _pick(pts, d.localPosition.dx, box.maxWidth, tick: true),
-                        onHorizontalDragUpdate: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
-                        child: CustomPaint(
-                          size: Size(box.maxWidth, box.maxHeight),
-                          painter: _WeightLinePainter(
-                            points: pts,
-                            selected: _selected,
-                            line: KColor.textPrimary,
-                            dot: KColor.textMuted,
-                            grid: KColor.divider,
-                            // A selected weigh-in is ink like its label:
-                            // ember means calories.
-                            accent: KColor.textPrimary,
-                          ),
-                        ),
-                      ),
+        ),
+        KTextAction('Log', onTap: widget.onLogWeight),
+      ],
+    );
+  }
+
+  Widget _chart(List<WeightPoint> pts) {
+    final axis = KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 140,
+          child: LayoutBuilder(
+            builder: (context, box) => Semantics(
+              label: 'Weight chart, ${pts.length} weigh-ins. '
+                  'Tap a point to read it.',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) {
+                  // Tapping the point that is already open closes it.
+                  final before = _selected.value;
+                  _pick(pts, d.localPosition.dx, box.maxWidth, tick: true);
+                  if (before != null && before == _selected.value) _selected.value = null;
+                },
+                onHorizontalDragStart: (d) => _pick(pts, d.localPosition.dx, box.maxWidth, tick: true),
+                onHorizontalDragUpdate: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
+                // Its own layer: a scrub repaints the chart and nothing else.
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    size: Size(box.maxWidth, box.maxHeight),
+                    painter: _WeightLinePainter(
+                      points: pts,
+                      selected: _selected,
+                      line: KColor.textPrimary,
+                      dot: KColor.textMuted,
+                      grid: KColor.divider,
+                      // A selected weigh-in is ink like its label: ember
+                      // means calories.
+                      accent: KColor.textPrimary,
+                      labelFill: KColor.ink,
+                      labelInk: KColor.onInk,
                     ),
                   ),
-          ),
-          if (pts.length >= 2) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Text(_day(pts.first.day), style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted)),
-                const Spacer(),
-                Text(
-                  sel == null ? 'Tap the chart to read a day' : 'Tap again to close',
-                  style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted),
                 ),
-                const Spacer(),
-                Text(_day(pts.last.day), style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted)),
-              ],
+              ),
             ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_day(pts.first.day), style: axis),
+            const SizedBox(width: KSpacing.sm),
+            Expanded(
+              child: ValueListenableBuilder<int?>(
+                valueListenable: _selected,
+                builder: (context, s, _) => Text(
+                  s == null ? 'Tap the chart to read a day' : 'Tap again to close',
+                  textAlign: TextAlign.center,
+                  style: axis,
+                ),
+              ),
+            ),
+            const SizedBox(width: KSpacing.sm),
+            Text(_day(pts.last.day), style: axis),
           ],
-        ],
-      ),
+        ),
+      ],
+    );
+  }
+
+  /// Fewer than two weigh-ins in the range: a compact strip instead of
+  /// ~230 px of empty chart. A weigh-in sits as a dot on a dashed baseline,
+  /// at its place in the range; a second one draws the line.
+  Widget _fewWeighIns(List<WeightPoint> pts) {
+    final start = DateTime.now().subtract(Duration(days: _days));
+    final at = pts.isEmpty
+        ? null
+        : (pts.first.day.difference(start).inMinutes / (_days * 24 * 60)).clamp(0.0, 1.0).toDouble();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 40,
+          child: ExcludeSemantics(
+            child: CustomPaint(
+              painter: _BaselinePainter(at: at, line: KColor.border, dot: KColor.textPrimary),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          pts.isEmpty
+              ? 'No weigh-ins in the last $_days days. Two draw the line.'
+              : 'Two weigh-ins draw the line.',
+          style: KText.caption.copyWith(color: KColor.textMuted),
+        ),
+      ],
     );
   }
 }
@@ -3338,107 +3429,108 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
 /// The weight card's range switch, for widget tests.
 @visibleForTesting
 Widget debugRangeToggle({required int value, required ValueChanged<int> onChanged}) =>
-    _RangeToggle(value: value, onChanged: onChanged);
+    _rangeToggle(value, onChanged);
 
-class _RangeToggle extends StatelessWidget {
-  const _RangeToggle({required this.value, required this.onChanged});
-  final int value;
-  final ValueChanged<int> onChanged;
+/// 30 or 90 days: the app's one segmented control, with 48 dp segments.
+Widget _rangeToggle(int value, ValueChanged<int> onChanged) => KSegmented<int>(
+      segments: const [KSegment(30, '30 days'), KSegment(90, '90 days')],
+      value: value,
+      dense: true,
+      height: 48,
+      onChanged: onChanged,
+    );
 
-  static const _options = [(30, '30 days'), (90, '90 days')];
+/// A dashed baseline and, when there is one, a weigh-in's dot on it.
+class _BaselinePainter extends CustomPainter {
+  _BaselinePainter({required this.at, required this.line, required this.dot});
+
+  /// Where the weigh-in falls in the range, 0 to 1; null for none.
+  final double? at;
+  final Color line;
+  final Color dot;
 
   @override
-  Widget build(BuildContext context) {
-    void pick(int d) {
-      KHaptics.select();
-      onChanged(d);
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final dash = Paint()
+      ..color = line
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    for (var x = 0.0; x < size.width; x += 8) {
+      canvas.drawLine(Offset(x, y), Offset(math.min(x + 4, size.width), y), dash);
     }
-
-    Widget pill(int d, String label) {
-      final on = d == value;
-      return AnimatedContainer(
-        duration: KMotion.of(context, KMotion.quick),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: on ? null : Colors.transparent,
-          gradient: on ? KShade.convex(KColor.ink) : null,
-          boxShadow: on ? KShadow.lifted : null,
-          borderRadius: KRadius.pill,
-        ),
-        child: Text(
-          label,
-          style: KText.caption.copyWith(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: on ? KColor.onInk : KColor.textSecondary,
-          ),
-        ),
-      );
-    }
-
-    // The track keeps its slim look; each half answers taps across a full
-    // 48dp target laid over it, so the switch is easy to hit.
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          ExcludeSemantics(
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(gradient: KShade.sunken(KColor.cardHigh), borderRadius: KRadius.pill),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [for (final (d, label) in _options) pill(d, label)],
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (d, label) in _options)
-                  Expanded(
-                    child: Semantics(
-                      container: true,
-                      button: true,
-                      inMutuallyExclusiveGroup: true,
-                      selected: d == value,
-                      label: label,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => pick(d),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+    final a = at;
+    if (a == null) return;
+    const r = 4.5;
+    canvas.drawCircle(Offset(r + a * (size.width - 2 * r), y), r, Paint()..color = dot);
   }
+
+  @override
+  bool shouldRepaint(_BaselinePainter old) => old.at != at || old.line != line || old.dot != dot;
 }
 
 class _WeightLinePainter extends CustomPainter {
   _WeightLinePainter({
     required this.points,
+    required this.selected,
     required this.line,
     required this.dot,
     required this.grid,
     required this.accent,
-    this.selected,
-  });
+    required this.labelFill,
+    required this.labelInk,
+  }) : super(repaint: selected);
+
   final List<WeightPoint> points;
-  final int? selected;
+
+  /// Repaints on its own when the selection moves, without a rebuild.
+  final ValueListenable<int?> selected;
   final Color line;
   final Color dot;
   final Color grid;
   final Color accent;
+  final Color labelFill;
+  final Color labelInk;
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  static const _padTop = 30.0; // room for the reading above a selected point
+  static const _padBottom = 8.0;
+
+  // Paints, geometry and the reading's label are made once per painter (a
+  // scrub repaints the same painter), not on every frame.
+  late final Paint _gridPaint = Paint()
+    ..color = grid
+    ..strokeWidth = 1;
+  late final Paint _guidePaint = Paint()
+    ..color = line.withValues(alpha: 0.25)
+    ..strokeWidth = 1;
+  late final Paint _dotPaint = Paint()..color = dot.withValues(alpha: 0.75);
+  late final Paint _linePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.2
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round
+    ..color = line;
+  late final Paint _endPaint = Paint()..color = line;
+  late final Paint _haloPaint = Paint()..color = accent.withValues(alpha: 0.22);
+  late final Paint _markPaint = Paint()..color = accent;
+  late final Paint _labelPaint = Paint()..color = labelFill;
+
+  Size? _laidOut;
+  late double _lo, _hi, _t0, _span;
+  late List<Offset> _scale;
+  late Offset _last;
+  late Path _path;
+  TextPainter? _label;
+  String? _labelText;
+
+  Offset _at(Size size, DateTime d, double kg) => Offset(
+        (d.millisecondsSinceEpoch - _t0) / _span * size.width,
+        _padTop + (1 - (kg - _lo) / (_hi - _lo)) * (size.height - _padTop - _padBottom),
+      );
+
+  void _layout(Size size) {
+    if (_laidOut == size) return;
+    _laidOut = size;
     var lo = double.infinity;
     var hi = -double.infinity;
     for (final p in points) {
@@ -3450,100 +3542,119 @@ class _WeightLinePainter extends CustomPainter {
       lo = mid - 0.5;
       hi = mid + 0.5;
     }
-    final t0 = points.first.day.millisecondsSinceEpoch.toDouble();
-    final t1 = points.last.day.millisecondsSinceEpoch.toDouble();
-    final span = math.max(1.0, t1 - t0);
-    const padTop = 30.0; // room for the reading above a selected point
-    const padBottom = 8.0;
-    Offset at(DateTime d, double kg) => Offset(
-          (d.millisecondsSinceEpoch - t0) / span * size.width,
-          padTop + (1 - (kg - lo) / (hi - lo)) * (size.height - padTop - padBottom),
-        );
-
-    final gridPaint = Paint()
-      ..color = grid
-      ..strokeWidth = 1;
-    for (var i = 0; i < 3; i++) {
-      final y = padTop + i * (size.height - padTop - padBottom) / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    final sel = selected != null && selected! < points.length ? points[selected!] : null;
-    if (sel != null) {
-      final x = at(sel.day, sel.scaleKg).dx;
-      canvas.drawLine(
-        Offset(x, padTop - 4),
-        Offset(x, size.height),
-        Paint()
-          ..color = line.withValues(alpha: 0.25)
-          ..strokeWidth = 1,
-      );
-    }
-
-    final dotPaint = Paint()..color = dot.withValues(alpha: 0.75);
-    for (final p in points) {
-      canvas.drawCircle(at(p.day, p.scaleKg), 2.6, dotPaint);
-    }
-
-    final path = Path();
+    _lo = lo;
+    _hi = hi;
+    _t0 = points.first.day.millisecondsSinceEpoch.toDouble();
+    _span = math.max(1.0, points.last.day.millisecondsSinceEpoch - _t0);
+    _scale = [for (final p in points) _at(size, p.day, p.scaleKg)];
+    _path = Path();
     for (var i = 0; i < points.length; i++) {
-      final o = at(points[i].day, points[i].trendKg);
+      final o = _at(size, points[i].day, points[i].trendKg);
       if (i == 0) {
-        path.moveTo(o.dx, o.dy);
+        _path.moveTo(o.dx, o.dy);
       } else {
-        path.lineTo(o.dx, o.dy);
+        _path.lineTo(o.dx, o.dy);
       }
     }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeJoin = StrokeJoin.round
-        ..strokeCap = StrokeCap.round
-        ..color = line,
-    );
+    _last = _at(size, points.last.day, points.last.trendKg);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _layout(size);
+    for (var i = 0; i < 3; i++) {
+      final y = _padTop + i * (size.height - _padTop - _padBottom) / 2;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), _gridPaint);
+    }
+
+    final s = selected.value;
+    final sel = s != null && s < points.length ? s : null;
+    if (sel != null) {
+      final x = _scale[sel].dx;
+      canvas.drawLine(Offset(x, _padTop - 4), Offset(x, size.height), _guidePaint);
+    }
+
+    for (final o in _scale) {
+      canvas.drawCircle(o, 2.6, _dotPaint);
+    }
+    canvas.drawPath(_path, _linePaint);
 
     if (sel == null) {
-      canvas.drawCircle(at(points.last.day, points.last.trendKg), 4.5, Paint()..color = line);
+      canvas.drawCircle(_last, 4.5, _endPaint);
       return;
     }
 
     // The selected weigh-in: a ringed dot and its reading in a small label.
-    final o = at(sel.day, sel.scaleKg);
-    canvas.drawCircle(o, 7, Paint()..color = accent.withValues(alpha: 0.22));
-    canvas.drawCircle(o, 4.5, Paint()..color = accent);
-    final tp = TextPainter(
-      text: TextSpan(
-        text: '${sel.scaleKg.toStringAsFixed(1)} kg',
-        style: TextStyle(
-          fontFamily: KText.displayFace,
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: KColor.onInk,
-          fontFeatures: const [FontFeature.tabularFigures()],
+    final o = _scale[sel];
+    canvas.drawCircle(o, 7, _haloPaint);
+    canvas.drawCircle(o, 4.5, _markPaint);
+    final text = '${points[sel].scaleKg.toStringAsFixed(1)} kg';
+    if (text != _labelText) {
+      _label?.dispose();
+      _label = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontFamily: KText.displayFace,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: labelInk,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
+        textDirection: TextDirection.ltr,
+      )..layout();
+      _labelText = text;
+    }
+    final tp = _label!;
     const padX = 8.0;
     const padY = 4.0;
     final w = tp.width + padX * 2;
     final h = tp.height + padY * 2;
     final left = (o.dx - w / 2).clamp(0.0, math.max(0.0, size.width - w)).toDouble();
-    final rect = RRect.fromRectAndRadius(Rect.fromLTWH(left, 0, w, h), const Radius.circular(8));
-    canvas.drawRRect(rect, Paint()..color = KColor.ink);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(left, 0, w, h), const Radius.circular(8)), _labelPaint);
     tp.paint(canvas, Offset(left + padX, padY));
   }
 
   @override
   bool shouldRepaint(_WeightLinePainter old) =>
-      old.points != points ||
+      !identical(old.points, points) ||
       old.selected != selected ||
       old.line != line ||
       old.dot != dot ||
       old.grid != grid ||
-      old.accent != accent;
+      old.accent != accent ||
+      old.labelFill != labelFill ||
+      old.labelInk != labelInk;
+}
+
+/// Eases to its child's height (KMotion.standard on the strong ease-out).
+/// Under reduced motion the size simply changes: AnimatedSize given a zero
+/// duration re-marks its own layout mid-layout and asserts. A GlobalKey
+/// carries the child's state across either way.
+class _EaseSize extends StatefulWidget {
+  const _EaseSize({required this.child});
+  final Widget child;
+
+  @override
+  State<_EaseSize> createState() => _EaseSizeState();
+}
+
+class _EaseSizeState extends State<_EaseSize> {
+  final GlobalKey _keep = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final child = KeyedSubtree(key: _keep, child: widget.child);
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) return child;
+    return AnimatedSize(
+      duration: d,
+      curve: KMotion.easeOut,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
+  }
 }
 
 // ─── Shared nutrition sections (also used by DayDetailScreen) ─────────────────
