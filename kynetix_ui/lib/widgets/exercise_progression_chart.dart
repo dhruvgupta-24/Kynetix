@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../config/app_theme.dart';
 import '../models/workout_session.dart';
+import '../ui/k_rolling.dart';
 
 /// Available progression metrics to visualize.
 enum ProgressionMetric {
@@ -231,6 +232,17 @@ List<ExerciseProgressionPoint> extractProgressionPoints(
 /// path-length reveal driven by an [AnimationController] passed to the painter
 /// as `repaint:`, so the reveal never rebuilds the widget tree. Touching the
 /// plot scrubs the summary read-out above it.
+///
+/// Moment declarations:
+///   metric switch: tapping another metric chip; each point glides to its
+///     new height (a second controller feeding the painter's `repaint:`,
+///     KMotion.standard, easeOut) and the read-out's digits roll; one
+///     KHaptics.select on the tap; reduced motion: the new line appears.
+///   scrub: a finger held on the plot, or dragged sideways across it (a
+///     vertical drag still scrolls the page); one KHaptics.select on touch,
+///     then one only when the picked point is 12 px or more from the last
+///     ticked one; the read-out follows the finger instantly; the crosshair
+///     shows while the finger is down.
 class ExerciseProgressionChart extends StatefulWidget {
   final List<({DateTime date, ExerciseEntry entry})> history;
   final String exerciseName;
@@ -247,12 +259,32 @@ class ExerciseProgressionChart extends StatefulWidget {
 }
 
 class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   ProgressionMetric _selectedMetric = ProgressionMetric.overall;
   int? _hoveredIndex;
 
   late final AnimationController _reveal;
   bool _revealStarted = false;
+
+  /// Metric switch: 0 shows [_morphFrom], 1 the selected metric's line.
+  late final AnimationController _morph;
+  static const Curve _morphCurve = KMotion.easeOut;
+
+  /// Each point's height (0 bottom, 1 top) on the line being left behind,
+  /// or null when there is nothing to glide from.
+  List<double>? _morphFrom;
+
+  /// A finger is on the plot: the crosshair shows and the read-out follows
+  /// it instantly.
+  bool _fingerDown = false;
+
+  /// Touch bookkeeping for the haptic: every pointer down starts a new
+  /// touch, and a touch ticks once when it lands, then only when the picked
+  /// point is far enough from the last ticked one.
+  int _touch = 0;
+  int _tickedTouch = -1;
+  double? _lastTickX;
+  static const double _tickSpacing = 12;
 
   // Memoized points based on history reference
   List<({DateTime date, ExerciseEntry entry})>? _lastHistoryRef;
@@ -262,6 +294,8 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
     if (!identical(_lastHistoryRef, widget.history)) {
       _lastHistoryRef = widget.history;
       _cachedPoints = extractProgressionPoints(widget.history);
+      // New history: the line is redrawn, not glided from the old one.
+      _morphFrom = null;
     }
     return _cachedPoints;
   }
@@ -270,6 +304,7 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
   void initState() {
     super.initState();
     _reveal = AnimationController(vsync: this, duration: KMotion.slow);
+    _morph = AnimationController(vsync: this, duration: KMotion.standard, value: 1);
   }
 
   @override
@@ -301,7 +336,49 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
   @override
   void dispose() {
     _reveal.dispose();
+    _morph.dispose();
     super.dispose();
+  }
+
+  /// Heights of [values] in the plot, 0 at the lowest and 1 at the highest
+  /// (a flat line sits in the middle). The painter maps them to pixels.
+  static List<double> _normalize(List<double> values) {
+    var lo = values.first;
+    var hi = values.first;
+    for (final v in values) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    if (hi == lo) return List<double>.filled(values.length, 0.5);
+    return [for (final v in values) (v - lo) / (hi - lo)];
+  }
+
+  void _selectMetric(ProgressionMetric metric) {
+    if (_selectedMetric == metric) return;
+    KHaptics.select();
+    final points = _points;
+    final d = KMotion.of(context, KMotion.standard);
+    if (points.length >= 2 && d > Duration.zero) {
+      final leaving = _normalize([for (final p in points) p.valueFor(_selectedMetric)]);
+      final from = _morphFrom;
+      // Mid-glide: start from where the line is now, not where it began.
+      _morphFrom = (from != null && _morph.isAnimating && from.length == leaving.length)
+          ? [
+              for (var i = 0; i < leaving.length; i++)
+                from[i] + (leaving[i] - from[i]) * _morphCurve.transform(_morph.value),
+            ]
+          : leaving;
+      _morph
+        ..duration = d
+        ..forward(from: 0);
+    } else {
+      _morphFrom = null;
+      _morph.value = 1;
+    }
+    setState(() {
+      _selectedMetric = metric;
+      _hoveredIndex = null;
+    });
   }
 
   @override
@@ -403,19 +480,13 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
       button: true,
       selected: isSelected,
       label: '$label metric',
+      // excludeSemantics drops the Pressable's tap: re-expose it.
+      onTap: () => _selectMetric(metric),
       excludeSemantics: true,
       child: Pressable(
         scale: 0.94,
         borderRadius: KRadius.pill,
-        onTap: () {
-          if (_selectedMetric != metric) {
-            KHaptics.select();
-            setState(() {
-              _selectedMetric = metric;
-              _hoveredIndex = null;
-            });
-          }
-        },
+        onTap: () => _selectMetric(metric),
         // 48dp hit area around a compact 32dp visual pill.
         child: SizedBox(
           height: 48,
@@ -570,10 +641,13 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
       if (v > hi) hi = v;
     }
 
+    final toNorm = _normalize(values);
+    final from = _morphFrom;
     final scene = _PolylineScene(
-      values: values,
+      values: toNorm,
+      fromValues: (from != null && from.length == toNorm.length) ? from : null,
       selectedIndex: _hoveredIndex ?? (points.length - 1),
-      scrubbing: _hoveredIndex != null,
+      scrubbing: _fingerDown,
       hairline: 1.0 / MediaQuery.devicePixelRatioOf(context),
       dark: KColor.isDark,
     );
@@ -581,6 +655,15 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
     // A dip is information, not a failure: it reads in neutral ink with a
     // down arrow; only a gain earns the success colour.
     final deltaColor = up ? KColor.green : KColor.textSecondary;
+
+    // "123.4 pts": the number rolls (on a metric switch, or a tap that
+    // moves the pick); the unit stays put. Under a finger it follows at once.
+    final formatted = activePoint.formattedValueFor(_selectedMetric);
+    final cut = formatted.lastIndexOf(' ');
+    final number = cut < 0 ? formatted : formatted.substring(0, cut);
+    final unit = cut < 0 ? '' : formatted.substring(cut);
+    final readoutStyle = KText.numMedium.copyWith(fontSize: 20);
+    final dateStr = '${activePoint.date.day}/${activePoint.date.month}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,35 +673,42 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.end,
-                spacing: 6,
-                runSpacing: 2,
-                children: [
-                  AnimatedSwitcher(
-                    duration: KMotion.of(context, KMotion.quick),
-                    switchInCurve: KMotion.emphasizedCurve,
-                    switchOutCurve: KMotion.accelerate,
-                    child: Text(
-                      activePoint.formattedValueFor(_selectedMetric),
-                      key: ValueKey(
-                        activePoint.formattedValueFor(_selectedMetric),
-                      ),
-                      style: KText.numMedium.copyWith(fontSize: 20),
+              child: Semantics(
+                container: true,
+                label: '$formatted on $dateStr',
+                excludeSemantics: true,
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  spacing: 6,
+                  runSpacing: 2,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        KRollingNumber(
+                          number,
+                          style: readoutStyle,
+                          duration: _fingerDown ? Duration.zero : null,
+                          alignment: AlignmentDirectional.centerStart,
+                        ),
+                        if (unit.isNotEmpty) Text(unit, style: readoutStyle),
+                      ],
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(
-                      '(${activePoint.date.day}/${activePoint.date.month})',
-                      style: KText.caption.copyWith(
-                        fontSize: 11,
-                        color: KColor.textMuted,
-                        fontFeatures: _tabular,
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Text(
+                        '($dateStr)',
+                        style: KText.caption.copyWith(
+                          fontSize: 11,
+                          color: KColor.textMuted,
+                          fontFeatures: _tabular,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: KSpacing.sm),
@@ -678,21 +768,32 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
                           '${points.last.formattedValueFor(_selectedMetric)} on $lastDateStr, '
                           '${plural(points.length, 'session')}',
                       child: ExcludeSemantics(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanDown: (details) => _handleTouch(
-                            geo.indexAt(details.localPosition.dx),
-                          ),
-                          onPanUpdate: (details) => _handleTouch(
-                            geo.indexAt(details.localPosition.dx),
-                          ),
-                          child: RepaintBoundary(
-                            child: CustomPaint(
-                              size: Size(constraints.maxWidth, 72),
-                              isComplex: true,
-                              painter: _ProgressionPolylinePainter(
-                                scene: scene,
-                                reveal: _reveal,
+                        // Every pointer down is a new touch (for the one
+                        // haptic per touch), even one that turns into a
+                        // page scroll.
+                        child: Listener(
+                          onPointerDown: (_) => _touch++,
+                          // A press that holds still picks a point; a
+                          // sideways drag scrubs. A vertical drag is left to
+                          // the page's scroll (a pan would have taken it).
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapDown: (d) => _touchStart(geo, d.localPosition.dx),
+                            onTapUp: (_) => _touchEnd(),
+                            onTapCancel: _touchEnd,
+                            onHorizontalDragStart: (d) => _touchStart(geo, d.localPosition.dx),
+                            onHorizontalDragUpdate: (d) => _touchMove(geo, d.localPosition.dx),
+                            onHorizontalDragEnd: (_) => _touchEnd(),
+                            onHorizontalDragCancel: _touchEnd,
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                size: Size(constraints.maxWidth, 72),
+                                isComplex: true,
+                                painter: _ProgressionPolylinePainter(
+                                  scene: scene,
+                                  reveal: _reveal,
+                                  morph: _morph,
+                                ),
                               ),
                             ),
                           ),
@@ -776,14 +877,42 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
         : v.toStringAsFixed(1);
   }
 
-  void _handleTouch(int? index) {
+  /// A finger lands (a held press, or the start of a sideways drag): pick
+  /// the nearest point. One tick per touch, here.
+  void _touchStart(_PlotGeometry geo, double dx) {
+    final index = geo.indexAt(dx);
     if (index == null) return;
-    if (_hoveredIndex != index) {
+    if (_tickedTouch != _touch) {
+      _tickedTouch = _touch;
+      _lastTickX = geo.xFor(index);
       KHaptics.select();
-      setState(() {
-        _hoveredIndex = index;
-      });
     }
+    setState(() {
+      _fingerDown = true;
+      _hoveredIndex = index;
+    });
+  }
+
+  /// A sideways scrub. The pick follows every point; the haptic only when
+  /// the new point is [_tickSpacing] or more from the last ticked one, so a
+  /// dense chart never rattles.
+  void _touchMove(_PlotGeometry geo, double dx) {
+    final index = geo.indexAt(dx);
+    if (index == null || index == _hoveredIndex) return;
+    final x = geo.xFor(index);
+    final last = _lastTickX;
+    if (last == null || (x - last).abs() >= _tickSpacing) {
+      _lastTickX = x;
+      KHaptics.select();
+    }
+    setState(() => _hoveredIndex = index);
+  }
+
+  /// The finger lifts (or the gesture is taken by the page's scroll): the
+  /// crosshair goes, the picked point stays readable.
+  void _touchEnd() {
+    if (!_fingerDown || !mounted) return;
+    setState(() => _fingerDown = false);
   }
 }
 
@@ -832,13 +961,18 @@ class _PlotGeometry {
 class _PolylineScene {
   const _PolylineScene({
     required this.values,
+    this.fromValues,
     required this.selectedIndex,
     required this.scrubbing,
     required this.hairline,
     required this.dark,
   });
 
+  /// Each point's height in the plot, 0 (lowest) to 1 (highest).
   final List<double> values;
+
+  /// The heights the line glides from after a metric switch (null: none).
+  final List<double>? fromValues;
   final int selectedIndex;
   final bool scrubbing;
   final double hairline;
@@ -853,23 +987,31 @@ class _PolylineScene {
       other.scrubbing == scrubbing &&
       other.hairline == hairline &&
       other.dark == dark &&
-      listEquals(other.values, values);
+      listEquals(other.values, values) &&
+      listEquals(other.fromValues, fromValues);
 
   @override
   int get hashCode =>
       Object.hash(
         selectedIndex, scrubbing, hairline, dark, Object.hashAll(values),
+        fromValues == null ? null : Object.hashAll(fromValues!),
       );
 }
 
 /// Custom painter rendering crisp, discrete polyline segments and distinct point markers.
 /// No misleading spline smoothing that fabricates non-existent intermediate workouts.
 class _ProgressionPolylinePainter extends CustomPainter {
-  _ProgressionPolylinePainter({required this.scene, required this.reveal})
-    : super(repaint: reveal);
+  _ProgressionPolylinePainter({
+    required this.scene,
+    required this.reveal,
+    required this.morph,
+  }) : super(repaint: Listenable.merge([reveal, morph]));
 
   final _PolylineScene scene;
   final Animation<double> reveal;
+
+  /// Metric switch, 0 to 1: the line glides from [_PolylineScene.fromValues].
+  final Animation<double> morph;
 
   static const double _topPad = 8.0;
   static const double _bottomPad = 8.0;
@@ -891,56 +1033,57 @@ class _ProgressionPolylinePainter extends CustomPainter {
   // Geometry cached per size; this painter instance lives for one scene and is
   // repainted per animation frame through `repaint:`.
   Size? _cachedSize;
+  List<double> _xs = const [];
   List<Offset> _offsets = const [];
-  Path _linePath = Path();
-  Path _areaPath = Path();
+  final Path _linePath = Path();
+  final Path _areaPath = Path();
   ui.PathMetric? _metric;
   List<double> _gridYs = const [];
+
+  // A glide's frames reuse these instead of allocating new ones.
+  List<Offset> _glide = const [];
+  final Path _glideLine = Path();
+  final Path _glideArea = Path();
+
+  static double _yFor(double height, Size size) =>
+      size.height - _bottomPad - height * (size.height - _topPad - _bottomPad);
+
+  /// The polyline through [pts], and the area under it down to [floor].
+  static void _trace(List<Offset> pts, Path line, Path area, double floor) {
+    line
+      ..reset()
+      ..moveTo(pts.first.dx, pts.first.dy);
+    area
+      ..reset()
+      ..moveTo(pts.first.dx, floor)
+      ..lineTo(pts.first.dx, pts.first.dy);
+    for (var i = 1; i < pts.length; i++) {
+      line.lineTo(pts[i].dx, pts[i].dy);
+      area.lineTo(pts[i].dx, pts[i].dy);
+    }
+    area
+      ..lineTo(pts.last.dx, floor)
+      ..close();
+  }
 
   void _layout(Size size) {
     if (_cachedSize == size) return;
     _cachedSize = size;
     final values = scene.values;
-    var lo = values.first;
-    var hi = values.first;
-    for (final v in values) {
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
-    final range = hi == lo ? 1.0 : (hi - lo);
-    final usable = size.height - _topPad - _bottomPad;
     final geo = _PlotGeometry(size.width, values.length);
+    _xs = [for (var i = 0; i < values.length; i++) geo.xFor(i)];
     _offsets = [
-      for (var i = 0; i < values.length; i++)
-        Offset(
-          geo.xFor(i),
-          hi == lo
-              ? size.height / 2
-              : size.height - _bottomPad - ((values[i] - lo) / range) * usable,
-        ),
+      for (var i = 0; i < values.length; i++) Offset(_xs[i], _yFor(values[i], size)),
     ];
+    _glide = List<Offset>.filled(values.length, Offset.zero);
     _gridYs = [_topPad, size.height / 2, size.height - _bottomPad];
-    _linePath = Path()..moveTo(_offsets.first.dx, _offsets.first.dy);
-    for (var i = 1; i < _offsets.length; i++) {
-      _linePath.lineTo(_offsets[i].dx, _offsets[i].dy);
-    }
-    _areaPath = Path.from(_linePath)
-      ..lineTo(_offsets.last.dx, size.height)
-      ..lineTo(_offsets.first.dx, size.height)
-      ..close();
+    _trace(_offsets, _linePath, _areaPath, size.height);
     final metrics = _linePath.computeMetrics().toList();
     _metric = metrics.isEmpty ? null : metrics.first;
 
-    final rect = Offset.zero & size;
     _line.color = KColor.ink;
-    _fill.shader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        KColor.ink.withValues(alpha: scene.dark ? 0.14 : 0.08),
-        KColor.ink.withValues(alpha: 0.0),
-      ],
-    ).createShader(rect);
+    // A flat wash under the line: no gradient.
+    _fill.color = KColor.ink.withValues(alpha: scene.dark ? 0.07 : 0.05);
   }
 
   @override
@@ -971,34 +1114,52 @@ class _ProgressionPolylinePainter extends CustomPainter {
         ? size.width
         : (metric.getTangentForOffset(len)?.position.dx ?? size.width);
 
+    // A metric switch: every point glides from its old height to its new
+    // one (only once the first draw-in has finished).
+    final from = scene.fromValues;
+    final m = morph.value;
+    var pts = _offsets;
+    var linePath = _linePath;
+    var areaPath = _areaPath;
+    if (done && from != null && m < 1.0) {
+      final k = KMotion.easeOut.transform(m);
+      for (var i = 0; i < _offsets.length; i++) {
+        final h = from[i] + (scene.values[i] - from[i]) * k;
+        _glide[i] = Offset(_xs[i], _yFor(h, size));
+      }
+      _trace(_glide, _glideLine, _glideArea, size.height);
+      pts = _glide;
+      linePath = _glideLine;
+      areaPath = _glideArea;
+    }
+
     // Area fill revealed in lock-step with the line tip.
     canvas.save();
     canvas.clipRect(Rect.fromLTRB(0, 0, tipX + 0.5, size.height));
-    canvas.drawPath(_areaPath, _fill);
+    canvas.drawPath(areaPath, _fill);
     canvas.restore();
 
-    canvas.drawPath(done ? _linePath : metric.extractPath(0, len), _line);
+    canvas.drawPath(done ? linePath : metric.extractPath(0, len), _line);
 
     // Scrub crosshair (only while the user is touching).
-    final sel = scene.selectedIndex.clamp(0, _offsets.length - 1);
+    final sel = scene.selectedIndex.clamp(0, pts.length - 1);
     if (scene.scrubbing && done) {
       _grid
         ..strokeWidth = 1.0
         ..color = KColor.fg.withValues(alpha: scene.dark ? 0.22 : 0.26);
       canvas.drawLine(
-        Offset(_offsets[sel].dx, 0),
-        Offset(_offsets[sel].dx, size.height),
+        Offset(pts[sel].dx, 0),
+        Offset(pts[sel].dx, size.height),
         _grid,
       );
     }
 
-    // Point markers appear as the line reaches them.
-    for (var i = 0; i < _offsets.length; i++) {
-      final pt = _offsets[i];
+    // Point markers appear as the line reaches them. The picked one is an
+    // ink dot in an ember ring (no halo).
+    for (var i = 0; i < pts.length; i++) {
+      final pt = pts[i];
       if (pt.dx > tipX + 0.5) break;
       if (i == sel) {
-        _dot.color = KColor.ember.withValues(alpha: scene.dark ? 0.24 : 0.16);
-        canvas.drawCircle(pt, 7.5, _dot);
         _dot.color = KColor.textPrimary;
         canvas.drawCircle(pt, 3.6, _dot);
         canvas.drawCircle(pt, 4.2, _ring);
@@ -1013,5 +1174,7 @@ class _ProgressionPolylinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ProgressionPolylinePainter oldDelegate) =>
-      oldDelegate.scene != scene;
+      oldDelegate.scene != scene ||
+      oldDelegate.morph != morph ||
+      oldDelegate.reveal != reveal;
 }
