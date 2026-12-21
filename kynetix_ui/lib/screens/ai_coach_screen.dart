@@ -67,7 +67,7 @@ class _ChatMessage {
 // • Thinking        — KOrbitLoader + a KLoadingLabel line in the Kyno tail.
 // • Plan status     — "Using ChatGPT plan" chip, or a calm fallback notice,
 //   swapped above the composer with AnimatedSwitcher + AnimatedSize.
-// • Send            — squash on press, pop + KHaptics.commit() on a real send.
+// • Send            — the 0.96 press and one KHaptics.commit() on a real send.
 // • Empty state     — one orchestrated stagger (orb, title, chips).
 
 class AiCoachScreen extends StatefulWidget {
@@ -2004,7 +2004,7 @@ class _IconBtn extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       borderRadius: KRadius.pill,
-      scale: 0.90,
+      scale: 0.96,
       semanticLabel: semanticLabel,
       child: Container(
         width: 48, height: 48,
@@ -2019,9 +2019,10 @@ class _IconBtn extends StatelessWidget {
 }
 
 // ─── Send button ──────────────────────────────────────────────────────────────
-// Squash on press (Pressable), then a pop + one commit haptic on a real send.
+// The app-wide press (0.96 squash, spring release) and one commit haptic on a
+// real send. No pop: sending is routine, not a celebration.
 
-class _SendBtn extends StatefulWidget {
+class _SendBtn extends StatelessWidget {
   final bool         loading;
   final ValueListenable<TextEditingValue> text;
   final bool         hasImages;
@@ -2035,89 +2036,54 @@ class _SendBtn extends StatefulWidget {
     required this.onTap,
   });
 
-  @override
-  State<_SendBtn> createState() => _SendBtnState();
-}
-
-class _SendBtnState extends State<_SendBtn> with SingleTickerProviderStateMixin {
-  late final AnimationController _pop =
-      AnimationController(vsync: this, duration: KMotion.standard);
-  late final Animation<double> _scale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(begin: 1.0, end: 1.16).chain(CurveTween(curve: KMotion.decelerate)),
-      weight: 35,
-    ),
-    TweenSequenceItem(
-      tween: Tween(begin: 1.16, end: 1.0).chain(CurveTween(curve: KMotion.spring)),
-      weight: 65,
-    ),
-  ]).animate(_pop);
-
-  @override
-  void dispose() {
-    _pop.dispose();
-    super.dispose();
-  }
-
   void _handleTap() {
-    if (widget.canSend()) {
-      KHaptics.commit();
-      final d = KMotion.of(context, KMotion.standard);
-      if (d != Duration.zero) {
-        _pop
-          ..duration = d
-          ..forward(from: 0);
-      }
-    }
-    widget.onTap();
+    if (canSend()) KHaptics.commit();
+    onTap();
   }
 
   @override
   Widget build(BuildContext context) {
     return Pressable(
-      onTap: widget.loading ? null : _handleTap,
+      onTap: loading ? null : _handleTap,
       borderRadius: KRadius.pill,
-      scale: 0.86,
-      semanticLabel: widget.loading ? 'Kyno is replying' : 'Send message',
-      child: ScaleTransition(
-        scale: _scale,
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: widget.text,
-          builder: (context, value, _) {
-            final ready = !widget.loading &&
-                (value.text.trim().isNotEmpty || widget.hasImages);
-            // Disabled to enabled as one morph: fill, arrow colour and a
-            // small settle of the arrow move on the same eased value.
-            // Keystrokes that keep the same state don't restart it.
-            final idleArrow = KColor.textMuted.withValues(alpha: widget.loading ? 0.5 : 1);
-            return TweenAnimationBuilder<double>(
-              tween: Tween(end: ready ? 1.0 : 0.0),
-              duration: KMotion.of(context, const Duration(milliseconds: 220)),
-              curve: Curves.easeOutCubic,
-              builder: (context, t, _) => DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  // Convex and lifted only as it turns ready; idle stays flat.
-                  gradient: KShade.convex(Color.lerp(KColor.cardHigh, KColor.ink, t)!, strength: t),
-                  boxShadow: BoxShadow.lerpList(const [], KShadow.lifted, t),
-                ),
-                child: SizedBox.square(
-                  dimension: 48,
-                  child: Center(
-                    child: Transform.scale(
-                      scale: 0.88 + 0.12 * t,
-                      child: Icon(
-                        Icons.arrow_upward_rounded,
-                        color: Color.lerp(idleArrow, KColor.onInk, t),
-                        size: 20,
-                      ),
+      scale: 0.96,
+      semanticLabel: loading ? 'Kyno is replying' : 'Send message',
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: text,
+        builder: (context, value, _) {
+          final ready = !loading &&
+              (value.text.trim().isNotEmpty || hasImages);
+          // Disabled to enabled as one morph: fill, arrow colour and a
+          // small settle of the arrow move on the same eased value.
+          // Keystrokes that keep the same state don't restart it.
+          final idleArrow = KColor.textMuted.withValues(alpha: loading ? 0.5 : 1);
+          return TweenAnimationBuilder<double>(
+            tween: Tween(end: ready ? 1.0 : 0.0),
+            duration: KMotion.of(context, KMotion.quick),
+            curve: KMotion.easeOut,
+            builder: (context, t, _) => DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                // Convex and lifted only as it turns ready; idle stays flat.
+                gradient: KShade.convex(Color.lerp(KColor.cardHigh, KColor.ink, t)!, strength: t),
+                boxShadow: BoxShadow.lerpList(const [], KShadow.lifted, t),
+              ),
+              child: SizedBox.square(
+                dimension: 48,
+                child: Center(
+                  child: Transform.scale(
+                    scale: 0.88 + 0.12 * t,
+                    child: Icon(
+                      Icons.arrow_upward_rounded,
+                      color: Color.lerp(idleArrow, KColor.onInk, t),
+                      size: 20,
                     ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
