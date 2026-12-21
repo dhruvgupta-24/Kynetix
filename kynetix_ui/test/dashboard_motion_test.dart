@@ -31,12 +31,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 490));
 
-    final fades = tester.widgetList<FadeTransition>(
-      find.descendant(of: find.byType(KReveal), matching: find.byType(FadeTransition)),
-    );
-    expect(fades, isNotEmpty);
-    for (final f in fades) {
-      expect(f.opacity.value, 1.0);
+    // Each section's own entrance fade (the first one under its KReveal;
+    // faded-out layers deeper down, like an unmet day's wash, are state).
+    final reveals = find.byType(KReveal).evaluate().toList();
+    expect(reveals, isNotEmpty);
+    for (final r in reveals) {
+      final fade = tester.widget<FadeTransition>(
+        find.descendant(of: find.byWidget(r.widget), matching: find.byType(FadeTransition)).first,
+      );
+      expect(fade.opacity.value, 1.0);
     }
     await _unmount(tester);
   });
