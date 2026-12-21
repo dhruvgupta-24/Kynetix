@@ -624,4 +624,57 @@ void main() {
       expect(find.text('Log set 2'), findsOneWidget, reason: 'with the set it had');
     });
   });
+
+  group('Smaller things', () {
+    const lat = Exercise(id: 'sm_lat', name: 'Lat Pulldown', muscleGroup: 'Back', type: ExerciseType.cableMachine, defaultTargetSets: 2);
+
+    testWidgets('the progress bar glides to its new value instead of jumping', (tester) async {
+      await pumpSession(tester, const [lat], name: 'Progress glide');
+      await tester.tap(find.text('Log set 1'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      final mid = tester.widget<LinearProgressIndicator>(find.byKey(const Key('workout_progress_bar'))).value!;
+      expect(mid, greaterThan(0));
+      expect(mid, lessThan(0.5), reason: 'still on its way to 50%');
+      await tester.pumpAndSettle();
+      expect(tester.widget<LinearProgressIndicator>(find.byKey(const Key('workout_progress_bar'))).value, 0.5);
+    });
+
+    testWidgets('a tap dismisses the record strip', (tester) async {
+      await tester.runAsync(() => WorkoutService.instance.saveSession(WorkoutSession(
+            id: 'sm_pr_last',
+            date: DateTime.now().subtract(const Duration(days: 4)),
+            splitDayName: 'Record strip',
+            entries: [
+              ExerciseEntry(exercise: lat, sets: const [SetEntry(weight: 20, reps: 5)]),
+            ],
+          )));
+      addTearDown(() => tester.runAsync(() => WorkoutService.instance.deleteSession('sm_pr_last')));
+      await pumpSession(tester, const [lat], name: 'Record strip');
+      // Load well past last time's 20 kg x 5.
+      for (var i = 0; i < 12; i++) {
+        await tester.tap(find.text('+5').first);
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Log set 1'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('New personal record'), findsOneWidget);
+
+      await tester.tap(find.text('New personal record'));
+      await tester.pumpAndSettle();
+      expect(find.text('New personal record'), findsNothing);
+    });
+
+    testWidgets('a scroll that comes to rest is remembered for recovery', (tester) async {
+      await pumpSession(tester, const [lat], name: 'Scroll memory');
+      await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
+      final prefs = await SharedPreferences.getInstance();
+      final recovery = jsonDecode(prefs.getString(WorkoutService.instance.recoveryPrefKey)!) as Map<String, dynamic>;
+      expect((recovery['scrollOffsets'] as Map)['sm_lat'] as num, greaterThan(100));
+    });
+  });
 }

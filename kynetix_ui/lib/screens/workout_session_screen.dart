@@ -1529,6 +1529,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     });
   }
 
+  /// A tap on the record strip closes it early.
+  void _dismissPr() {
+    _prToastTimer?.cancel();
+    if (_showPrToast) setState(() => _showPrToast = false);
+  }
+
   /// Opens the record strip. Called inside the set's own setState.
   void _showPr(PrResult result, String exerciseName) {
     _prToastTimer?.cancel();
@@ -2083,6 +2089,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     title: _prToastTitle,
                     message: _prToastMsg,
                     epoch: _prEpoch,
+                    onDismiss: _dismissPr,
                   ),
                   _buildWorkoutProgressBar(progress),
                   Expanded(
@@ -2686,12 +2693,19 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
               height: 6,
               // Ink throughout; done is marked by the check glyph and 100% above,
               // so colour is never the only signal.
-              child: LinearProgressIndicator(
-                key: const Key('workout_progress_bar'),
-                value: progress,
-                minHeight: 6,
-                backgroundColor: KColor.fg.withValues(alpha: KColor.isDark ? 0.08 : 0.07),
-                valueColor: AlwaysStoppedAnimation<Color>(KColor.ink),
+              // Glides to each new value (standard, ease-out) instead of
+              // jumping; under reduced motion it simply lands there.
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: progress),
+                duration: KMotion.of(context, KMotion.standard),
+                curve: KMotion.easeOut,
+                builder: (context, value, _) => LinearProgressIndicator(
+                  key: const Key('workout_progress_bar'),
+                  value: value,
+                  minHeight: 6,
+                  backgroundColor: KColor.fg.withValues(alpha: KColor.isDark ? 0.08 : 0.07),
+                  valueColor: AlwaysStoppedAnimation<Color>(KColor.ink),
+                ),
               ),
             ),
           ),
@@ -2938,6 +2952,21 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
   int? _durationSeconds;
   double? _distanceMeters;
 
+  /// The list offset last handed to the session.
+  double _reportedOffset = 0;
+
+  /// This page's own list came to rest (not a wheel or chip row inside it):
+  /// remember where, once per scroll.
+  bool _onScrollEnd(ScrollEndNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical || !_scrollController.hasClients) return false;
+    final offset = _scrollController.offset;
+    if (offset != _reportedOffset) {
+      _reportedOffset = offset;
+      widget.onScrollOffsetChange(offset);
+    }
+    return false;
+  }
+
   /// A finger is driving a wheel: the readout follows it at once (no roll
   /// trailing behind the wheel). Stepper taps and loads from the ghost
   /// chips roll instead.
@@ -2981,12 +3010,10 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     _distanceMeters = widget.initialDistanceMeters;
     _rows = groupLegacyFlatSets(widget.sets);
 
+    // The offset is reported when a scroll comes to rest (see _onScrollEnd),
+    // not on every scroll frame, which re-armed the save timer each frame.
     _scrollController = ScrollController(initialScrollOffset: widget.initialScrollOffset);
-    _scrollController.addListener(() {
-      if (_scrollController.hasClients) {
-        widget.onScrollOffsetChange(_scrollController.offset);
-      }
-    });
+    _reportedOffset = widget.initialScrollOffset;
 
     _notesController = TextEditingController(text: widget.initialNotes);
     _notesController.addListener(() {
@@ -3041,8 +3068,13 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       if (_selectedSetType != widget.initialSetType) {
         _selectedSetType = widget.initialSetType;
       }
-      if (_scrollController.hasClients && _scrollController.offset != widget.initialScrollOffset) {
+      // Only an offset that came from outside (a restore) moves the list; a
+      // rebuild mid-scroll must not pull it back to the last resting point.
+      if (_scrollController.hasClients &&
+          widget.initialScrollOffset != oldWidget.initialScrollOffset &&
+          widget.initialScrollOffset != _reportedOffset) {
         _scrollController.jumpTo(widget.initialScrollOffset);
+        _reportedOffset = widget.initialScrollOffset;
       }
     }
 
@@ -3205,7 +3237,9 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     final banner = skipped ? _buildSkippedBanner() : null;
     final consolePanel = skipped ? null : _buildDialConsolePanel();
     final journal = skipped ? null : _buildLoggedSetsAndSessionNotesJournal();
-    return ValueListenableBuilder<double>(
+    return NotificationListener<ScrollEndNotification>(
+      onNotification: _onScrollEnd,
+      child: ValueListenableBuilder<double>(
       valueListenable: widget.dockHeight,
       builder: (context, dock, _) {
         final bottom = dock + 16.0;
@@ -3281,6 +3315,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           ],
         );
       },
+    ),
     );
   }
 
@@ -4523,7 +4558,9 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
 
     return Stack(
       children: [
-        console,
+        // Its own layer: the pulse repaints over 720 ms without re-rastering
+        // the console (wheels, steppers, readout) underneath.
+        RepaintBoundary(child: console),
         // One-shot ink border pulse; re-keyed per logged set, settles to nothing.
         Positioned.fill(
           child: IgnorePointer(
@@ -5944,11 +5981,15 @@ class _PRToastWidget extends StatelessWidget {
   final String message;
   /// Re-keys the one-shot spark burst, so each record plays it once.
   final int epoch;
+
+  /// A tap closes the strip before its few seconds are up.
+  final VoidCallback onDismiss;
   const _PRToastWidget({
     required this.isVisible,
     required this.title,
     required this.message,
     required this.epoch,
+    required this.onDismiss,
   });
 
   @override
@@ -5966,8 +6007,13 @@ class _PRToastWidget extends StatelessWidget {
           : Semantics(
               liveRegion: true,
               label: 'New personal record. $title. $message',
+              onTap: onDismiss,
+              onTapHint: 'Dismiss',
               excludeSemantics: true,
-              child: Padding(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onDismiss,
+                child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
                 child: Container(
                   width: double.infinity,
@@ -6034,6 +6080,7 @@ class _PRToastWidget extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
     );
