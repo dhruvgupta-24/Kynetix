@@ -46,9 +46,12 @@ class NutrientsSummaryCard extends StatelessWidget {
         final watchLine = watch == null ? null : sodiumWatchLine(watch);
         final open = onOpen ??
             () => Navigator.of(context).push(NutrientsScreen.route(onLogFood: onLogFood));
+        // A past day (the dashboard's Details sheet looking back) is "that
+        // day", not "today".
+        final day = DateUtils.isSameDay(t, DateTime.now()) ? 'today' : 'that day';
         final coverage = summary.mealsToday == 0
-            ? 'Nothing logged today'
-            : 'Tracked for ${summary.trackedMealsToday} of ${plural(summary.mealsToday, 'meal')} today';
+            ? 'Nothing logged $day'
+            : 'Tracked for ${summary.trackedMealsToday} of ${plural(summary.mealsToday, 'meal')} $day';
 
         return Pressable(
           onTap: () {
@@ -81,7 +84,7 @@ class NutrientsSummaryCard extends StatelessWidget {
                     style: KText.body.copyWith(color: KColor.textSecondary),
                   )
                 else
-                  for (final r in rows) _MiniRow(status: r.$1, weekly: r.$2),
+                  for (final r in rows) _MiniRow(status: r.$1, weekly: r.$2, day: day),
               ],
             ),
           ),
@@ -151,11 +154,14 @@ class _WatchLine extends StatelessWidget {
 }
 
 class _MiniRow extends StatelessWidget {
-  const _MiniRow({required this.status, required this.weekly});
+  const _MiniRow({required this.status, required this.weekly, this.day = 'today'});
   final MicroStatus status;
 
-  /// Showing the 7-day average (true) or today so far (false).
+  /// Showing the 7-day average (true) or the day so far (false).
   final bool weekly;
+
+  /// "today", or "that day" for a past day.
+  final String day;
 
   @override
   Widget build(BuildContext context) {
@@ -164,7 +170,7 @@ class _MiniRow extends StatelessWidget {
     final ratio = status.target.amount <= 0 ? 0.0 : v / status.target.amount;
     final over = m.isLimit && ratio > 1;
     final pct = '${(ratio * 100).round()}%';
-    final when = weekly ? '7-day avg' : 'today';
+    final when = weekly ? '7-day avg' : day;
     return Padding(
       padding: const EdgeInsets.only(bottom: KSpacing.sm),
       child: Column(

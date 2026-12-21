@@ -2,13 +2,16 @@ import 'dart:async' show Timer;
 import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../widgets/k_badge_medal.dart';
+import '../ui/k_rolling.dart';
 import '../ui/k_segmented.dart';
+import '../ui/k_text_morph.dart';
 import '../models/insights_models.dart';
 import '../models/day_log.dart';
 import '../models/day_status.dart';
 import '../services/insights_report_service.dart';
 import '../services/insights_engine.dart';
 import '../services/nutrition_target_engine.dart';
+import '../services/persistence_service.dart';
 import '../services/workout_service.dart';
 import '../screens/onboarding_screen.dart'; // UserProfile
 
@@ -64,6 +67,17 @@ class _InsightsScreenState extends State<InsightsScreen>
   /// quick visit never leaves a timer behind.
   Timer? _viewedTimer;
 
+  /// What the report reads besides the report itself (streaks, a week's
+  /// training days and outcomes, records, training trends, badge progress),
+  /// computed once per change of the logs, the sessions or the reports. A
+  /// tab flip, a chevron tap or the refresh spinner used to walk the whole
+  /// history again on every build.
+  final InsightsMemo _memo = InsightsMemo();
+
+  /// Bumped when the workout service changes, so the memo never serves old
+  /// training numbers. It schedules no rebuild of its own.
+  int _workoutEpoch = 0;
+
   @override
   void initState() {
     super.initState();
@@ -74,6 +88,7 @@ class _InsightsScreenState extends State<InsightsScreen>
     _spin = AnimationController(vsync: this, duration: KMotion.slow);
 
     InsightsReportService.instance.addListener(_onInsightsChanged);
+    WorkoutService.instance.addListener(_onWorkoutsChanged);
     _localAchievements = List.from(InsightsReportService.instance.achievements);
     _initializeSelectedKeys();
 
@@ -99,6 +114,7 @@ class _InsightsScreenState extends State<InsightsScreen>
   @override
   void dispose() {
     InsightsReportService.instance.removeListener(_onInsightsChanged);
+    WorkoutService.instance.removeListener(_onWorkoutsChanged);
     _viewedTimer?.cancel();
     _spin.dispose();
     super.dispose();
@@ -107,6 +123,7 @@ class _InsightsScreenState extends State<InsightsScreen>
   void _onInsightsChanged() {
     if (mounted) {
       setState(() {
+        _memo.clear();
         _localAchievements = List.from(InsightsReportService.instance.achievements);
         _initializeSelectedKeys();
         _initialLoading = false;
@@ -114,6 +131,23 @@ class _InsightsScreenState extends State<InsightsScreen>
       });
     }
   }
+
+  void _onWorkoutsChanged() => _workoutEpoch++;
+
+  /// Everything a memoised value depends on. A different stamp starts the
+  /// memo from empty, so a logged meal, a saved session, a recompute, a new
+  /// profile or a new day all show on the next build.
+  Object _dataStamp() => (
+        PersistenceService.dayLogNotifier.value,
+        PersistenceService.lastLogsChangedAt,
+        _workoutEpoch,
+        InsightsReportService.instance.lastComputed,
+        identityHashCode(currentUserProfile),
+        dateKey(DateTime.now()),
+      );
+
+  T _memoised<T extends Object>(String key, T Function() compute) =>
+      _memo.read(_dataStamp(), key, compute);
 
   void _initializeSelectedKeys() {
     final weeklyKeys = InsightsReportService.instance.weeklyCache.keys.toList()..sort();
@@ -147,6 +181,7 @@ class _InsightsScreenState extends State<InsightsScreen>
         // Refresh local achievements copy in case new ones were earned
         if (mounted) {
           setState(() {
+            _memo.clear();
             _localAchievements = List.from(InsightsReportService.instance.achievements);
             _initializeSelectedKeys();
             _recoveryFuture = null;
@@ -208,56 +243,79 @@ class _InsightsScreenState extends State<InsightsScreen>
   }
 
   // ─── Period navigation ──────────────────────────────────────────────────────
+  //
+  // Moment declaration: period step
+  //   trigger: a chevron tap that lands on another week, month or year
+  //   change:  the report updates in place: the label morphs letter by
+  //            letter, the score rolls, rings and bars glide from the old
+  //            values
+  //   duration role: KTextMorph's letter roll, KRollingNumber's roll, the
+  //            ring and bar sweep (KMotion.slow, not waited on)
+  //   haptic:  KHaptics.select(), once, only when the period changed. At
+  //            either end the chevron is disabled and a tap does nothing.
+  //   reduced motion: the new values appear at once
 
-  void _navigateWeek(bool next) {
-    final keys = InsightsReportService.instance.weeklyCache.keys.toList()..sort();
-    if (keys.isEmpty) return;
-    kHapticSelect();
-    final index = keys.indexOf(_selectedWeekKey ?? '');
-    if (index == -1) {
-      setState(() => _selectedWeekKey = keys.last);
-    } else {
-      final newIndex = (index + (next ? 1 : -1)).clamp(0, keys.length - 1);
-      setState(() => _selectedWeekKey = keys[newIndex]);
-    }
+  void _navigateWeek(bool next) => _stepPeriod(
+        InsightsReportService.instance.weeklyCache.keys, _selectedWeekKey, next,
+        (key) => _selectedWeekKey = key,
+      );
+
+  void _navigateMonth(bool next) => _stepPeriod(
+        InsightsReportService.instance.monthlyCache.keys, _selectedMonthKey, next,
+        (key) => _selectedMonthKey = key,
+      );
+
+  void _navigateYear(bool next) => _stepPeriod(
+        InsightsReportService.instance.yearlyCache.keys, _selectedYearKey, next,
+        (key) => _selectedYearKey = key,
+      );
+
+  void _stepPeriod(Iterable<String> keys, String? selected, bool next, void Function(String key) select) {
+    final target = insightsPeriodStep(keys, selected, next: next);
+    if (target == null) return;
+    KHaptics.select();
+    setState(() => select(target));
   }
 
-  void _navigateMonth(bool next) {
-    final keys = InsightsReportService.instance.monthlyCache.keys.toList()..sort();
-    if (keys.isEmpty) return;
-    kHapticSelect();
-    final index = keys.indexOf(_selectedMonthKey ?? '');
-    if (index == -1) {
-      setState(() => _selectedMonthKey = keys.last);
-    } else {
-      final newIndex = (index + (next ? 1 : -1)).clamp(0, keys.length - 1);
-      setState(() => _selectedMonthKey = keys[newIndex]);
-    }
-  }
-
-  void _navigateYear(bool next) {
-    final keys = InsightsReportService.instance.yearlyCache.keys.toList()..sort();
-    if (keys.isEmpty) return;
-    kHapticSelect();
-    final index = keys.indexOf(_selectedYearKey ?? '');
-    if (index == -1) {
-      setState(() => _selectedYearKey = keys.last);
-    } else {
-      final newIndex = (index + (next ? 1 : -1)).clamp(0, keys.length - 1);
-      setState(() => _selectedYearKey = keys[newIndex]);
-    }
+  /// The chevrons and label for the period [selected] among [keys]: which
+  /// way each chevron can still move, and the label's place in the sequence
+  /// (so the morph rolls up for a later period and down for an earlier one).
+  Widget _periodNav({
+    required Iterable<String> keys,
+    required String? selected,
+    required String label,
+    required String caption,
+    required void Function(bool next) onStep,
+  }) {
+    final sorted = keys.toList()..sort();
+    return _buildPeriodNavRow(
+      label: label,
+      caption: caption,
+      order: sorted.indexOf(selected ?? ''),
+      onPrev: insightsPeriodStep(sorted, selected, next: false) == null ? null : () => onStep(false),
+      onNext: insightsPeriodStep(sorted, selected, next: true) == null ? null : () => onStep(true),
+    );
   }
 
   // ─── Motion helper ──────────────────────────────────────────────────────────
 
-  /// One orchestrated entrance for the first report. Afterwards every section
-  /// mounts already at rest (zero duration) — the tree shape never changes, so
-  /// nothing remounts when the flag flips.
-  Widget _reveal(int index, Widget child) {
+  /// One orchestrated entrance for the first report: each section fades in
+  /// and rises 12 px, 55 ms after the one before, capped at the sixth, so
+  /// the cascade has started everywhere within 275 ms. Afterwards every
+  /// section mounts already at rest (zero duration); the tree shape never
+  /// changes, so nothing remounts when the flag flips. A [key] keeps a
+  /// section (and the ring, bars and numbers inside it) when the sections
+  /// around it differ between two periods, so its values glide instead of
+  /// starting over.
+  Widget _reveal(int index, Widget child, {Key? key}) {
     final play = !_revealDone;
     return KReveal(
+      key: key,
       index: index,
-      duration: play ? KMotion.emphasized : Duration.zero,
+      maxIndex: 5,
+      rise: 12,
+      curve: KMotion.easeOut,
+      duration: play ? KMotion.standard : Duration.zero,
       stagger: play ? KMotion.stagger : Duration.zero,
       child: child,
     );
@@ -284,10 +342,17 @@ class _InsightsScreenState extends State<InsightsScreen>
   // ─── Shared UI blocks ────────────────────────────────────────────────────────
 
   Widget _buildConsistencyHeroCard(ConsistencyScore score, PeriodDelta? delta) {
-    final loggingStreak = InsightsReportService.instance.getLoggingStreak();
-    final profile = currentUserProfile;
-    final proteinStreak = profile != null ? InsightsReportService.instance.getProteinStreak(profile) : 0;
-    final calorieStreak = profile != null ? InsightsReportService.instance.getCalorieStreak(profile) : 0;
+    // Each streak walks back day by day through the targets: once per data
+    // change, not once per build.
+    final streaks = _memoised('streaks', () {
+      final svc = InsightsReportService.instance;
+      final profile = currentUserProfile;
+      return (
+        logging: svc.getLoggingStreak(),
+        protein: profile != null ? svc.getProteinStreak(profile) : 0,
+        calorie: profile != null ? svc.getCalorieStreak(profile) : 0,
+      );
+    });
     final scoreDelta = delta?.consistencyScoreDelta;
 
     return KCard(
@@ -307,9 +372,11 @@ class _InsightsScreenState extends State<InsightsScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _CountUp(
-                        value: score.score,
+                      // Rolls from the last period's score to this one's.
+                      KRollingNumber.int(
+                        score.score,
                         style: KText.numDisplay.copyWith(fontSize: 34),
+                        alignment: Alignment.center,
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -369,11 +436,11 @@ class _InsightsScreenState extends State<InsightsScreen>
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildStreakChip('Log streak', loggingStreak, KColor.textSecondary, Icons.local_fire_department_rounded),
+              _buildStreakChip('Log streak', streaks.logging, KColor.textSecondary, Icons.local_fire_department_rounded),
               const SizedBox(width: KSpacing.sm),
-              _buildStreakChip('Protein streak', proteinStreak, KColor.protein, Icons.bolt_rounded),
+              _buildStreakChip('Protein streak', streaks.protein, KColor.protein, Icons.bolt_rounded),
               const SizedBox(width: KSpacing.sm),
-              _buildStreakChip('Calorie streak', calorieStreak, KColor.calorie, Icons.track_changes_rounded),
+              _buildStreakChip('Calorie streak', streaks.calorie, KColor.calorie, Icons.track_changes_rounded),
             ],
           ),
         ],
@@ -414,7 +481,10 @@ class _InsightsScreenState extends State<InsightsScreen>
   }
 
   Widget _buildMetricRow(String label, double value, String detail, Color accent, List<Color> gradient) {
+    // Keyed by its label, so a row that only some periods have (meal
+    // quality) never makes the others start over.
     return Padding(
+      key: ValueKey('metric|$label'),
       padding: const EdgeInsets.only(bottom: KSpacing.md),
       child: Semantics(
         label: '$label: $detail',
@@ -427,7 +497,7 @@ class _InsightsScreenState extends State<InsightsScreen>
               children: [
                 Expanded(child: Text(label, style: KText.caption.copyWith(color: KColor.textSecondary))),
                 const SizedBox(width: KSpacing.sm),
-                Text(detail, style: KText.numSmall.copyWith(fontSize: 14, color: accent)),
+                KRollingNumber(detail, style: KText.numSmall.copyWith(fontSize: 14, color: accent)),
               ],
             ),
             const SizedBox(height: 6),
@@ -575,17 +645,6 @@ class _InsightsScreenState extends State<InsightsScreen>
   // ─── Week View ──────────────────────────────────────────────────────────────
 
   Widget _buildWeekView(WeeklyReport? report) {
-    debugPrint('[InsightsScreen] Rendering week view.');
-    debugPrint('  - Selected key: $_selectedWeekKey');
-    debugPrint('  - Report: ${report != null ? "found (score: ${report.consistencyScore.score})" : "null"}');
-    if (report != null) {
-      debugPrint('  - Week start: ${report.weekStart}');
-      final monKey = InsightsEngine.dateKeyOf(report.weekStart);
-      final friKey = InsightsEngine.dateKeyOf(report.weekStart.add(const Duration(days: 4)));
-      debugPrint('  - Monday gym: ${InsightsEngine.isGymDay(date: report.weekStart, log: dayLogStore[monKey], session: WorkoutService.instance.sessionFor(report.weekStart))}');
-      debugPrint('  - Friday gym: ${InsightsEngine.isGymDay(date: report.weekStart.add(const Duration(days: 4)), log: dayLogStore[friKey], session: WorkoutService.instance.sessionFor(report.weekStart.add(const Duration(days: 4))))}');
-    }
-
     if (report == null) {
       return _buildEmptyState('Log meals on 3 or more days this week and your report shows up here.');
     }
@@ -603,20 +662,21 @@ class _InsightsScreenState extends State<InsightsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _reveal(2, _buildPeriodNavRow(
+        _reveal(2, key: const ValueKey('nav'), _periodNav(
+          keys: InsightsReportService.instance.weeklyCache.keys,
+          selected: _selectedWeekKey,
           label: _formatWeekKey(report.weekKey, report),
           caption: 'Weekly report',
-          onPrev: () => _navigateWeek(false),
-          onNext: () => _navigateWeek(true),
+          onStep: _navigateWeek,
         )),
         const SizedBox(height: KSpacing.sm),
 
-        _reveal(3, _buildConsistencyHeroCard(report.consistencyScore, report.deltaVsPrior)),
+        _reveal(3, key: const ValueKey('hero'), _buildConsistencyHeroCard(report.consistencyScore, report.deltaVsPrior)),
 
         // ── Inferences: Kyno's interpretation, clearly marked as such ──
         if (hasInference) ...[
           const SizedBox(height: KSpacing.xxxl),
-          _reveal(4, Column(
+          _reveal(4, key: const ValueKey('read'), Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _kynoReadHeading(),
@@ -635,14 +695,14 @@ class _InsightsScreenState extends State<InsightsScreen>
 
         // ── Facts: measured numbers ──
         const SizedBox(height: KSpacing.xxxl),
-        _reveal(5, _numbersHeading()),
+        _reveal(5, key: const ValueKey('numbers'), _numbersHeading()),
         const SizedBox(height: KSpacing.md),
-        _reveal(6, _buildMacroSummaryRow(report.avgCalories, report.avgProtein, report.avgFiber)),
+        _reveal(6, key: const ValueKey('macros'), _buildMacroSummaryRow(report.avgCalories, report.avgProtein, report.avgFiber)),
         const SizedBox(height: KSpacing.md),
-        _reveal(7, _buildGymAttendanceRow(report)),
+        _reveal(7, key: const ValueKey('gym'), _buildGymAttendanceRow(report)),
         const SizedBox(height: KSpacing.md),
-        _reveal(8, _buildOutcomeDistributionRow(report)),
-        _reveal(9, _buildWeeklyTrainingReviewCard(report)),
+        _reveal(8, key: const ValueKey('outcomes'), _buildOutcomeDistributionRow(report)),
+        _reveal(9, key: const ValueKey('training'), _buildWeeklyTrainingReviewCard(report)),
       ],
     );
   }
@@ -877,17 +937,22 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
+  /// A null [onPrev] or [onNext] disables that chevron: the first or last
+  /// period with a report, where a tap would change nothing.
   Widget _buildPeriodNavRow({
     required String label,
     required String caption,
-    required VoidCallback onPrev,
-    required VoidCallback onNext,
+    required int order,
+    required VoidCallback? onPrev,
+    required VoidCallback? onNext,
   }) {
     return Row(
       children: [
         IconButton(
           tooltip: 'Previous period',
-          icon: Icon(Icons.chevron_left_rounded, color: KColor.textPrimary, size: 28),
+          icon: const Icon(Icons.chevron_left_rounded, size: 28),
+          color: KColor.textPrimary,
+          disabledColor: KColor.textDisabled,
           onPressed: onPrev,
         ),
         Expanded(
@@ -895,17 +960,19 @@ class _InsightsScreenState extends State<InsightsScreen>
             children: [
               Text(caption, style: KText.caption.copyWith(color: KColor.textMuted), textAlign: TextAlign.center),
               const SizedBox(height: 2),
-              Text(
-                label,
+              _PeriodLabel(
+                label: label,
+                order: order,
                 style: KText.h3.copyWith(fontSize: 16, fontFeatures: _kTabular),
-                textAlign: TextAlign.center,
               ),
             ],
           ),
         ),
         IconButton(
           tooltip: 'Next period',
-          icon: Icon(Icons.chevron_right_rounded, color: KColor.textPrimary, size: 28),
+          icon: const Icon(Icons.chevron_right_rounded, size: 28),
+          color: KColor.textPrimary,
+          disabledColor: KColor.textDisabled,
           onPressed: onNext,
         ),
       ],
@@ -915,6 +982,14 @@ class _InsightsScreenState extends State<InsightsScreen>
   Widget _buildGymAttendanceRow(WeeklyReport report) {
     const weekdays = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
     const weekdayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    final trained = _memoised('gym|${report.weekKey}', () => List<bool>.generate(7, (i) {
+          final date = report.weekStart.add(Duration(days: i));
+          return InsightsEngine.isGymDay(
+            date: date,
+            log: dayLogStore[InsightsEngine.dateKeyOf(date)],
+            session: WorkoutService.instance.sessionFor(date),
+          );
+        }, growable: false));
     return KCard(
       padding: const EdgeInsets.all(KSpacing.lg),
       child: Column(
@@ -930,15 +1005,7 @@ class _InsightsScreenState extends State<InsightsScreen>
           const SizedBox(height: KSpacing.md),
           Row(
             children: List.generate(7, (i) {
-              final date = report.weekStart.add(Duration(days: i));
-              final dKey = InsightsEngine.dateKeyOf(date);
-              final log = dayLogStore[dKey];
-              final session = WorkoutService.instance.sessionFor(date);
-              final didGym = InsightsEngine.isGymDay(
-                date: date,
-                log: log,
-                session: session,
-              );
+              final didGym = trained[i];
 
               return Expanded(
                 child: Semantics(
@@ -989,7 +1056,8 @@ class _InsightsScreenState extends State<InsightsScreen>
               const SizedBox(height: 6),
               Text(label, style: KText.caption.copyWith(color: KColor.textSecondary), textAlign: TextAlign.center),
               const SizedBox(height: 4),
-              Text(value, style: KText.numMedium.copyWith(fontSize: 22), textAlign: TextAlign.center),
+              // Rolls from the last period's average when the period changes.
+              KRollingNumber(value, style: KText.numMedium.copyWith(fontSize: 22), alignment: Alignment.center),
               const SizedBox(height: 2),
               Text(unit, style: KText.caption.copyWith(fontSize: 10.5, color: KColor.textMuted), textAlign: TextAlign.center),
             ],
@@ -1016,7 +1084,7 @@ class _InsightsScreenState extends State<InsightsScreen>
           ),
           Row(
             children: [
-              cell('Calories', '${calories.round()}', 'kcal/day', KColor.calorie, Icons.local_fire_department_rounded),
+              cell('Calories', thousands(calories.round()), 'kcal/day', KColor.calorie, Icons.local_fire_department_rounded),
               divider(),
               cell('Protein', '${protein.round()}g', 'protein/day', KColor.protein, Icons.egg_alt_rounded),
               divider(),
@@ -1029,32 +1097,25 @@ class _InsightsScreenState extends State<InsightsScreen>
   }
 
   Widget _buildOutcomeDistributionRow(WeeklyReport report) {
-    // Collect outcomes
-    final outcomes = <DayOutcome>[];
-    for (int i = 0; i < 7; i++) {
-      final date = report.weekStart.add(Duration(days: i));
-      final dKey = InsightsEngine.dateKeyOf(date);
-      final log = dayLogStore[dKey];
-      if (log != null && !log.isEmpty) {
-        // Mock a day outcome by reading its status or classification
-        // Let's classify it using the engine target
+    // Each logged day classified against its own target, counted by outcome.
+    // Once per week and data change, not once per build.
+    final entries = _memoised('outcomes|${report.weekKey}', () {
+      final counts = <DayOutcome, int>{};
+      for (int i = 0; i < 7; i++) {
+        final date = report.weekStart.add(Duration(days: i));
+        final log = dayLogStore[InsightsEngine.dateKeyOf(date)];
+        if (log == null || log.isEmpty) continue;
         final target = NutritionTargetEngine.instance.effectiveTargetForDate(
           date,
           profile: currentUserProfile,
         );
-        final classification = DayStatusEngine.classify(log, target, now: date);
-        outcomes.add(classification.outcome);
+        final outcome = DayStatusEngine.classify(log, target, now: date).outcome;
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
       }
-    }
+      return counts.entries.toList(growable: false);
+    });
 
-    if (outcomes.isEmpty) return const SizedBox.shrink();
-
-    // Count outcomes
-    final counts = <DayOutcome, int>{};
-    for (final o in outcomes) {
-      counts[o] = (counts[o] ?? 0) + 1;
-    }
-    final entries = counts.entries.toList();
+    if (entries.isEmpty) return const SizedBox.shrink();
 
     return Padding(
       padding: const EdgeInsets.only(bottom: KSpacing.md),
@@ -1154,30 +1215,30 @@ class _InsightsScreenState extends State<InsightsScreen>
     final year = int.tryParse(parts[0]) ?? 2026;
     final month = int.tryParse(parts[1]) ?? 6;
 
-    final weeklyCache = InsightsReportService.instance.weeklyCache;
-    final monthWeeks = weeklyCache.values
+    final monthWeeks = _memoised('weeks|${report.monthKey}', () => InsightsReportService.instance.weeklyCache.values
         .where((w) => w.weekStart.year == year && w.weekStart.month == month)
         .toList()
-      ..sort((a, b) => a.weekKey.compareTo(b.weekKey));
+      ..sort((a, b) => a.weekKey.compareTo(b.weekKey)));
 
     final hasInference = report.topImprovement != null || report.regressions.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _reveal(2, _buildPeriodNavRow(
+        _reveal(2, key: const ValueKey('nav'), _periodNav(
+          keys: InsightsReportService.instance.monthlyCache.keys,
+          selected: _selectedMonthKey,
           label: _formatMonthKey(report.monthKey),
           caption: 'Monthly report',
-          onPrev: () => _navigateMonth(false),
-          onNext: () => _navigateMonth(true),
+          onStep: _navigateMonth,
         )),
         const SizedBox(height: KSpacing.sm),
 
-        _reveal(3, _buildConsistencyHeroCard(report.consistencyScore, report.deltaVsPrior)),
+        _reveal(3, key: const ValueKey('hero'), _buildConsistencyHeroCard(report.consistencyScore, report.deltaVsPrior)),
 
         if (hasInference) ...[
           const SizedBox(height: KSpacing.xxxl),
-          _reveal(4, Column(
+          _reveal(4, key: const ValueKey('read'), Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _kynoReadHeading(),
@@ -1188,18 +1249,18 @@ class _InsightsScreenState extends State<InsightsScreen>
         ],
 
         const SizedBox(height: KSpacing.xxxl),
-        _reveal(5, _numbersHeading()),
+        _reveal(5, key: const ValueKey('numbers'), _numbersHeading()),
         const SizedBox(height: KSpacing.md),
 
         if (monthWeeks.isNotEmpty) ...[
-          _reveal(6, _buildWeeklyScoresSparkline(monthWeeks)),
+          _reveal(6, key: const ValueKey('weeks'), _buildWeeklyScoresSparkline(monthWeeks)),
           const SizedBox(height: KSpacing.md),
         ],
 
-        _reveal(7, _buildBestWorstWeeks(report)),
+        _reveal(7, key: const ValueKey('bestWorst'), _buildBestWorstWeeks(report)),
         const SizedBox(height: KSpacing.md),
 
-        _reveal(8, _buildOverviewTotalsCard(
+        _reveal(8, key: const ValueKey('totals'), _buildOverviewTotalsCard(
           title: 'Monthly totals',
           logged: report.totalLoggedDays,
           maxDays: DateTime(year, month + 1, 0).day,
@@ -1355,27 +1416,28 @@ class _InsightsScreenState extends State<InsightsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _reveal(2, _buildPeriodNavRow(
+        _reveal(2, key: const ValueKey('nav'), _periodNav(
+          keys: InsightsReportService.instance.yearlyCache.keys,
+          selected: _selectedYearKey,
           label: 'Year ${report.yearKey}',
           caption: 'Yearly report',
-          onPrev: () => _navigateYear(false),
-          onNext: () => _navigateYear(true),
+          onStep: _navigateYear,
         )),
         const SizedBox(height: KSpacing.sm),
 
-        _reveal(3, _buildConsistencyHeroCard(report.consistencyScore, null)),
+        _reveal(3, key: const ValueKey('hero'), _buildConsistencyHeroCard(report.consistencyScore, null)),
 
         const SizedBox(height: KSpacing.xxxl),
-        _reveal(4, _numbersHeading()),
+        _reveal(4, key: const ValueKey('numbers'), _numbersHeading()),
         const SizedBox(height: KSpacing.md),
 
-        _reveal(5, _buildMonthlyScoresSparkline(report.monthlyScores)),
+        _reveal(5, key: const ValueKey('months'), _buildMonthlyScoresSparkline(report.monthlyScores)),
         if (report.monthlyScores.isNotEmpty) const SizedBox(height: KSpacing.md),
 
-        _reveal(6, _buildBestWorstMonths(report)),
+        _reveal(6, key: const ValueKey('bestWorst'), _buildBestWorstMonths(report)),
         const SizedBox(height: KSpacing.md),
 
-        _reveal(7, _buildOverviewTotalsCard(
+        _reveal(7, key: const ValueKey('totals'), _buildOverviewTotalsCard(
           title: 'Yearly totals',
           logged: report.totalLoggedDays,
           maxDays: 365,
@@ -1618,7 +1680,8 @@ class _InsightsScreenState extends State<InsightsScreen>
   }
 
   Widget _buildExercisePersonalRecordsCard() {
-    final prs = WorkoutService.instance.getPersonalRecords();
+    // Walks every session: once per data change, not once per build.
+    final prs = _memoised('records', () => WorkoutService.instance.getPersonalRecords());
     if (prs.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -1722,11 +1785,21 @@ class _InsightsScreenState extends State<InsightsScreen>
 
   Widget _buildWorkoutPerformanceInsights() {
     final wService = WorkoutService.instance;
-    final plateaus = wService.getPlateauedExercises();
-    final wowVolume = wService.getWeekOverWeekVolumeChangeByMuscle();
-    final freqTrends = wService.getMuscleFrequencyTrends();
-    final hasWorkoutHistory = wService.sessions.isNotEmpty;
-    if (!hasWorkoutHistory) return const SizedBox.shrink();
+    // Each of these walks the session history (even `sessions` copies it):
+    // once per data change, not once per build.
+    final trends = _memoised('trends', () {
+      final has = wService.sessions.isNotEmpty;
+      return (
+        hasHistory: has,
+        plateaus: has ? wService.getPlateauedExercises() : const <String>[],
+        wowVolume: has ? wService.getWeekOverWeekVolumeChangeByMuscle() : const <String, double>{},
+        freqTrends: has ? wService.getMuscleFrequencyTrends() : const <String, double>{},
+      );
+    });
+    if (!trends.hasHistory) return const SizedBox.shrink();
+    final plateaus = trends.plateaus;
+    final wowVolume = trends.wowVolume;
+    final freqTrends = trends.freqTrends;
 
     _recoveryFuture ??= wService.hasRecoveryDeterioration();
 
@@ -1881,7 +1954,9 @@ class _InsightsScreenState extends State<InsightsScreen>
   }
 
   Widget _buildAchievementsSection() {
-    final progressList = InsightsReportService.instance.progress;
+    // `progress` computes every badge's progress over the whole history on
+    // each read: once per data change, not once per build.
+    final progressList = _memoised('badgeProgress', () => InsightsReportService.instance.progress);
     final earned = _localAchievements;
 
     final earnedIds = earned.map((a) => a.id).toSet();
@@ -2074,26 +2149,28 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
-  /// Resolves the selected period to exactly one of skeleton / empty / report,
-  /// and crossfades between periods.
+  /// Resolves the selected period to exactly one of skeleton / empty / report.
+  ///
+  /// The switcher is keyed by tab and state only. Stepping to another week,
+  /// month or year keeps the report mounted and updates it in place: the
+  /// label morphs, the score and averages roll, rings and bars glide from
+  /// the old values. Only a new tab or a new state (loading, empty, report)
+  /// cross-fades, with no travel: a fraction of this tall column used to
+  /// slide it about 24 px.
   Widget _buildPeriodBody() {
-    final String periodKey;
     final bool hasReport;
     final Widget Function() content;
     switch (_selectedTab) {
       case 1:
         final r = InsightsReportService.instance.monthlyFor(_selectedMonthKey ?? '');
-        periodKey = 'm|$_selectedMonthKey';
         hasReport = r != null;
         content = () => _buildMonthView(r);
       case 2:
         final r = InsightsReportService.instance.yearlyFor(_selectedYearKey ?? '');
-        periodKey = 'y|$_selectedYearKey';
         hasReport = r != null;
         content = () => _buildYearView(r);
       default:
         final r = InsightsReportService.instance.weeklyFor(_selectedWeekKey ?? '');
-        periodKey = 'w|$_selectedWeekKey';
         hasReport = r != null;
         content = () => _buildWeekView(r);
     }
@@ -2109,21 +2186,15 @@ class _InsightsScreenState extends State<InsightsScreen>
     return AnimatedSwitcher(
       duration: KMotion.of(context, KMotion.standard),
       reverseDuration: KMotion.of(context, KMotion.quick),
-      switchInCurve: KMotion.decelerate,
+      switchInCurve: KMotion.easeOut,
       switchOutCurve: KMotion.accelerate,
       layoutBuilder: (current, previous) => Stack(
         alignment: Alignment.topCenter,
         children: [...previous, ?current],
       ),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(begin: const Offset(0, 0.012), end: Offset.zero).animate(animation),
-          child: child,
-        ),
-      ),
+      transitionBuilder: (child, animation) => FadeTransition(opacity: animation, child: child),
       child: KeyedSubtree(
-        key: ValueKey('$periodKey|$state'),
+        key: ValueKey('$_selectedTab|$state'),
         child: skeleton
             ? Semantics(label: 'Loading your report', child: _buildLoadingSkeleton())
             : content(),
@@ -2207,10 +2278,7 @@ class _InsightsScreenState extends State<InsightsScreen>
               _reveal(1, _buildTabs()),
 
               // Refresh failure keeps the previous report on screen.
-              AnimatedSize(
-                duration: KMotion.of(context, KMotion.standard),
-                curve: KMotion.emphasizedCurve,
-                alignment: Alignment.topCenter,
+              _EasedSize(
                 child: _refreshFailed
                     ? Padding(
                         padding: const EdgeInsets.only(top: KSpacing.lg),
@@ -2437,19 +2505,89 @@ class _NewPill extends StatelessWidget {
   }
 }
 
-/// Number that counts up to its value (collapses to instant under reduced motion).
-class _CountUp extends StatelessWidget {
-  const _CountUp({required this.value, required this.style});
-  final int value;
+/// The key one step from [selected] among [keys] (sorted, which is time
+/// order for week, month and year keys), or null when the step would change
+/// nothing: at the first or last key, or with no keys at all. An unknown
+/// [selected] steps to the latest key.
+@visibleForTesting
+String? insightsPeriodStep(Iterable<String> keys, String? selected, {required bool next}) {
+  final sorted = keys.toList()..sort();
+  if (sorted.isEmpty) return null;
+  final i = sorted.indexOf(selected ?? '');
+  final target = i == -1 ? sorted.last : sorted[(i + (next ? 1 : -1)).clamp(0, sorted.length - 1)];
+  return target == selected ? null : target;
+}
+
+/// Values worked out from the logs and sessions, kept until those change.
+///
+/// [read] returns the cached value for a key while the stamp stays the
+/// same; a new stamp (a logged meal, a saved session, a recompute, another
+/// profile, a new day) empties the memo first, so nothing stale survives.
+@visibleForTesting
+class InsightsMemo {
+  Object? _stamp;
+  final Map<String, Object> _values = {};
+
+  T read<T extends Object>(Object stamp, String key, T Function() compute) {
+    if (stamp != _stamp) {
+      _values.clear();
+      _stamp = stamp;
+    }
+    return _values.putIfAbsent(key, compute) as T;
+  }
+
+  void clear() {
+    _values.clear();
+    _stamp = null;
+  }
+}
+
+/// Eases its child's height changes (KMotion.standard, easeOut, top edge
+/// fixed). Under reduced motion the child just takes its new size: an
+/// AnimatedSize with a zero duration finishes inside its own layout and
+/// asserts.
+class _EasedSize extends StatelessWidget {
+  const _EasedSize({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (KMotion.reduced(context)) return child;
+    return AnimatedSize(
+      duration: KMotion.standard,
+      curve: KMotion.easeOut,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
+  }
+}
+
+/// The period's name ("Jun 1 to Jun 7, 2026"). When the period changes it
+/// morphs letter by letter, rolling up for a later period and down for an
+/// earlier one ([order] is its place in the sequence). A morph is one line,
+/// so when the name needs two lines at the user's text size it is a plain
+/// wrapping Text instead: the name is never cut or shrunk.
+class _PeriodLabel extends StatelessWidget {
+  const _PeriodLabel({required this.label, required this.order, required this.style});
+  final String label;
+  final int order;
   final TextStyle style;
 
   @override
   Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: value.toDouble()),
-      duration: KMotion.of(context, KMotion.slow),
-      curve: KMotion.emphasizedCurve,
-      builder: (context, v, _) => Text('${v.round()}', style: style),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final painter = TextPainter(
+          text: TextSpan(text: label, style: DefaultTextStyle.of(context).style.merge(style)),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final fits = painter.width <= box.maxWidth;
+        painter.dispose();
+        if (!fits) return Text(label, style: style, textAlign: TextAlign.center);
+        return KTextMorph(label, style: style, order: order);
+      },
     );
   }
 }

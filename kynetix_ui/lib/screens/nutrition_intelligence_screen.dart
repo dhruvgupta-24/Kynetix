@@ -494,8 +494,10 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
                   ),
                   const SizedBox(width: KSpacing.sm),
                   _buildRoleBadge(FoodRoleClassifier.classify(override.canonicalMeal)),
+                  // A quiet secondary action: ember stays for calories and
+                  // what needs attention; the tooltip and swipe say "Remove".
                   IconButton(
-                    icon: Icon(KIcons.delete, size: 18, color: KColor.danger),
+                    icon: Icon(KIcons.delete, size: 18, color: KColor.textSecondary),
                     onPressed: () => _deleteOverride(override),
                     tooltip: 'Remove custom food',
                   ),
@@ -787,10 +789,15 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
         bottom: false,
         child: Column(
           children: [
+            // One entrance for the screen: summary, tabs, then the first
+            // rows, each rising 12 px over KMotion.standard, 55 ms apart,
+            // capped at the sixth so the last starts within 275 ms.
             Padding(
               padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.xs, KSpacing.p, KSpacing.md),
               child: KReveal(
-                duration: playReveal ? KMotion.emphasized : Duration.zero,
+                rise: 12,
+                curve: KMotion.easeOut,
+                duration: playReveal ? KMotion.standard : Duration.zero,
                 child: _buildSummary(patterns.length, overrides.length),
               ),
             ),
@@ -798,21 +805,30 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
               padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
               child: KReveal(
                 index: 1,
-                duration: playReveal ? KMotion.emphasized : Duration.zero,
+                rise: 12,
+                curve: KMotion.easeOut,
+                duration: playReveal ? KMotion.standard : Duration.zero,
                 child: _buildTabs(),
               ),
             ),
-            AnimatedSize(
-              duration: KMotion.of(context, KMotion.standard),
-              curve: KMotion.emphasizedCurve,
-              alignment: Alignment.topCenter,
-              child: showSearch
+            // The search field comes and goes with the tab. AnimatedSize
+            // never gets a zero duration (it would finish inside its own
+            // layout and assert), so reduced motion skips it.
+            Builder(builder: (context) {
+              final search = showSearch
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, 0),
                       child: _buildSearchField(),
                     )
-                  : const SizedBox(width: double.infinity),
-            ),
+                  : const SizedBox(width: double.infinity);
+              if (KMotion.reduced(context)) return search;
+              return AnimatedSize(
+                duration: KMotion.standard,
+                curve: KMotion.easeOut,
+                alignment: Alignment.topCenter,
+                child: search,
+              );
+            }),
             Expanded(
               child: AnimatedSwitcher(
                 duration: KMotion.of(context, KMotion.standard),
@@ -839,7 +855,10 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
                     final play = playReveal && index < 8;
                     return KReveal(
                       index: index + 2,
-                      duration: play ? KMotion.emphasized : Duration.zero,
+                      maxIndex: 5,
+                      rise: 12,
+                      curve: KMotion.easeOut,
+                      duration: play ? KMotion.standard : Duration.zero,
                       stagger: play ? KMotion.stagger : Duration.zero,
                       child: _buildItem(items[index]),
                     );

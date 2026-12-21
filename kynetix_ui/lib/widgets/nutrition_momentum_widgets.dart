@@ -20,10 +20,12 @@ import 'k_badge_medal.dart';
 
 const _weekLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-/// Seven dots, oldest first: logged (ember), missed (track), still open
-/// (a ring). Purely visual; the parent carries the words.
+/// Seven dots, oldest first: counted (ember, or the challenge's own colour),
+/// missed (track), still open (a ring). Purely visual; the parent carries
+/// the words.
 class _DayDots extends StatelessWidget {
-  const _DayDots({required this.days, this.size = 6, this.gap = 3, this.letters = false, this.startWeekday});
+  const _DayDots({required this.days, this.size = 6, this.gap = 3, this.letters = false, this.startWeekday, Color? color})
+      : _color = color;
   final List<bool?> days;
   final double size;
   final double gap;
@@ -32,8 +34,12 @@ class _DayDots extends StatelessWidget {
   /// Weekday (1 = Monday) of the first dot, for the letters.
   final int? startWeekday;
 
+  final Color? _color;
+  Color get color => _color ?? KColor.ember;
+
   @override
   Widget build(BuildContext context) {
+    final color = this.color;
     return ExcludeSemantics(
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -48,9 +54,9 @@ class _DayDots extends StatelessWidget {
                   height: size,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: days[i] == true ? KColor.ember : (days[i] == false ? KColor.track : null),
+                    color: days[i] == true ? color : (days[i] == false ? KColor.track : null),
                     border: days[i] == null
-                        ? Border.all(color: KColor.ember.withValues(alpha: 0.8), width: size > 8 ? 1.5 : 1)
+                        ? Border.all(color: color.withValues(alpha: 0.8), width: size > 8 ? 1.5 : 1)
                         : null,
                   ),
                 ),
@@ -82,45 +88,43 @@ class StreakChip extends StatelessWidget {
     final label = n == 0
         ? 'No logging streak yet. Opens streak details'
         : '$n day logging streak${streak.atRisk ? ', today not logged yet' : ''}. Opens streak details';
-    return Semantics(
-      button: true,
-      label: label,
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: onTap,
-        borderRadius: KRadius.pill,
-        scale: 0.96,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
-          decoration: BoxDecoration(
-            gradient: KShade.raised(KColor.card),
-            borderRadius: KRadius.pill,
-            border: Border.all(color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _DayDots(days: streak.last7, size: 5, gap: 2.5),
-              const SizedBox(width: 10),
-              if (n == 0)
-                Text(
-                  'Start a streak',
-                  style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary, fontWeight: FontWeight.w600),
-                )
-              else ...[
-                KRollingNumber.int(
-                  n,
-                  style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  n == 1 ? 'day' : 'days',
-                  style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
-                ),
-              ],
+    // Pressable speaks the label as a button and keeps its tap for screen
+    // readers (an excluding Semantics around it would drop the tap).
+    return Pressable(
+      onTap: onTap,
+      semanticLabel: label,
+      borderRadius: KRadius.pill,
+      scale: 0.96,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.fromLTRB(12, 8, 14, 8),
+        decoration: BoxDecoration(
+          gradient: KShade.raised(KColor.card),
+          borderRadius: KRadius.pill,
+          border: Border.all(color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _DayDots(days: streak.last7, size: 5, gap: 2.5),
+            const SizedBox(width: 10),
+            if (n == 0)
+              Text(
+                'Start a streak',
+                style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary, fontWeight: FontWeight.w600),
+              )
+            else ...[
+              KRollingNumber.int(
+                n,
+                style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(width: 3),
+              Text(
+                n == 1 ? 'day' : 'days',
+                style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -265,11 +269,15 @@ class ThisWeekCard extends StatelessWidget {
                   child: Text('This week', style: KText.h3.copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
                 ),
               ),
-              Text(
-                done == total
-                    ? 'All $total done'
-                    : (daysLeft <= 1 ? 'Last day' : '$done of $total done · $daysLeft days left'),
-                style: KText.caption.copyWith(color: KColor.textMuted),
+              // Wraps at large text sizes instead of pushing past the edge.
+              Flexible(
+                child: Text(
+                  done == total
+                      ? 'All $total done'
+                      : (daysLeft <= 1 ? 'Last day' : '$done of $total done · $daysLeft days left'),
+                  textAlign: TextAlign.end,
+                  style: KText.caption.copyWith(color: KColor.textMuted),
+                ),
               ),
             ],
           ),
@@ -294,73 +302,100 @@ class ThisWeekCard extends StatelessWidget {
   }
 }
 
+/// A challenge's colour: the protein challenge wears the protein colour
+/// (protein, and only protein); the logging challenges wear ember, the log
+/// action's colour.
+Color _challengeColor(WeeklyChallenge c) =>
+    (c.kind == ChallengeKind.proteinDays ? KRingColors.protein : KRingColors.calories).first;
+
 class _ChallengeRow extends StatelessWidget {
   const _ChallengeRow({required this.challenge});
   final WeeklyChallenge challenge;
 
+  static const _doneKey = ValueKey('done');
+
+  // Moment declaration: challenge count and done check
+  //   trigger: a log that moves the challenge on, or finishes it
+  //   change:  the count rolls to its new number in place (nothing grows
+  //            from zero); on the finishing log the count fades out and a
+  //            check fades in, growing from 0.6 with a small overshoot, the
+  //            one celebration here
+  //   duration role: standard in, quick out
+  //   haptic:  none here; the log that changed it fired its own
+  //   reduced motion: the new count or the check simply appears
+  static Widget _countOrCheck(Widget child, Animation<double> anim) {
+    final fade = anim.drive(CurveTween(curve: KMotion.easeOut));
+    if (child.key != _doneKey) return FadeTransition(opacity: fade, child: child);
+    return FadeTransition(
+      opacity: fade,
+      child: ScaleTransition(
+        scale: anim.drive(Tween<double>(begin: 0.6, end: 1.0).chain(CurveTween(curve: KMotion.overshoot))),
+        child: child,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = challenge;
+    final tint = _challengeColor(c);
     final ring = SizedBox(
       width: 40,
       height: 40,
       child: KDabbaRings(
         size: 40,
         stroke: 3.5,
-        rings: [KRingSpec(c.fraction, KRingColors.calories)],
+        rings: [KRingSpec(c.fraction, [tint, tint])],
         child: Center(
           child: AnimatedSwitcher(
             duration: KMotion.of(context, KMotion.standard),
-            switchInCurve: KMotion.overshoot,
-            transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
+            reverseDuration: KMotion.of(context, KMotion.quick),
+            transitionBuilder: _countOrCheck,
             child: c.done
-                ? Icon(Icons.check_rounded, key: const ValueKey('done'), size: 20, color: KColor.ember)
-                : Text(
-                    '${c.progress}',
-                    key: ValueKey(c.progress),
+                ? Icon(Icons.check_rounded, key: _doneKey, size: 20, color: tint)
+                : KRollingNumber.int(
+                    c.progress,
+                    key: const ValueKey('count'),
                     style: KText.numSmall.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
+                    alignment: Alignment.center,
                   ),
           ),
         ),
       ),
     );
-    return Semantics(
-      button: true,
-      label: '${c.title}. ${c.status}. Opens how it counts',
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: () => _showChallengeSheet(context, c),
-        borderRadius: KRadius.md,
-        scale: 0.99,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            children: [
-              ring,
-              const SizedBox(width: KSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      c.title,
-                      style: KText.bodyMedium.copyWith(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: c.done ? KColor.textSecondary : KColor.textPrimary,
-                      ),
+    return Pressable(
+      onTap: () => _showChallengeSheet(context, c),
+      semanticLabel: '${c.title}. ${c.status}. Opens how it counts',
+      borderRadius: KRadius.md,
+      scale: 0.99,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            ring,
+            const SizedBox(width: KSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.title,
+                    style: KText.bodyMedium.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: c.done ? KColor.textSecondary : KColor.textPrimary,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      c.status,
-                      style: KText.caption.copyWith(color: c.done ? KColor.ember : KColor.textMuted),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    c.status,
+                    style: KText.caption.copyWith(color: c.done ? tint : KColor.textMuted),
+                  ),
+                ],
               ),
-              Icon(Icons.chevron_right_rounded, size: 20, color: KColor.textMuted),
-            ],
-          ),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 20, color: KColor.textMuted),
+          ],
         ),
       ),
     );
@@ -382,7 +417,7 @@ Future<void> _showChallengeSheet(BuildContext context, WeeklyChallenge c) {
             Semantics(
               label: '${c.progress} of ${c.goal} days so far this week',
               excludeSemantics: true,
-              child: _DayDots(days: c.week, size: 14, gap: 14, letters: true, startWeekday: 1),
+              child: _DayDots(days: c.week, size: 14, gap: 14, letters: true, startWeekday: 1, color: _challengeColor(c)),
             ),
             const SizedBox(height: KSpacing.lg),
             Text(c.status, style: KText.body.copyWith(color: KColor.textSecondary)),
@@ -407,38 +442,34 @@ class _NextBadgeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final meta = AchievementRegistry.fromId(progress.id);
     if (meta == null) return const SizedBox.shrink();
-    return Semantics(
-      button: true,
-      label: 'Next badge: ${meta.title}, ${progress.current} of ${progress.target}. Opens badges',
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: onTap,
-        borderRadius: KRadius.md,
-        scale: 0.99,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            children: [
-              KBadgeMedal(id: progress.id, size: 40, state: KMedalState.progress, progress: progress.fraction),
-              const SizedBox(width: KSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Next badge', style: KText.caption.copyWith(color: KColor.textMuted)),
-                    const SizedBox(height: 1),
-                    Text(meta.title, style: KText.bodyMedium.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
-                  ],
-                ),
+    return Pressable(
+      onTap: onTap,
+      semanticLabel: 'Next badge: ${meta.title}, ${progress.current} of ${progress.target}. Opens badges',
+      borderRadius: KRadius.md,
+      scale: 0.99,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            KBadgeMedal(id: progress.id, size: 40, state: KMedalState.progress, progress: progress.fraction),
+            const SizedBox(width: KSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Next badge', style: KText.caption.copyWith(color: KColor.textMuted)),
+                  const SizedBox(height: 1),
+                  Text(meta.title, style: KText.bodyMedium.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
+                ],
               ),
-              Text(
-                '${progress.current} of ${progress.target}',
-                style: KText.numSmall.copyWith(color: KColor.textSecondary),
-              ),
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, size: 20, color: KColor.textMuted),
-            ],
-          ),
+            ),
+            Text(
+              '${progress.current} of ${progress.target}',
+              style: KText.numSmall.copyWith(color: KColor.textSecondary),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, size: 20, color: KColor.textMuted),
+          ],
         ),
       ),
     );

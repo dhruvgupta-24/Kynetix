@@ -250,12 +250,13 @@ class _OracleCard extends StatelessWidget {
     final yours = picks.where((p) => p.fromHistory).toList();
     final fresh = picks.where((p) => !p.fromHistory).toList();
 
+    // A plain card: a micronutrient is neither calories nor protein, so it
+    // wears neither colour. The words say it is the lowest.
     return KCard(
-      color: KColor.tint(KColor.fuel),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Lowest right now', style: KText.caption.copyWith(color: KColor.fuel)),
+          Text('Lowest right now', style: KText.caption.copyWith(color: KColor.textSecondary)),
           const SizedBox(height: KSpacing.xs),
           Text(m.label, style: KText.h2),
           const SizedBox(height: KSpacing.xs),

@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, ValueListenable;
 import 'package:flutter/material.dart';
 import 'dart:async' show Timer;
 import 'dart:convert';
@@ -38,6 +38,7 @@ import 'workout_screen.dart';
 import 'add_meal_screen.dart';
 import 'meal_camera_screen.dart';
 import '../ui/k_rolling.dart';
+import '../ui/k_segmented.dart';
 import '../ui/k_text_morph.dart';
 import '../services/day_fuel.dart';
 // The display totals moved to day_fuel.dart; screens that import this one
@@ -61,15 +62,19 @@ import '../widgets/k_equal_height_row.dart';
 const _kMonthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.initialDate});
+
+  /// The day selected when the screen first shows (today when null).
+  @visibleForTesting
+  final DateTime? initialDate;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
-  DateTime _focusedMonth = DateTime.now();
-  DateTime _selectedDate = DateTime.now();
+class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingObserver {
+  late DateTime _selectedDate = widget.initialDate ?? DateTime.now();
+  late DateTime _focusedMonth = _selectedDate;
 
   /// Calendar starts as a compact week strip; expands to the full month grid.
   bool _calendarExpanded = false;
@@ -156,7 +161,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _logWeight() async {
-    KHaptics.select();
     final t = BodyMetricsService.instance.trend(external: _weightHistory ?? const []);
     final start = BodyMetricsService.instance.weightFor(_selectedDate) ??
         t.latest?.scaleKg ??
@@ -211,6 +215,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_onDayLogChange);
     BodyMetricsService.instance.changes.addListener(_onBodyChange);
+    // The profile is saved again right after a cloud sync, which can swap in
+    // today's log (and its stored target) without ringing the log bell.
+    ProfileService.instance.profile.addListener(_onProfileChange);
+    WidgetsBinding.instance.addObserver(this);
     // Show a loading indicator if user already connected
     if (currentUserProfile?.healthSyncEnabled == true) {
       _syncing = true;
@@ -233,6 +241,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     WorkoutService.instance.removeListener(_onWorkoutServiceChange);
     PersistenceService.dayLogNotifier.removeListener(_onDayLogChange);
     BodyMetricsService.instance.changes.removeListener(_onBodyChange);
+    ProfileService.instance.profile.removeListener(_onProfileChange);
+    WidgetsBinding.instance.removeObserver(this);
+    _centreNoteTimer?.cancel();
     _calendarPageController.dispose();
     _weekPageController.dispose();
     _scroll.dispose();
@@ -252,6 +263,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) {
       setState(() => _logTick++);
     }
+  }
+
+  // A plain rebuild: each section compares its inputs (the profile, the
+  // selected day's log and stored target, the last cloud sync) and only the
+  // ones that changed are rebuilt.
+  void _onProfileChange() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the background: pick up a new calendar day or a sync that
+    // wrote while the app was away.
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
   }
 
   Future<void> _checkCalorieCarryForward() async {
@@ -595,26 +620,121 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   /// A finished challenge gets its moment once: checked after a build that
-  /// may have finished one.
+  /// may have finished one, and played only once the dashboard is in view
+  /// (a meal logged in the editor finishes it while the editor is on top).
   String _celebrationCheckedFor = '';
+  NutritionMomentum? _pendingCelebration;
   void _maybeCelebrate(NutritionMomentum m) {
     final key = m.challenges.map((c) => '${c.id}:${c.done}').join('|');
     if (key == _celebrationCheckedFor) return;
     _celebrationCheckedFor = key;
     if (m.doneCount == 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final toaster = KToaster.of(context);
-      final fresh = await ChallengeCelebrations.instance.takeNewlyDone(m.challenges);
-      if (fresh.isEmpty || !mounted) return;
-      KHaptics.milestone();
-      final all = m.doneCount == m.challenges.length;
-      toaster.show(
-        all
-            ? 'All three done this week. That is how habits get built.'
-            : 'Challenge done: ${fresh.first.title.toLowerCase()}.',
-        kind: KToastKind.success,
-      );
+    _pendingCelebration = m;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushCelebration());
+  }
+
+  Future<void> _flushCelebration() async {
+    final m = _pendingCelebration;
+    if (m == null || !_onScreen) return;
+    _pendingCelebration = null;
+    final toaster = KToaster.of(context);
+    final fresh = await ChallengeCelebrations.instance.takeNewlyDone(m.challenges);
+    if (fresh.isEmpty || !mounted) return;
+    KHaptics.milestone();
+    final all = m.doneCount == m.challenges.length;
+    toaster.show(
+      all
+          ? 'All three done this week. That is how habits get built.'
+          : 'Challenge done: ${fresh.first.title.toLowerCase()}.',
+      kind: KToastKind.success,
+    );
+  }
+
+  /// Whether this route is on top (no editor, day screen or sheet over it).
+  bool _routeCurrent = true;
+
+  /// The dashboard is what the user is looking at: its route is on top and
+  /// Nutrition is the open tab.
+  bool get _onScreen => mounted && _routeCurrent && AppShell.currentTab.value == 0;
+
+  /// Moments that waited for the dashboard to come back into view.
+  void _onBackOnScreen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _flushCelebration();
+      _checkTodayMoments();
     });
+  }
+
+  // ── Targets met ─────────────────────────────────────────────────────────
+  //
+  // Moment declaration: targets met
+  //   trigger: once a day, the log that first meets both targets (protein
+  //            hit, calories within 88 to 108% of the day's target), seen
+  //            while the dashboard is in view
+  //   change:  the line under the ring's number morphs to "Targets met" for
+  //            ~2.4 s and back; today's calendar cell's brass wash fades in
+  //   duration role: KTextMorph's letters, the wash on standard
+  //   haptic:  KHaptics.success, once, on that log
+  //   reduced motion: the words and the wash just change; the haptic stays
+  //
+  // Kept static so a remounted dashboard neither repeats nor invents it.
+  static String _metDay = '';
+  static bool _metSeen = false;
+  static String _metCelebrated = '';
+
+  /// Today's brass wash as last shown in view: a day completed while the
+  /// editor was on top fades its wash in once the dashboard is back. Null
+  /// until the first look.
+  bool? _todayWashShown;
+  String? _centreNote;
+  Timer? _centreNoteTimer;
+  int _momentsCheckedTick = -1;
+
+  void _checkTodayMoments() {
+    if (!_onScreen) return;
+    final now = DateTime.now();
+    final todayKey = dateKey(now);
+    var changed = false;
+
+    final completed = _DayMarks(_weeklyPlan.avgDailyCalories).of(todayKey) == _DayMark.completed;
+    if (_todayWashShown != completed) {
+      _todayWashShown = completed;
+      changed = true;
+    }
+
+    final log = logFor(now);
+    final target = NutritionTargetEngine().effectiveTargetForDate(now, profile: _profile, health: _syncResult);
+    final tCal = target.calories.round();
+    final tPro = target.protein.round();
+    final cal = displayKcal(log);
+    final pro = displayProtein(log);
+    final met = tCal > 0 && tPro > 0 && pro >= tPro && cal >= tCal * 0.88 && cal <= tCal * 1.08;
+    if (_metDay != todayKey) {
+      // The first look today only records where the day stands.
+      _metDay = todayKey;
+    } else if (met && !_metSeen && _metCelebrated != todayKey && dateKey(_selectedDate) == todayKey) {
+      _metCelebrated = todayKey;
+      KHaptics.success();
+      _centreNote = 'Targets met';
+      _centreNoteTimer?.cancel();
+      _centreNoteTimer = Timer(const Duration(milliseconds: 2400), () {
+        if (mounted) setState(() => _centreNote = null);
+      });
+      changed = true;
+    }
+    _metSeen = met;
+    if (changed && mounted) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Depends on the route's isCurrent only, so this runs again when a
+    // pushed screen or a sheet on top goes away.
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current == _routeCurrent) return;
+    _routeCurrent = current;
+    if (current) _onBackOnScreen();
   }
 
   /// The badge closest to earned among the nutrition ones.
@@ -732,16 +852,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _openDay(DateTime date) async {
+    // No refresh on the way back: it rebuilt every section mid Hero flight.
+    // Whatever the day screen changes rings the log bell (meals, targets,
+    // the training pick), and sections rebuild from that.
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DayDetailScreen(
           date:          date,
           health:        _syncResult,
           weightContext: _weightContext,
+          onDayChanged:  _adoptDay,
         ),
       ),
     );
-    _refresh();   // refresh rings after returning
+  }
+
+  /// The day screen settled on another day: select it here too, while the
+  /// day screen still covers the dashboard, so the rings' Hero tags match
+  /// and a back swipe flies them home to that day.
+  void _adoptDay(DateTime d) {
+    if (!mounted || DateUtils.isSameDay(d, _selectedDate)) return;
+    setState(() {
+      _selectedDate = d;
+      _weekAnchor = null;
+      _focusedMonth = DateTime(d.year, d.month, 1);
+    });
+    final page = _monthIndex(d);
+    if (_calendarPageController.hasClients && _calendarPageController.page?.round() != page) {
+      _calendarPageController.jumpToPage(page);
+    }
   }
 
   /// Scan a packaged product and log it to the selected day.
@@ -848,12 +987,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: KText.caption.copyWith(color: KColor.textMuted, fontWeight: FontWeight.w600),
                     ),
                   ),
-                  SizedBox(
-                    // Two-line pills: grow with the reader's text size.
-                    height: MediaQuery.textScalerOf(context).scale(64).clamp(64.0, 128.0),
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                  // A short row (your Quick Add items and a few recent
+                  // foods), so it is built whole: each pill takes the height
+                  // its words need, and long names wrap at any text size
+                  // instead of being cut.
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         for (final q in quickAdds)
                           _AgainPill(
@@ -936,29 +1078,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // screen, a sheet reporting an update) bump [_epoch], which invalidates
   // every section, so in-place log edits are always picked up.
 
-  // ── Per-day entrance ───────────────────────────────────────────────────
+  // ── Entrance ────────────────────────────────────────────────────────────
   //
-  // The meals block and the bento tiles rise 8 px and fade in, 50 ms apart,
-  // the first time the dashboard shows a given day this session. Rebuilds,
-  // tab returns and coming back from a pushed screen don't replay it; for a
-  // new day the same KReveal elements replay in place (no remount).
-  static final Set<String> _enteredDays = {};
-  bool _firstEntranceDone = false;
-  String _revealDay = '';
-  bool _revealPlay = false;
-  Duration _revealLead = Duration.zero;
-
-  Widget _dayReveal(int index, Widget child) => KReveal(
-        index: index,
-        maxIndex: 5,
-        rise: 8,
-        stagger: const Duration(milliseconds: 50),
-        duration: KMotion.standard,
-        delay: _revealLead,
-        enabled: _revealPlay,
-        replayKey: _revealDay,
-        child: child,
-      );
+  // One entrance, on first mount: every section rises 12 px and fades in,
+  // 40 ms apart (capped at the sixth), on KMotion.standard with the strong
+  // ease-out, so the page has settled ~480 ms in. The 720 ms ring sweep is
+  // the one long motion. Picking a day pushes the day screen at once, so a
+  // per-day replay could only ever play under that push; there is none.
+  static const Duration _entranceStagger = Duration(milliseconds: 40);
 
   int _epoch = 0;
   int _logTick = 0;
@@ -971,7 +1098,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _onTabChange() {
-    if (AppShell.currentTab.value == 0) _refresh();
+    if (AppShell.currentTab.value != 0) return;
+    // A plain rebuild, not an epoch bump: only sections whose inputs changed
+    // on another tab (profile, logs, the stored target) rebuild, so the tab's
+    // fade-in no longer rebuilds ~650 widgets.
+    if (mounted) setState(() {});
+    _onBackOnScreen();
   }
 
   Widget _section(int slot, List<Object?> deps, Widget Function() build) {
@@ -997,6 +1129,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildBody(BuildContext context) {
+    // Logs changed since the last look: check today's moments once this
+    // frame is out (they wait while another screen is on top).
+    if (_momentsCheckedTick != _logTick) {
+      _momentsCheckedTick = _logTick;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkTodayMoments();
+      });
+    }
     // Inside AppShell this includes the floating dock's height (extendBody).
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final scrollBottom =
@@ -1005,42 +1145,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
 
     // Inputs every section depends on: palette (colours are resolved into
-    // widget fields), reduced motion (durations), explicit refreshes, and the
-    // calendar day (for "today").
+    // widget fields), reduced motion (durations), explicit refreshes, the
+    // calendar day (for "today"), and the selected day's log as stored:
+    // a cloud sync swaps in the day's log object (stored target included)
+    // and a save can freeze a target, neither ringing the log bell, so any
+    // later rebuild (a profile save, a tab return, the app resuming) picks
+    // them up.
+    final selectedLog = _selectedLog;
     final common = [
       KColor.palette,
       KMotion.reduced(context),
       _epoch,
       dateKey(DateTime.now()),
+      PersistenceService.lastDayLogsHydratedAt,
+      selectedLog,
+      selectedLog.targetCalories,
+      selectedLog.targetProtein,
+      selectedLog.gymDay?.targetCaloriesOverride,
+      selectedLog.carryForwardAdjustment,
     ];
     final selectedKey = dateKey(_selectedDate);
     final hour = TimeOfDay.now().hour;
-    _revealDay = selectedKey;
-    _revealPlay = !_enteredDays.contains(selectedKey);
-    // On the very first show, wait for the sections above to start.
-    _revealLead = _firstEntranceDone ? Duration.zero : KMotion.stagger * 4;
 
-    // (section, reveals its own items) in screen order.
-    final sections = <(Widget, bool)>[
-      (_section(0, [...common, _logTick, selectedKey, _profile, hour < 12 ? 0 : hour < 17 ? 1 : 2],
-          _buildHeader), false),
-      (_section(1, [
+    // In screen order.
+    final sections = <Widget>[
+      _section(0, [...common, _logTick, selectedKey, _profile, hour < 12 ? 0 : hour < 17 ? 1 : 2],
+          _buildHeader),
+      _section(1, [
         ...common, _logTick, _focusedMonth, selectedKey, _calendarExpanded,
-        _weekAnchor, _profile, _syncResult,
-      ], _buildCalendar), false),
-      (_section(2, [...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult],
-          _buildFuelHero), false),
-      (_section(12, [...common, _logTick, selectedKey, _profile, _syncResult, _carryTick],
-          _buildCarryForwardCard), false),
-      (_section(13, [...common, _logTick, selectedKey], _buildMeals), true),
-      (_section(14, [...common, _logTick, _profile], _buildThisWeek), false),
-      (_section(3, [
+        _weekAnchor, _profile, _syncResult, _todayWashShown,
+      ], _buildCalendar),
+      _section(2, [...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult, _centreNote],
+          _buildFuelHero),
+      _section(12, [...common, _logTick, selectedKey, _profile, _syncResult, _carryTick],
+          _buildCarryForwardCard),
+      _section(13, [...common, _logTick, selectedKey], _buildMeals),
+      _section(14, [...common, _logTick, _profile], _buildThisWeek),
+      _section(3, [
         ...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult,
         _hcAvailable, _syncing, _weightHistory,
-      ], _buildBento), true),
+      ], _buildBento),
     ];
-    _enteredDays.add(selectedKey);
-    _firstEntranceDone = true;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -1054,18 +1199,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
               slivers: [
                 // One orchestrated entrance on first mount. Keys keep each
                 // section's element (and KReveal state) stable across rebuilds.
-                // Meals and bento run their own per-day entrance instead.
                 for (var i = 0; i < sections.length; i++)
                   SliverToBoxAdapter(
                     key: ValueKey('dash-section-$i'),
-                    child: sections[i].$2
-                        ? sections[i].$1
-                        : KReveal(
-                            index: i,
-                            // The greeting is measured so the top bar knows
-                            // when it has scrolled away.
-                            child: i == 0 ? KeyedSubtree(key: _headerKey, child: sections[i].$1) : sections[i].$1,
-                          ),
+                    child: KReveal(
+                      index: i,
+                      maxIndex: 5,
+                      rise: 12,
+                      duration: KMotion.standard,
+                      stagger: _entranceStagger,
+                      curve: KMotion.easeOut,
+                      // The greeting is measured so the top bar knows when it
+                      // has scrolled away.
+                      child: i == 0 ? KeyedSubtree(key: _headerKey, child: sections[i]) : sections[i],
+                    ),
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: scrollBottom)),
               ],
@@ -1120,16 +1267,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           child: Padding(
             padding: EdgeInsets.fromLTRB(KSpacing.p, top, KSpacing.p, 0),
-            child: SizedBox(
-              height: 48,
+            // At least 48 tall; at large text sizes the bar grows and its
+            // words wrap instead of fading out.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
                       day,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.fade,
                       style: KText.h3.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
                   ),
@@ -1152,7 +1298,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: calOver ? KColor.ember : KColor.textPrimary,
                     ),
                   ),
-                  Text(' $unit', style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary)),
+                  Flexible(
+                    child: Text(' $unit', style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary)),
+                  ),
                 ],
               ),
             ),
@@ -1216,14 +1364,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(width: KSpacing.sm),
                     StreakChip(
                       streak: _momentum.streak,
-                      onTap: () {
-                        KHaptics.select();
-                        showStreakSheet(
-                          context,
-                          streak: _momentum.streak,
-                          onLogMeal: AppShell.addMealAction.value,
-                        );
-                      },
+                      // Opening a sheet is navigation: no haptic.
+                      onTap: () => showStreakSheet(
+                        context,
+                        streak: _momentum.streak,
+                        onLogMeal: AppShell.addMealAction.value,
+                      ),
                     ),
                   ],
                 ),
@@ -1302,39 +1448,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onToggle: _toggleCalendar,
             ),
             const SizedBox(height: KSpacing.xs),
-            AnimatedSize(
-              duration: KMotion.of(context, KMotion.standard),
-              curve: KMotion.emphasizedCurve,
-              alignment: Alignment.topCenter,
+            // One weekday row for both views, so it never moves.
+            const _WeekdayRow(),
+            const SizedBox(height: 6),
+            // Expanding eases the height open; the month fades in at quick
+            // and slides down from where the week strip was, so the picked
+            // week stays put under the eye. Collapsing closes fast and the
+            // strip fades back in.
+            EaseSize(
+              count: _calendarExpanded ? 1 : 0,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Offstage(
                     offstage: !_calendarExpanded,
-                    child: SizedBox(
-                      height: 272,
-                      child: PageView.builder(
-                        controller: _calendarPageController,
-                        onPageChanged: (index) {
-                          if (!_calendarExpanded) return; // driven by _shiftWeek
-                          kHapticSelect();
-                          setState(() {
-                            _focusedMonth = _monthFromIndex(index);
-                            _weekAnchor = null;
-                          });
-                        },
-                        itemBuilder: (context, index) {
-                          // Collapsed: the pager only has to keep its
-                          // position, so skip building ~40 hidden cells.
-                          if (!_calendarExpanded) return const SizedBox.shrink();
-                          final month = _monthFromIndex(index);
-                          return _CalendarGrid(
-                            focusedMonth: month,
-                            selectedDate: _selectedDate,
-                            marks:        marks,
-                            onSelect:     _selectDay,
-                          );
-                        },
+                    child: _CalendarUnfold(
+                      open: _calendarExpanded,
+                      lift: _CalendarGrid.rowHeight * _CalendarGrid.rowOf(_stripAnchor(), _focusedMonth),
+                      child: SizedBox(
+                        height: _CalendarGrid.rowHeight * 6,
+                        child: PageView.builder(
+                          controller: _calendarPageController,
+                          onPageChanged: (index) {
+                            if (!_calendarExpanded) return; // driven by _shiftWeek
+                            kHapticSelect();
+                            setState(() {
+                              _focusedMonth = _monthFromIndex(index);
+                              _weekAnchor = null;
+                            });
+                          },
+                          itemBuilder: (context, index) {
+                            // Collapsed: the pager only has to keep its
+                            // position, so skip building ~40 hidden cells.
+                            if (!_calendarExpanded) return const SizedBox.shrink();
+                            final month = _monthFromIndex(index);
+                            return _CalendarGrid(
+                              focusedMonth: month,
+                              selectedDate: _selectedDate,
+                              marks:        marks,
+                              holdTodayWash: _todayWashShown == false,
+                              onSelect:     _selectDay,
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -1342,30 +1498,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   // never re-attaches on a stale week.
                   Offstage(
                     offstage: _calendarExpanded,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const _WeekdayRow(),
-                        const SizedBox(height: 6),
-                        SizedBox(
-                          height: 48,
-                          child: PageView.builder(
-                            controller: _weekPageController,
-                            onPageChanged: (index) {
-                              if (_calendarExpanded) return;
-                              final delta = index - _weekIndex(_weekStartOf(_stripAnchor()));
-                              if (delta != 0) _shiftWeek(delta * 7);
-                            },
-                            itemBuilder: (context, index) => _WeekStrip(
-                              weekStart:    _weekFromIndex(index),
-                              focusedMonth: _focusedMonth,
-                              selectedDate: _selectedDate,
-                              marks:        marks,
-                              onSelect:     _selectDay,
-                            ),
+                    child: _CalendarUnfold(
+                      open: !_calendarExpanded,
+                      child: SizedBox(
+                        height: 48,
+                        child: PageView.builder(
+                          controller: _weekPageController,
+                          onPageChanged: (index) {
+                            if (_calendarExpanded) return;
+                            final delta = index - _weekIndex(_weekStartOf(_stripAnchor()));
+                            if (delta != 0) _shiftWeek(delta * 7);
+                          },
+                          itemBuilder: (context, index) => _WeekStrip(
+                            weekStart:    _weekFromIndex(index),
+                            focusedMonth: _focusedMonth,
+                            selectedDate: _selectedDate,
+                            marks:        marks,
+                            holdTodayWash: _todayWashShown == false,
+                            onSelect:     _selectDay,
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ],
@@ -1393,13 +1546,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // What was eaten, by meal: the line you typed, its kcal and protein. Tapping
   // anywhere opens the full day, where meals are edited.
 
+  /// The day the meals card was last built for: a meal added to that same
+  /// day fades its row in; a new day's rows just appear.
+  String? _mealsShownFor;
+
   Widget _buildMeals() {
     final log = _selectedLog;
     final groups = [
       for (final s in MealSection.values)
         if (log.entriesFor(s).isNotEmpty) (s, log.entriesFor(s)),
     ];
-    return _dayReveal(0, Padding(
+    final day = dateKey(_selectedDate);
+    final fadeNew = _mealsShownFor == day;
+    _mealsShownFor = day;
+    return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.xl, KSpacing.p, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1433,7 +1593,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             semanticLabel: groups.isEmpty ? 'No meals logged. Log a meal' : 'Open the day to edit meals',
             child: KCard(
               padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: KSpacing.xs),
-              child: groups.isEmpty
+              // The card eases to its new height as meals come and go (the
+              // rings above animate meanwhile), instead of jumping.
+              child: EaseSize(
+                count: groups.length,
+                child: groups.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.symmetric(vertical: KSpacing.lg),
                       child: Row(
@@ -1454,15 +1618,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       children: [
                         for (var i = 0; i < groups.length; i++) ...[
                           if (i > 0) const KHairline(),
-                          _MealGroupRow(section: groups[i].$1, entries: groups[i].$2),
+                          RowFadeIn(
+                            key: ValueKey(groups[i].$1),
+                            play: fadeNew,
+                            child: _MealGroupRow(section: groups[i].$1, entries: groups[i].$2),
+                          ),
                         ],
                       ],
                     ),
+              ),
             ),
           ),
         ],
       ),
-    ));
+    );
   }
 
   // ── Bento ───────────────────────────────────────────────────────────────────
@@ -1492,21 +1661,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             KEqualHeightRow(
               gap: KSpacing.md,
               minHeight: _BentoTile.minHeight,
-              children: [
-                _dayReveal(1 + r, tiles[r]),
-                _dayReveal(2 + r, tiles[r + 1]),
-              ],
+              children: [tiles[r], tiles[r + 1]],
             ),
           ],
           if (weights.length >= 2) ...[
             const SizedBox(height: KSpacing.md),
-            _dayReveal(
-              1 + tiles.length,
-              _WeightTrendCard(
-                key: const ValueKey('weight-trend'),
-                healthReadings: _weightHistory ?? const [],
-                onLogWeight: _logWeight,
-              ),
+            _WeightTrendCard(
+              key: const ValueKey('weight-trend'),
+              healthReadings: _weightHistory ?? const [],
+              onLogWeight: _logWeight,
             ),
           ],
         ],
@@ -1710,22 +1873,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
       todayLog.gymDay = (todayLog.gymDay ?? const GymDay.unpicked()).withCarryForwardRecord(record);
     }
+    // Optimistic: the card shows the new state on this frame, with the
+    // commit haptic. The save and today's target refresh follow, and the
+    // rings move when the refreshed target lands.
+    KHaptics.commit();
+    if (mounted) setState(() => _carryTick++);
     await PersistenceService.saveDay(today);
     await NutritionTargetEngine.instance.refreshTargetForDate(today);
-    KHaptics.commit();
     if (!mounted) return;
-    setState(() => _carryTick++);
     _refresh();
   }
 
+  /// The card, or nothing. Kept in one place that eases its height and
+  /// cross-fades its text, so applying, undoing or hiding it never jumps
+  /// the page by its ~100 px.
   Widget _buildCarryForwardCard() {
+    final card = _carryForwardCard();
+    return EaseSize(
+      count: card == null ? 0 : 1,
+      child: AnimatedSwitcher(
+        duration: KMotion.of(context, KMotion.quick),
+        switchOutCurve: KMotion.accelerate,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          children: [...previous, ?current],
+        ),
+        child: card ?? const SizedBox(key: ValueKey('carry-none'), width: double.infinity),
+      ),
+    );
+  }
+
+  Widget? _carryForwardCard() {
     final todayKey = dateKey(DateTime.now());
-    if (_carryDismissed && _carryDismissedFor == todayKey) return const SizedBox.shrink();
+    if (_carryDismissed && _carryDismissedFor == todayKey) return null;
     final st = _carryState();
-    if (st == null) return const SizedBox.shrink();
+    if (st == null) return null;
     final suggested = st.suggested.round();
     final applied = st.applied.round();
-    if (suggested == 0 && applied == 0) return const SizedBox.shrink();
+    if (suggested == 0 && applied == 0) return null;
 
     String signed(int v) => '${v > 0 ? '+' : '-'}${thousands(v.abs())}';
     final over = st.diff > 0;
@@ -1749,6 +1934,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     return Padding(
+      key: ValueKey('carry $applied $suggested'),
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, 0),
       child: Container(
         padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.md, KSpacing.sm, KSpacing.md),
@@ -1794,8 +1980,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // ── Fuel hero (today's progress) ─────────────────────────────────────────────
 
+  /// The rings sweep up from empty once, when the dashboard first shows.
+  /// Another day's rings arrive drawn: a picked day is covered by the day
+  /// screen at once, and one adopted from it is reached by a Hero flight.
+  bool _ringsShown = false;
+
   Widget _buildFuelHero() {
     final isToday = dateKey(_selectedDate) == dateKey(DateTime.now());
+    final sweepIn = !_ringsShown;
+    _ringsShown = true;
     return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, 0),
       // The rings fly into the day screen. Only from the visible tab: the
@@ -1804,7 +1997,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         valueListenable: AppShell.currentTab,
         builder: (context, tab, child) => HeroMode(enabled: tab == 0, child: child!),
         child: FuelLabel(
+          // Keyed by day: a new day's rings mount drawn instead of easing
+          // over from the last day's (offstage, under the day screen).
+          key: ValueKey(dateKey(_selectedDate)),
+          sweepIn: sweepIn,
           heroTag: FuelLabel.heroTagFor(_selectedDate),
+          centreNote: isToday ? _centreNote : null,
           title: isToday
               ? 'Today\'s fuel'
               : 'Fuel on ${_kMonthShort[_selectedDate.month - 1]} ${_selectedDate.day}',
@@ -1824,7 +2022,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// Everything past calories and protein for the selected day, in one sheet.
   void _openDayDetailSheet() {
-    KHaptics.select();
     final isToday = dateKey(_selectedDate) == dateKey(DateTime.now());
     showKSheet<void>(
       context: context,
@@ -1844,10 +2041,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _buildNutritionDetails(),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, 0),
-                  child: NutrientsSummaryCard(onLogFood: (t) {
-                    Navigator.of(ctx).pop();
-                    _logFoodText(t);
-                  }),
+                  // The sheet describes the selected day, not today.
+                  child: NutrientsSummaryCard(
+                    now: _selectedDate,
+                    onLogFood: (t) {
+                      Navigator.of(ctx).pop();
+                      _logFoodText(t);
+                    },
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.xl, KSpacing.p, KSpacing.xs),
@@ -1967,6 +2168,7 @@ class FuelLabel extends StatelessWidget {
     this.footer,
     this.heroTag,
     this.sweepIn = true,
+    this.centreNote,
   });
 
   /// The Hero tag that carries a day's rings from the dashboard into the
@@ -1991,6 +2193,10 @@ class FuelLabel extends StatelessWidget {
   /// Sweep the rings up from empty on first show. Off where the rings
   /// arrive by Hero, already drawn.
   final bool sweepIn;
+
+  /// Replaces the line under the centre number for a moment ("Targets
+  /// met"); it morphs in and back.
+  final String? centreNote;
 
   @override
   Widget build(BuildContext context) {
@@ -2019,8 +2225,9 @@ class FuelLabel extends StatelessWidget {
       fontWeight: FontWeight.w600,
       letterSpacing: -2.0,
       height: 1.0,
-      color: calOver ? KColor.ember : KColor.textPrimary,
     );
+    final centreColor = calOver ? KColor.ember : KColor.textPrimary;
+    final centreLabel = centreNote ?? (!hasCal ? 'kcal eaten' : (calOver ? 'kcal over' : 'kcal left'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2050,7 +2257,7 @@ class FuelLabel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
-                    child: _maybeHero(KDabbaRings(
+                    child: _maybeHero(context, KDabbaRings(
                       size: 220,
                       stroke: 16,
                       sweepIn: sweepIn,
@@ -2066,15 +2273,24 @@ class FuelLabel extends StatelessWidget {
                           ConstrainedBox(
                             // Inside the inner ring.
                             constraints: const BoxConstraints(maxWidth: 150),
-                            child: KRollingNumber.int(
-                              hasCal ? calLeft : consumedCal,
-                              style: centre,
-                              alignment: Alignment.center,
+                            // Crossing the target turns the number ember
+                            // over a quick tween, not on one frame.
+                            child: TweenAnimationBuilder<Color?>(
+                              tween: ColorTween(end: centreColor),
+                              duration: KMotion.of(context, KMotion.quick),
+                              curve: KMotion.easeOut,
+                              builder: (context, color, _) => KRollingNumber.int(
+                                hasCal ? calLeft : consumedCal,
+                                style: centre.copyWith(color: color),
+                                alignment: Alignment.center,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            !hasCal ? 'kcal eaten' : (calOver ? 'kcal over' : 'kcal left'),
+                          // "kcal left" to "kcal over" morphs only the
+                          // letters that change.
+                          KTextMorph(
+                            centreLabel,
                             style: KText.caption.copyWith(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -2086,35 +2302,41 @@ class FuelLabel extends StatelessWidget {
                     )),
                   ),
                   const SizedBox(height: KSpacing.xl),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _RingLegend(
-                          color: (calOver ? KRingColors.over : KRingColors.calories).first,
-                          label: 'Calories',
-                          value: thousands(consumedCal),
-                          of: hasCal ? '/ ${thousands(tCal)} kcal' : 'kcal',
-                        ),
-                      ),
-                      const SizedBox(width: KSpacing.lg),
-                      Expanded(
-                        child: _RingLegend(
-                          color: KRingColors.protein.first,
-                          label: proHit ? 'Protein, hit' : (hasPro ? 'Protein, $proLeft g left' : 'Protein'),
-                          value: '$consumedPro',
-                          of: hasPro ? '/ $tPro g' : 'g',
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (calOver) ...[
-                    const SizedBox(height: KSpacing.md),
-                    Text(
-                      'No stress, tomorrow\'s a fresh page.',
-                      style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.secondary),
+                  // Side by side; at large text sizes the two lines stack so
+                  // each number keeps its full size and width.
+                  _legends(
+                    context,
+                    _RingLegend(
+                      color: (calOver ? KRingColors.over : KRingColors.calories).first,
+                      label: 'Calories',
+                      value: thousands(consumedCal),
+                      of: hasCal ? '/ ${thousands(tCal)} kcal' : 'kcal',
                     ),
-                  ],
+                    _RingLegend(
+                      color: KRingColors.protein.first,
+                      label: proHit ? 'Protein, hit' : (hasPro ? 'Protein, $proLeft g left' : 'Protein'),
+                      value: '$consumedPro',
+                      of: hasPro ? '/ $tPro g' : 'g',
+                    ),
+                  ),
+                  // Going over grows the card for this line instead of
+                  // jumping; it fades in at quick.
+                  EaseSize(
+                    count: calOver ? 1 : 0,
+                    child: !calOver
+                        ? const SizedBox(width: double.infinity)
+                        : RowFadeIn(
+                            key: const ValueKey('over'),
+                            play: true,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: KSpacing.md),
+                              child: Text(
+                                'No stress, tomorrow\'s a fresh page.',
+                                style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.secondary),
+                              ),
+                            ),
+                          ),
+                  ),
                 ],
               ),
             ),
@@ -2128,10 +2350,79 @@ class FuelLabel extends StatelessWidget {
     );
   }
 
-  Widget _maybeHero(KDabbaRings rings) {
+  static Widget _legends(BuildContext context, Widget calories, Widget protein) {
+    final big = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.5;
+    if (big) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [calories, const SizedBox(height: KSpacing.md), protein],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: calories),
+        const SizedBox(width: KSpacing.lg),
+        Expanded(child: protein),
+      ],
+    );
+  }
+
+  Widget _maybeHero(BuildContext context, KDabbaRings rings) {
     final tag = heroTag;
     if (tag == null) return rings;
-    return Hero(tag: tag, flightShuttleBuilder: KDabbaRings.heroShuttle, child: rings);
+    final nav = Navigator.maybeOf(context);
+    return Hero(
+      tag: tag,
+      flightShuttleBuilder: KDabbaRings.heroShuttle,
+      // The back swipe (edge drag or predictive back) starts a user gesture
+      // on the navigator: the rings fly home under the thumb, not after.
+      transitionOnUserGestures: true,
+      createRectTween: (begin, end) => _RingsFlightTween(
+        begin: begin,
+        end: end,
+        gesture: nav?.userGestureInProgress ?? false,
+      ),
+      child: rings,
+    );
+  }
+}
+
+/// The rings' flight: a straight line (not Material's arc), timed like the
+/// page sliding under it. A Hero flight always runs on Curves.fastOutSlowIn;
+/// this maps that back to the flight's linear progress and applies
+/// KMotion.easeOut, the page transition's curve. While a finger drives the
+/// back gesture the page follows it linearly, and so do the rings.
+class _RingsFlightTween extends RectTween {
+  _RingsFlightTween({super.begin, super.end, required this.gesture});
+
+  /// Set when the flight starts during a back gesture. The route's curve
+  /// then runs forward while the route goes back, so the mapping flips.
+  final bool gesture;
+
+  @override
+  Rect? lerp(double t) {
+    final progress = gesture ? 1 - _unFastOutSlowIn(1 - t) : _unFastOutSlowIn(t);
+    return super.lerp(gesture ? progress : KMotion.easeOut.transform(progress));
+  }
+
+  /// Inverse of Curves.fastOutSlowIn (Cubic(0.4, 0, 0.2, 1)): bisect for
+  /// the curve parameter whose y is [y], return its x.
+  static double _unFastOutSlowIn(double y) {
+    if (y <= 0) return 0;
+    if (y >= 1) return 1;
+    double bez(double a, double b, double m) =>
+        3 * a * (1 - m) * (1 - m) * m + 3 * b * (1 - m) * m * m + m * m * m;
+    var lo = 0.0, hi = 1.0;
+    for (var i = 0; i < 24; i++) {
+      final mid = (lo + hi) / 2;
+      if (bez(0.0, 1.0, mid) < y) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return bez(0.4, 0.2, (lo + hi) / 2);
   }
 }
 
@@ -2167,22 +2458,21 @@ class _RingLegend extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                KRollingNumber(
-                  value,
-                  style: KText.numMedium.copyWith(fontSize: 22, fontWeight: FontWeight.w800, color: KHeroInk.primary),
-                  alignment: AlignmentDirectional.centerStart,
-                ),
-                Text(' $of', maxLines: 1, style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.muted)),
-              ],
-            ),
+          // Full size at any text scale: "/ 2,000 kcal" wraps under the
+          // number rather than the pair shrinking to fit.
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              KRollingNumber(
+                value,
+                style: KText.numMedium.copyWith(fontSize: 22, fontWeight: FontWeight.w800, color: KHeroInk.primary),
+                alignment: AlignmentDirectional.centerStart,
+              ),
+              Flexible(
+                child: Text(' $of', style: KText.caption.copyWith(fontSize: 13, color: KHeroInk.muted)),
+              ),
+            ],
           ),
         ],
       );
@@ -2196,6 +2486,68 @@ const _kWeekdayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 // consistency grid (see DayMarks in models/day_status.dart).
 typedef _DayMark = DayMark;
 typedef _DayMarks = DayMarks;
+
+/// Plays when [open] turns true: fades its child in at quick and slides it
+/// down [lift] px (the month grid starting where the week strip was) on
+/// standard with the strong ease-out. Clipped, so rows above slide in from
+/// under the weekday row. Under reduced motion the child just shows.
+class _CalendarUnfold extends StatefulWidget {
+  const _CalendarUnfold({required this.open, required this.child, this.lift = 0});
+  final bool open;
+  final double lift;
+  final Widget child;
+
+  @override
+  State<_CalendarUnfold> createState() => _CalendarUnfoldState();
+}
+
+class _CalendarUnfoldState extends State<_CalendarUnfold> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this, value: 1);
+  late final Animation<double> _fade = CurvedAnimation(
+    parent: _ctrl,
+    curve: Interval(0, KMotion.quick.inMicroseconds / KMotion.standard.inMicroseconds, curve: KMotion.easeOut),
+  );
+  late final Animation<double> _slide = CurvedAnimation(parent: _ctrl, curve: KMotion.easeOut);
+  double _from = 0;
+
+  @override
+  void didUpdateWidget(covariant _CalendarUnfold old) {
+    super.didUpdateWidget(old);
+    if (!widget.open || old.open) return;
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) {
+      _ctrl.value = 1;
+      return;
+    }
+    _from = widget.lift;
+    _ctrl
+      ..duration = d
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRect(
+      child: FadeTransition(
+        opacity: _fade,
+        child: AnimatedBuilder(
+          animation: _slide,
+          child: widget.child,
+          builder: (context, child) => Transform.translate(
+            offset: Offset(0, -_from * (1 - _slide.value)),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _CalendarHeader extends StatelessWidget {
   final DateTime month;
@@ -2334,7 +2686,12 @@ class _WeekStrip extends StatelessWidget {
   final ValueChanged<DateTime> onSelect;
   final _DayMarks marks;
 
+  /// Today's wash waits for the dashboard to be in view (see
+  /// _checkTodayMoments), so its fade is seen.
+  final bool holdTodayWash;
+
   const _WeekStrip({
+    this.holdTodayWash = false,
     required this.weekStart,
     required this.focusedMonth,
     required this.selectedDate,
@@ -2354,7 +2711,7 @@ class _WeekStrip extends StatelessWidget {
                 date:        date,
                 isToday:     DateUtils.isSameDay(date, today),
                 isSelected:  DateUtils.isSameDay(date, selectedDate),
-                isCompleted: marks.of(dk) == _DayMark.completed,
+                isCompleted: marks.of(dk) == _DayMark.completed && !(holdTodayWash && DateUtils.isSameDay(date, today)),
                 isLogged:    marks.of(dk) == _DayMark.logged,
                 hasGym:      dayLogStore[dk]?.gymDay?.didGym == true,
                 dimmed:      date.month != focusedMonth.month,
@@ -2372,13 +2729,25 @@ class _CalendarGrid extends StatelessWidget {
   final DateTime selectedDate;
   final ValueChanged<DateTime> onSelect;
   final _DayMarks marks;
+  final bool holdTodayWash;
 
   const _CalendarGrid({
+    this.holdTodayWash = false,
     required this.focusedMonth,
     required this.selectedDate,
     required this.onSelect,
     required this.marks,
   });
+
+  /// A day cell (36) and its margin (2 each side).
+  static const double rowHeight = 40;
+
+  /// Which row of [month]'s grid [day] sits on (0 when it is not in it).
+  static int rowOf(DateTime day, DateTime month) {
+    if (day.year != month.year || day.month != month.month) return 0;
+    final startOffset = (DateTime(month.year, month.month, 1).weekday - 1) % 7;
+    return (startOffset + day.day - 1) ~/ 7;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2389,10 +2758,9 @@ class _CalendarGrid extends StatelessWidget {
     final totalCells = startOffset + daysInMonth;
     final rows = (totalCells / 7).ceil();
 
+    // The weekday row sits above the pager, shared with the week strip.
     return Column(
       children: [
-        const _WeekdayRow(),
-        const SizedBox(height: 6),
         for (int row = 0; row < rows; row++)
           Row(
             children: List.generate(7, (col) {
@@ -2409,7 +2777,7 @@ class _CalendarGrid extends StatelessWidget {
                   date:        date,
                   isToday:     DateUtils.isSameDay(date, today),
                   isSelected:  DateUtils.isSameDay(date, selectedDate),
-                  isCompleted: marks.of(dk) == _DayMark.completed,
+                  isCompleted: marks.of(dk) == _DayMark.completed && !(holdTodayWash && DateUtils.isSameDay(date, today)),
                   isLogged:    marks.of(dk) == _DayMark.logged,
                   hasGym:      dayLogStore[dk]?.gymDay?.didGym == true,
                   onTap:       () => onSelect(date),
@@ -2482,16 +2850,11 @@ class _DayCell extends StatelessWidget {
           height: height,
           margin: const EdgeInsets.all(2),
           decoration: BoxDecoration(
-            // Selected = a solid ink chip. Target met keeps a brass wash
-            // (shape, not just the dot); today gets an ink outline.
+            // Selected = a solid ink chip; today gets an ink outline.
             // Selected is convex and lifted off the strip, like the dock pill.
             gradient: isSelected ? KShade.convex(KColor.ink) : null,
             boxShadow: isSelected ? KShadow.lifted : null,
-            color: isSelected
-                ? null
-                : isCompleted
-                    ? KColor.goal.withValues(alpha: dark ? 0.18 : 0.16)
-                    : Colors.transparent,
+            color: isSelected ? null : Colors.transparent,
             borderRadius: KRadius.sm,
             border: isToday && !isSelected
                 ? Border.all(color: KColor.ink.withValues(alpha: dark ? 0.7 : 0.8), width: 1.4)
@@ -2500,6 +2863,21 @@ class _DayCell extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
+              // Target met keeps a brass wash (shape, not just the dot). Its
+              // own layer, so a day that reaches its target fades it in.
+              Positioned.fill(
+                child: AnimatedOpacity(
+                  opacity: isCompleted && !isSelected ? 1 : 0,
+                  duration: KMotion.of(context, KMotion.standard),
+                  curve: KMotion.easeOut,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: KColor.goal.withValues(alpha: dark ? 0.18 : 0.16),
+                      borderRadius: KRadius.sm,
+                    ),
+                  ),
+                ),
+              ),
               Text(
                 '${date.day}',
                 style: KText.numSmall.copyWith(
@@ -2517,7 +2895,9 @@ class _DayCell extends StatelessWidget {
                       _Dot(color: KColor.goal, ring: isSelected)
                     else if (isLogged)
                       _Dot(color: KColor.textMuted, ring: isSelected),
-                    if (hasGym) _Dot(color: KColor.ember, ring: isSelected),
+                    // A gym day is a short ink dash, told apart by shape
+                    // (ember is for calories). On the ink chip it turns onInk.
+                    if (hasGym) _Dot(color: isSelected ? KColor.onInk : KColor.ink, dash: true),
                   ],
                 ),
               ),
@@ -2530,15 +2910,26 @@ class _DayCell extends StatelessWidget {
 }
 
 class _Dot extends StatelessWidget {
-  const _Dot({required this.color, this.ring = false});
+  const _Dot({required this.color, this.ring = false, this.dash = false});
   final Color color;
 
   /// On the ink-filled selected day the dot keeps its colour and gets a thin
   /// onInk rim so it still reads against the ink.
   final bool ring;
 
+  /// A short rounded dash instead of a dot (the gym-day mark).
+  final bool dash;
+
   @override
   Widget build(BuildContext context) {
+    if (dash) {
+      return Container(
+        width: 7,
+        height: 2.5,
+        margin: const EdgeInsets.symmetric(horizontal: 1),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+      );
+    }
     return Container(
       width: ring ? 6 : 4,
       height: ring ? 6 : 4,
@@ -3025,12 +3416,39 @@ class _WeightTrendCard extends StatefulWidget {
 class _WeightTrendCardState extends State<_WeightTrendCard> {
   int _days = 30;
 
-  /// The weigh-in being inspected (tap or drag on the chart), or null.
-  int? _selected;
+  /// The weigh-in being inspected (tap or drag on the chart), or null. A
+  /// notifier: scrubbing repaints the chart and rewrites the headline, and
+  /// rebuilds nothing else.
+  final ValueNotifier<int?> _selected = ValueNotifier<int?>(null);
+
+  // The trend for the range on show, worked out when one of its inputs
+  // changes (the range, the Health Connect readings, a weigh-in logged
+  // here), not on every build. The same list then reaches the painter, so
+  // it repaints for a new trend or a new selection only.
+  WeightTrend? _trend;
+  Object? _trendKey;
+
+  WeightTrend get _currentTrend {
+    final key = (_days, widget.healthReadings, BodyMetricsService.instance.changes.value);
+    if (_trend == null || key != _trendKey) {
+      _trend = BodyMetricsService.instance.trend(days: _days, external: widget.healthReadings);
+      _trendKey = key;
+      _selected.value = null;
+    }
+    return _trend!;
+  }
+
+  @override
+  void dispose() {
+    _selected.dispose();
+    super.dispose();
+  }
 
   static String _day(DateTime d) => '${d.day} ${_kMonthShort[d.month - 1]}';
 
-  void _pick(List<WeightPoint> pts, double dx, double width) {
+  /// [tick]: a tap or the start of a drag. A drag ticks once as it starts,
+  /// never once per point it passes.
+  void _pick(List<WeightPoint> pts, double dx, double width, {bool tick = false}) {
     if (pts.isEmpty || width <= 0) return;
     final t0 = pts.first.day.millisecondsSinceEpoch.toDouble();
     final span = math.max(1.0, pts.last.day.millisecondsSinceEpoch - t0);
@@ -3044,17 +3462,67 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
         best = i;
       }
     }
-    if (best != _selected) {
-      KHaptics.select();
-      setState(() => _selected = best);
-    }
+    if (tick) KHaptics.select();
+    _selected.value = best;
+  }
+
+  void _setRange(int days) {
+    if (days == _days) return;
+    setState(() => _days = days);
   }
 
   @override
   Widget build(BuildContext context) {
-    final trend = BodyMetricsService.instance.trend(days: _days, external: widget.healthReadings);
+    final trend = _currentTrend;
     final pts = trend.points;
-    final sel = (_selected != null && _selected! < pts.length) ? pts[_selected!] : null;
+    final hasLine = pts.length >= 2;
+    final muted = KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary);
+    return KCard(
+      padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.md, KSpacing.lg, KSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: ValueListenableBuilder<int?>(
+                  valueListenable: _selected,
+                  builder: (context, s, _) => Text(s != null ? 'Weigh-in' : 'Weight trend', style: muted),
+                ),
+              ),
+              _rangeToggle(_days, _setRange),
+            ],
+          ),
+          const SizedBox(height: 2),
+          ValueListenableBuilder<int?>(
+            valueListenable: _selected,
+            builder: (context, s, _) => _headline(trend, s),
+          ),
+          const SizedBox(height: KSpacing.md),
+          // A line once the range holds two weigh-ins; until then a compact
+          // strip. A new range cross-fades in place (fade only) and the card
+          // eases to the new height.
+          EaseSize(
+            child: AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.quick),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [...previous, ?current],
+              ),
+              child: KeyedSubtree(
+                key: ValueKey('$_days ${hasLine ? 'line' : 'few'}'),
+                child: hasLine ? _chart(pts) : _fewWeighIns(pts),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _headline(WeightTrend trend, int? selected) {
+    final pts = trend.points;
+    final sel = (selected != null && selected < pts.length) ? pts[selected] : null;
     final latest = trend.latest;
     final rate = trend.weeklyRateKg;
     String sub;
@@ -3068,111 +3536,126 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
       sub = '${rate > 0 ? 'Up' : 'Down'} ${rate.abs().toStringAsFixed(2)} kg a week';
     }
     final headline = sel?.scaleKg ?? latest?.trendKg;
-    return KCard(
-      // The range switch's 48dp target spills about 7dp above and below its
-      // track, so the top inset and the gap under the header give that back.
-      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 10, KSpacing.lg, KSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  sel != null ? 'Weigh-in' : 'Weight trend',
-                  style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
-                ),
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: headline == null ? '-' : headline.toStringAsFixed(1),
+                    style: KText.numDisplay.copyWith(fontSize: 34),
+                  ),
+                  TextSpan(text: ' kg', style: KText.caption.copyWith(fontSize: 14, color: KColor.textMuted)),
+                ]),
               ),
-              _RangeToggle(
-                value: _days,
-                onChanged: (d) => setState(() {
-                  _days = d;
-                  _selected = null;
-                }),
-              ),
+              const SizedBox(height: 2),
+              Text(sub, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textMuted)),
             ],
           ),
-          const SizedBox(height: 2),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text.rich(
-                      TextSpan(children: [
-                        TextSpan(
-                          text: headline == null ? '-' : headline.toStringAsFixed(1),
-                          style: KText.numDisplay.copyWith(fontSize: 34),
-                        ),
-                        TextSpan(text: ' kg', style: KText.caption.copyWith(fontSize: 14, color: KColor.textMuted)),
-                      ]),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(sub, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textMuted)),
-                  ],
-                ),
-              ),
-              KTextAction('Log', onTap: widget.onLogWeight),
-            ],
-          ),
-          const SizedBox(height: KSpacing.md),
-          SizedBox(
-            height: 140,
-            child: pts.length < 2
-                ? Center(
-                    child: Text(
-                      'Two weigh-ins draw the line.',
-                      style: KText.caption.copyWith(color: KColor.textMuted),
-                    ),
-                  )
-                : LayoutBuilder(
-                    builder: (context, box) => Semantics(
-                      label: 'Weight chart, ${pts.length} weigh-ins. '
-                          'Tap a point to read it.',
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (d) {
-                          // Tapping the point that is already open closes it.
-                          final before = _selected;
-                          _pick(pts, d.localPosition.dx, box.maxWidth);
-                          if (before != null && before == _selected) setState(() => _selected = null);
-                        },
-                        onHorizontalDragStart: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
-                        onHorizontalDragUpdate: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
-                        child: CustomPaint(
-                          size: Size(box.maxWidth, box.maxHeight),
-                          painter: _WeightLinePainter(
-                            points: pts,
-                            selected: _selected,
-                            line: KColor.textPrimary,
-                            dot: KColor.textMuted,
-                            grid: KColor.divider,
-                            accent: KColor.ember,
-                          ),
-                        ),
-                      ),
+        ),
+        KTextAction('Log', onTap: widget.onLogWeight),
+      ],
+    );
+  }
+
+  Widget _chart(List<WeightPoint> pts) {
+    final axis = KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 140,
+          child: LayoutBuilder(
+            builder: (context, box) => Semantics(
+              label: 'Weight chart, ${pts.length} weigh-ins. '
+                  'Tap a point to read it.',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) {
+                  // Tapping the point that is already open closes it.
+                  final before = _selected.value;
+                  _pick(pts, d.localPosition.dx, box.maxWidth, tick: true);
+                  if (before != null && before == _selected.value) _selected.value = null;
+                },
+                onHorizontalDragStart: (d) => _pick(pts, d.localPosition.dx, box.maxWidth, tick: true),
+                onHorizontalDragUpdate: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
+                // Its own layer: a scrub repaints the chart and nothing else.
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    size: Size(box.maxWidth, box.maxHeight),
+                    painter: _WeightLinePainter(
+                      points: pts,
+                      selected: _selected,
+                      line: KColor.textPrimary,
+                      dot: KColor.textMuted,
+                      grid: KColor.divider,
+                      // A selected weigh-in is ink like its label: ember
+                      // means calories.
+                      accent: KColor.textPrimary,
+                      labelFill: KColor.ink,
+                      labelInk: KColor.onInk,
                     ),
                   ),
-          ),
-          if (pts.length >= 2) ...[
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Text(_day(pts.first.day), style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted)),
-                const Spacer(),
-                Text(
-                  sel == null ? 'Tap the chart to read a day' : 'Tap again to close',
-                  style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted),
                 ),
-                const Spacer(),
-                Text(_day(pts.last.day), style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted)),
-              ],
+              ),
             ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_day(pts.first.day), style: axis),
+            const SizedBox(width: KSpacing.sm),
+            Expanded(
+              child: ValueListenableBuilder<int?>(
+                valueListenable: _selected,
+                builder: (context, s, _) => Text(
+                  s == null ? 'Tap the chart to read a day' : 'Tap again to close',
+                  textAlign: TextAlign.center,
+                  style: axis,
+                ),
+              ),
+            ),
+            const SizedBox(width: KSpacing.sm),
+            Text(_day(pts.last.day), style: axis),
           ],
-        ],
-      ),
+        ),
+      ],
+    );
+  }
+
+  /// Fewer than two weigh-ins in the range: a compact strip instead of
+  /// ~230 px of empty chart. A weigh-in sits as a dot on a dashed baseline,
+  /// at its place in the range; a second one draws the line.
+  Widget _fewWeighIns(List<WeightPoint> pts) {
+    final start = DateTime.now().subtract(Duration(days: _days));
+    final at = pts.isEmpty
+        ? null
+        : (pts.first.day.difference(start).inMinutes / (_days * 24 * 60)).clamp(0.0, 1.0).toDouble();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 40,
+          child: ExcludeSemantics(
+            child: CustomPaint(
+              painter: _BaselinePainter(at: at, line: KColor.border, dot: KColor.textPrimary),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          pts.isEmpty
+              ? 'No weigh-ins in the last $_days days. Two draw the line.'
+              : 'Two weigh-ins draw the line.',
+          style: KText.caption.copyWith(color: KColor.textMuted),
+        ),
+      ],
     );
   }
 }
@@ -3180,107 +3663,108 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
 /// The weight card's range switch, for widget tests.
 @visibleForTesting
 Widget debugRangeToggle({required int value, required ValueChanged<int> onChanged}) =>
-    _RangeToggle(value: value, onChanged: onChanged);
+    _rangeToggle(value, onChanged);
 
-class _RangeToggle extends StatelessWidget {
-  const _RangeToggle({required this.value, required this.onChanged});
-  final int value;
-  final ValueChanged<int> onChanged;
+/// 30 or 90 days: the app's one segmented control, with 48 dp segments.
+Widget _rangeToggle(int value, ValueChanged<int> onChanged) => KSegmented<int>(
+      segments: const [KSegment(30, '30 days'), KSegment(90, '90 days')],
+      value: value,
+      dense: true,
+      height: 48,
+      onChanged: onChanged,
+    );
 
-  static const _options = [(30, '30 days'), (90, '90 days')];
+/// A dashed baseline and, when there is one, a weigh-in's dot on it.
+class _BaselinePainter extends CustomPainter {
+  _BaselinePainter({required this.at, required this.line, required this.dot});
+
+  /// Where the weigh-in falls in the range, 0 to 1; null for none.
+  final double? at;
+  final Color line;
+  final Color dot;
 
   @override
-  Widget build(BuildContext context) {
-    void pick(int d) {
-      KHaptics.select();
-      onChanged(d);
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final dash = Paint()
+      ..color = line
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    for (var x = 0.0; x < size.width; x += 8) {
+      canvas.drawLine(Offset(x, y), Offset(math.min(x + 4, size.width), y), dash);
     }
-
-    Widget pill(int d, String label) {
-      final on = d == value;
-      return AnimatedContainer(
-        duration: KMotion.of(context, KMotion.quick),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: on ? null : Colors.transparent,
-          gradient: on ? KShade.convex(KColor.ink) : null,
-          boxShadow: on ? KShadow.lifted : null,
-          borderRadius: KRadius.pill,
-        ),
-        child: Text(
-          label,
-          style: KText.caption.copyWith(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: on ? KColor.onInk : KColor.textSecondary,
-          ),
-        ),
-      );
-    }
-
-    // The track keeps its slim look; each half answers taps across a full
-    // 48dp target laid over it, so the switch is easy to hit.
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          ExcludeSemantics(
-            child: Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(gradient: KShade.sunken(KColor.cardHigh), borderRadius: KRadius.pill),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [for (final (d, label) in _options) pill(d, label)],
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (d, label) in _options)
-                  Expanded(
-                    child: Semantics(
-                      container: true,
-                      button: true,
-                      inMutuallyExclusiveGroup: true,
-                      selected: d == value,
-                      label: label,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => pick(d),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+    final a = at;
+    if (a == null) return;
+    const r = 4.5;
+    canvas.drawCircle(Offset(r + a * (size.width - 2 * r), y), r, Paint()..color = dot);
   }
+
+  @override
+  bool shouldRepaint(_BaselinePainter old) => old.at != at || old.line != line || old.dot != dot;
 }
 
 class _WeightLinePainter extends CustomPainter {
   _WeightLinePainter({
     required this.points,
+    required this.selected,
     required this.line,
     required this.dot,
     required this.grid,
     required this.accent,
-    this.selected,
-  });
+    required this.labelFill,
+    required this.labelInk,
+  }) : super(repaint: selected);
+
   final List<WeightPoint> points;
-  final int? selected;
+
+  /// Repaints on its own when the selection moves, without a rebuild.
+  final ValueListenable<int?> selected;
   final Color line;
   final Color dot;
   final Color grid;
   final Color accent;
+  final Color labelFill;
+  final Color labelInk;
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  static const _padTop = 30.0; // room for the reading above a selected point
+  static const _padBottom = 8.0;
+
+  // Paints, geometry and the reading's label are made once per painter (a
+  // scrub repaints the same painter), not on every frame.
+  late final Paint _gridPaint = Paint()
+    ..color = grid
+    ..strokeWidth = 1;
+  late final Paint _guidePaint = Paint()
+    ..color = line.withValues(alpha: 0.25)
+    ..strokeWidth = 1;
+  late final Paint _dotPaint = Paint()..color = dot.withValues(alpha: 0.75);
+  late final Paint _linePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.2
+    ..strokeJoin = StrokeJoin.round
+    ..strokeCap = StrokeCap.round
+    ..color = line;
+  late final Paint _endPaint = Paint()..color = line;
+  late final Paint _haloPaint = Paint()..color = accent.withValues(alpha: 0.22);
+  late final Paint _markPaint = Paint()..color = accent;
+  late final Paint _labelPaint = Paint()..color = labelFill;
+
+  Size? _laidOut;
+  late double _lo, _hi, _t0, _span;
+  late List<Offset> _scale;
+  late Offset _last;
+  late Path _path;
+  TextPainter? _label;
+  String? _labelText;
+
+  Offset _at(Size size, DateTime d, double kg) => Offset(
+        (d.millisecondsSinceEpoch - _t0) / _span * size.width,
+        _padTop + (1 - (kg - _lo) / (_hi - _lo)) * (size.height - _padTop - _padBottom),
+      );
+
+  void _layout(Size size) {
+    if (_laidOut == size) return;
+    _laidOut = size;
     var lo = double.infinity;
     var hi = -double.infinity;
     for (final p in points) {
@@ -3292,100 +3776,177 @@ class _WeightLinePainter extends CustomPainter {
       lo = mid - 0.5;
       hi = mid + 0.5;
     }
-    final t0 = points.first.day.millisecondsSinceEpoch.toDouble();
-    final t1 = points.last.day.millisecondsSinceEpoch.toDouble();
-    final span = math.max(1.0, t1 - t0);
-    const padTop = 30.0; // room for the reading above a selected point
-    const padBottom = 8.0;
-    Offset at(DateTime d, double kg) => Offset(
-          (d.millisecondsSinceEpoch - t0) / span * size.width,
-          padTop + (1 - (kg - lo) / (hi - lo)) * (size.height - padTop - padBottom),
-        );
-
-    final gridPaint = Paint()
-      ..color = grid
-      ..strokeWidth = 1;
-    for (var i = 0; i < 3; i++) {
-      final y = padTop + i * (size.height - padTop - padBottom) / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
-    }
-
-    final sel = selected != null && selected! < points.length ? points[selected!] : null;
-    if (sel != null) {
-      final x = at(sel.day, sel.scaleKg).dx;
-      canvas.drawLine(
-        Offset(x, padTop - 4),
-        Offset(x, size.height),
-        Paint()
-          ..color = line.withValues(alpha: 0.25)
-          ..strokeWidth = 1,
-      );
-    }
-
-    final dotPaint = Paint()..color = dot.withValues(alpha: 0.75);
-    for (final p in points) {
-      canvas.drawCircle(at(p.day, p.scaleKg), 2.6, dotPaint);
-    }
-
-    final path = Path();
+    _lo = lo;
+    _hi = hi;
+    _t0 = points.first.day.millisecondsSinceEpoch.toDouble();
+    _span = math.max(1.0, points.last.day.millisecondsSinceEpoch - _t0);
+    _scale = [for (final p in points) _at(size, p.day, p.scaleKg)];
+    _path = Path();
     for (var i = 0; i < points.length; i++) {
-      final o = at(points[i].day, points[i].trendKg);
+      final o = _at(size, points[i].day, points[i].trendKg);
       if (i == 0) {
-        path.moveTo(o.dx, o.dy);
+        _path.moveTo(o.dx, o.dy);
       } else {
-        path.lineTo(o.dx, o.dy);
+        _path.lineTo(o.dx, o.dy);
       }
     }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeJoin = StrokeJoin.round
-        ..strokeCap = StrokeCap.round
-        ..color = line,
-    );
+    _last = _at(size, points.last.day, points.last.trendKg);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _layout(size);
+    for (var i = 0; i < 3; i++) {
+      final y = _padTop + i * (size.height - _padTop - _padBottom) / 2;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), _gridPaint);
+    }
+
+    final s = selected.value;
+    final sel = s != null && s < points.length ? s : null;
+    if (sel != null) {
+      final x = _scale[sel].dx;
+      canvas.drawLine(Offset(x, _padTop - 4), Offset(x, size.height), _guidePaint);
+    }
+
+    for (final o in _scale) {
+      canvas.drawCircle(o, 2.6, _dotPaint);
+    }
+    canvas.drawPath(_path, _linePaint);
 
     if (sel == null) {
-      canvas.drawCircle(at(points.last.day, points.last.trendKg), 4.5, Paint()..color = line);
+      canvas.drawCircle(_last, 4.5, _endPaint);
       return;
     }
 
     // The selected weigh-in: a ringed dot and its reading in a small label.
-    final o = at(sel.day, sel.scaleKg);
-    canvas.drawCircle(o, 7, Paint()..color = accent.withValues(alpha: 0.22));
-    canvas.drawCircle(o, 4.5, Paint()..color = accent);
-    final tp = TextPainter(
-      text: TextSpan(
-        text: '${sel.scaleKg.toStringAsFixed(1)} kg',
-        style: TextStyle(
-          fontFamily: KText.displayFace,
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: KColor.onInk,
-          fontFeatures: const [FontFeature.tabularFigures()],
+    final o = _scale[sel];
+    canvas.drawCircle(o, 7, _haloPaint);
+    canvas.drawCircle(o, 4.5, _markPaint);
+    final text = '${points[sel].scaleKg.toStringAsFixed(1)} kg';
+    if (text != _labelText) {
+      _label?.dispose();
+      _label = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontFamily: KText.displayFace,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: labelInk,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
         ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
+        textDirection: TextDirection.ltr,
+      )..layout();
+      _labelText = text;
+    }
+    final tp = _label!;
     const padX = 8.0;
     const padY = 4.0;
     final w = tp.width + padX * 2;
     final h = tp.height + padY * 2;
     final left = (o.dx - w / 2).clamp(0.0, math.max(0.0, size.width - w)).toDouble();
-    final rect = RRect.fromRectAndRadius(Rect.fromLTWH(left, 0, w, h), const Radius.circular(8));
-    canvas.drawRRect(rect, Paint()..color = KColor.ink);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(left, 0, w, h), const Radius.circular(8)), _labelPaint);
     tp.paint(canvas, Offset(left + padX, padY));
   }
 
   @override
   bool shouldRepaint(_WeightLinePainter old) =>
-      old.points != points ||
+      !identical(old.points, points) ||
       old.selected != selected ||
       old.line != line ||
       old.dot != dot ||
       old.grid != grid ||
-      old.accent != accent;
+      old.accent != accent ||
+      old.labelFill != labelFill ||
+      old.labelInk != labelInk;
+}
+
+/// Eases to its child's height: KMotion.standard on the strong ease-out
+/// when it grows, KMotion.instant when it shrinks (give [count], the number
+/// of rows, so it knows which). Under reduced motion the size simply
+/// changes: AnimatedSize given a zero duration re-marks its own layout mid
+/// layout and asserts. A GlobalKey carries the child's state across either
+/// way. Shared with the day screen.
+class EaseSize extends StatefulWidget {
+  const EaseSize({super.key, required this.child, this.count});
+  final Widget child;
+
+  /// Rows inside; fewer than last time means a removal, which closes fast.
+  final int? count;
+
+  @override
+  State<EaseSize> createState() => _EaseSizeState();
+}
+
+class _EaseSizeState extends State<EaseSize> {
+  final GlobalKey _keep = GlobalKey();
+  Duration _role = KMotion.standard;
+
+  @override
+  void didUpdateWidget(covariant EaseSize old) {
+    super.didUpdateWidget(old);
+    final was = old.count, now = widget.count;
+    if (was != null && now != null && now != was) {
+      _role = now < was ? KMotion.instant : KMotion.standard;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final child = KeyedSubtree(key: _keep, child: widget.child);
+    final d = KMotion.of(context, _role);
+    if (d == Duration.zero) return child;
+    return AnimatedSize(
+      duration: d,
+      curve: KMotion.easeOut,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
+  }
+}
+
+/// A row that fades in (KMotion.quick, no travel) when it joins a list that
+/// was already on screen. Rows there from the start, or all new because the
+/// day changed, just appear ([play] false). Removed rows leave at once.
+/// Shared with the day screen.
+class RowFadeIn extends StatefulWidget {
+  const RowFadeIn({super.key, required this.play, required this.child});
+  final bool play;
+  final Widget child;
+
+  @override
+  State<RowFadeIn> createState() => _RowFadeInState();
+}
+
+class _RowFadeInState extends State<RowFadeIn> with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  Animation<double>? _opacity;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final d = KMotion.of(context, KMotion.quick);
+    if (!widget.play || d == Duration.zero) return;
+    final ctrl = _ctrl = AnimationController(vsync: this, duration: d)..forward();
+    _opacity = CurvedAnimation(parent: ctrl, curve: KMotion.easeOut);
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final o = _opacity;
+    // The shape is fixed at mount, so the child is never remounted.
+    return o == null ? widget.child : FadeTransition(opacity: o, child: widget.child);
+  }
 }
 
 // ─── Shared nutrition sections (also used by DayDetailScreen) ─────────────────
@@ -3617,10 +4178,8 @@ class _AdditionalMacrosCardState extends State<AdditionalMacrosCard> {
             ),
           ),
         ),
-        AnimatedSize(
-          duration: KMotion.of(context, KMotion.standard),
-          curve: KMotion.emphasizedCurve,
-          alignment: Alignment.topCenter,
+        EaseSize(
+          count: _expanded ? 1 : 0,
           child: !_expanded
               ? const SizedBox(width: double.infinity)
               : Padding(
@@ -3771,10 +4330,11 @@ class _AgainPill extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: KText.bodyMedium.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
+              Text(title, style: KText.bodyMedium.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
               const SizedBox(height: 2),
-              Text(meta, maxLines: 1, style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: const [FontFeature.tabularFigures()])),
+              Text(meta, style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: const [FontFeature.tabularFigures()])),
             ],
           ),
         ),
@@ -3842,11 +4402,11 @@ class _BentoTile extends StatelessWidget {
                 child: Icon(icon, size: 14, color: accent),
               ),
               const SizedBox(width: 8),
+              // Labels, values and context wrap at large text sizes; the row
+              // grows both tiles to the taller one.
               Expanded(
                 child: Text(
                   label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
                 ),
               ),
@@ -3861,34 +4421,29 @@ class _BentoTile extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: KSpacing.md),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    // Numbers roll when they change; words just change.
-                    if (KRollingNumber.isRollable(value))
-                      KRollingNumber(value, style: valueStyle, alignment: AlignmentDirectional.centerStart)
-                    else
-                      Text(value, maxLines: 1, style: valueStyle),
-                    if (unit != null)
-                      Text(
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  // Numbers roll when they change; words just change (and
+                  // wrap, like "Pick a split" at a large text size).
+                  if (KRollingNumber.isRollable(value))
+                    KRollingNumber(value, style: valueStyle, alignment: AlignmentDirectional.centerStart)
+                  else
+                    Flexible(child: Text(value, style: valueStyle)),
+                  if (unit != null)
+                    Flexible(
+                      child: Text(
                         ' $unit',
-                        maxLines: 1,
                         style: KText.caption.copyWith(fontSize: 13, color: KColor.textMuted),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
               if (sub != null) ...[
                 const SizedBox(height: 3),
                 Text(
                   sub!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted),
                 ),
               ],
@@ -3912,11 +4467,9 @@ class _BentoTile extends StatelessWidget {
     if (onTap == null) {
       return Semantics(label: spoken, child: ExcludeSemantics(child: body));
     }
+    // A tile opens its card: navigation, so no haptic.
     return Pressable(
-      onTap: () {
-        KHaptics.select();
-        onTap!();
-      },
+      onTap: onTap,
       scale: 0.97,
       borderRadius: KRadius.lg,
       semanticLabel: spoken,
@@ -4046,6 +4599,26 @@ class _MealGroupRow extends StatelessWidget {
         .map((e) => (e.finalSavedInput.trim().isNotEmpty ? e.finalSavedInput : e.rawInput).trim())
         .where((t) => t.isNotEmpty)
         .join(', ');
+    // The total rolls to its new value when a meal joins the group.
+    final totals = [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          KRollingNumber.int(kcal, style: KText.numSmall.copyWith(fontSize: 15)),
+          Text(' kcal', style: KText.caption.copyWith(color: KColor.textMuted)),
+        ],
+      ),
+      const SizedBox(height: 3),
+      Text(
+        '$pro g protein',
+        style: KText.caption.copyWith(fontSize: 12, color: KColor.protein),
+      ),
+    ];
+    // At large text sizes the totals sit under the foods instead of beside
+    // them, so neither column is squeezed.
+    final big = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.5;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
@@ -4063,32 +4636,19 @@ class _MealGroupRow extends StatelessWidget {
               children: [
                 Text(section.displayName, style: KText.h3),
                 const SizedBox(height: 2),
+                // Everything that was eaten, in full.
                 Text(
                   what,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                   style: KText.caption.copyWith(fontSize: 13, color: KColor.textMuted),
                 ),
+                if (big) ...[const SizedBox(height: KSpacing.sm), ...totals],
               ],
             ),
           ),
-          const SizedBox(width: KSpacing.md),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text.rich(
-                TextSpan(children: [
-                  TextSpan(text: thousands(kcal), style: KText.numSmall.copyWith(fontSize: 15)),
-                  TextSpan(text: ' kcal', style: KText.caption.copyWith(color: KColor.textMuted)),
-                ]),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                '$pro g protein',
-                style: KText.caption.copyWith(fontSize: 12, color: KColor.protein),
-              ),
-            ],
-          ),
+          if (!big) ...[
+            const SizedBox(width: KSpacing.md),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: totals),
+          ],
         ],
       ),
     );

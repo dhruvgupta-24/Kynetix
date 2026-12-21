@@ -244,13 +244,28 @@ class _BarcodeProductFormState extends State<BarcodeProductForm> {
             children: [
               KSheetHeader(title, subtitle: subtitle),
               const SizedBox(height: KSpacing.md),
+              // The skeleton has the form's own shape, and whatever height
+              // is left over eases instead of jumping when the read lands.
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
-                child: AnimatedSwitcher(
+                child: _EaseSize(
                   duration: KMotion.of(context, KMotion.standard),
-                  child: _reading
-                      ? const _ReadingState(key: ValueKey('reading'))
-                      : _buildFields(),
+                  reverseDuration: KMotion.of(context, KMotion.quick),
+                  curve: KMotion.easeOut,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: KMotion.of(context, KMotion.standard),
+                    reverseDuration: KMotion.of(context, KMotion.quick),
+                    switchInCurve: KMotion.easeOut,
+                    switchOutCurve: KMotion.accelerate,
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.topCenter,
+                      children: [...previous, ?current],
+                    ),
+                    child: _reading
+                        ? _ReadingState(key: const ValueKey('reading'), label: _isLabel)
+                        : _buildFields(),
+                  ),
                 ),
               ),
             ],
@@ -347,33 +362,98 @@ class _BarcodeProductFormState extends State<BarcodeProductForm> {
   void _rebuild(String _) => setState(() {});
 }
 
+/// While Kyno reads the label: one status line, then still blocks laid out
+/// like the form that replaces them (name, pack size and unit, the per 100
+/// grid, the save button), so the fields land where the blocks were. No
+/// shimmer and no fake numbers.
 class _ReadingState extends StatelessWidget {
-  const _ReadingState({super.key});
+  const _ReadingState({super.key, required this.label});
+
+  /// The label-photo form, with its fibre and sugar row.
+  final bool label;
 
   @override
   Widget build(BuildContext context) {
+    final fill = KColor.fg.withValues(alpha: KColor.isDark ? 0.06 : 0.05);
+    Widget box(double h, {double? w, BorderRadius? r}) => Container(
+      width: w ?? double.infinity,
+      height: h,
+      decoration: BoxDecoration(color: fill, borderRadius: r ?? KRadius.sm),
+    );
+    // A field: its small label over a 48dp box, as _Field draws it.
+    Widget field() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        box(12, w: 64, r: KRadius.xs),
+        const SizedBox(height: 7),
+        box(48),
+      ],
+    );
+    Widget pair() => Row(
+      children: [
+        Expanded(child: field()),
+        const SizedBox(width: KSpacing.md),
+        Expanded(child: field()),
+      ],
+    );
+
     return Semantics(
       liveRegion: true,
       label: 'Reading the label',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: KSpacing.xl),
-        child: Column(
-          children: [
-            KSpinner(size: 28, color: KColor.ink),
-            const SizedBox(height: KSpacing.md),
-            Text('Reading the label…', style: KText.bodyMedium),
-            const SizedBox(height: 4),
-            Text(
-              "You'll check every number before it's saved.",
-              style: KText.caption,
-              textAlign: TextAlign.center,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(
+            child: Row(
+              children: [
+                KSpinner(size: 20, color: KColor.ink),
+                const SizedBox(width: KSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Reading the label…', style: KText.bodyMedium),
+                      const SizedBox(height: 2),
+                      Text("You'll check every number before it's saved.", style: KText.caption),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: KSpacing.lg),
-            const KShimmerBox(width: double.infinity, height: 52),
-            const SizedBox(height: KSpacing.md),
-            const KShimmerBox(width: double.infinity, height: 52),
-          ],
-        ),
+          ),
+          const SizedBox(height: KSpacing.lg),
+          ExcludeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                field(),
+                const SizedBox(height: KSpacing.md),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(child: field()),
+                    const SizedBox(width: KSpacing.md),
+                    box(56, w: 112, r: KRadius.pill),
+                  ],
+                ),
+                const SizedBox(height: KSpacing.lg),
+                Align(alignment: AlignmentDirectional.centerStart, child: box(16, w: 96, r: KRadius.xs)),
+                const SizedBox(height: KSpacing.sm),
+                pair(),
+                const SizedBox(height: KSpacing.md),
+                pair(),
+                if (label) ...[
+                  const SizedBox(height: KSpacing.md),
+                  pair(),
+                ],
+                const SizedBox(height: KSpacing.lg),
+                box(56, r: KRadius.pill),
+                const SizedBox(height: KSpacing.sm),
+                Center(child: box(12, w: 220, r: KRadius.xs)),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -416,19 +496,23 @@ class _UnitToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget seg(String u) {
       final selected = unit == u;
+      void pick() {
+        if (!selected) {
+          KHaptics.select();
+          onChanged(u);
+        }
+      }
+
       return Semantics(
         button: true,
         selected: selected,
         label: u == 'g' ? 'Grams' : 'Millilitres',
+        // excludeSemantics drops the InkWell's own tap: re-expose it.
+        onTap: pick,
         excludeSemantics: true,
         child: InkWell(
           borderRadius: KRadius.pill,
-          onTap: () {
-            if (!selected) {
-              KHaptics.select();
-              onChanged(u);
-            }
-          },
+          onTap: pick,
           child: AnimatedContainer(
             duration: KMotion.of(context, KMotion.quick),
             constraints: const BoxConstraints(minWidth: 52, minHeight: 48),
@@ -541,6 +625,37 @@ class _Field extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// [AnimatedSize] that steps aside when motion is off. At Duration.zero
+/// (KMotion.of under reduced motion) AnimatedSize asserts when its child
+/// changes size during layout, so the child simply takes its new size.
+class _EaseSize extends StatelessWidget {
+  const _EaseSize({
+    required this.duration,
+    this.reverseDuration,
+    this.curve = KMotion.easeOut,
+    this.alignment = Alignment.topCenter,
+    required this.child,
+  });
+
+  final Duration duration;
+  final Duration? reverseDuration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (duration == Duration.zero) return child;
+    return AnimatedSize(
+      duration: duration,
+      reverseDuration: reverseDuration,
+      curve: curve,
+      alignment: alignment,
+      child: child,
     );
   }
 }

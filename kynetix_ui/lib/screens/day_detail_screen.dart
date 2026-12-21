@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, ValueListenable;
 import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../ui/k_toast.dart';
@@ -29,17 +29,24 @@ import 'ai_coach_screen.dart';
 import 'dashboard_screen.dart';
 import '../ui/k_text_morph.dart';
 import '../ui/k_meal_mark.dart';
+import '../ui/k_rolling.dart';
+import '../widgets/k_success_check.dart';
 
 class DayDetailScreen extends StatefulWidget {
   final DateTime date;
   final HealthSyncResult? health; // passed from dashboard for engine
   final WeightContext?    weightContext; // compact weight summary for Kyno
 
+  /// Told the day the screen settles on after a swipe or an arrow tap, so
+  /// the dashboard can select it before the rings fly home.
+  final ValueChanged<DateTime>? onDayChanged;
+
   const DayDetailScreen({
     super.key,
     required this.date,
     this.health,
     this.weightContext,
+    this.onDayChanged,
   });
 
   static MealSection getSectionForTimeAndDate(DateTime now, DateTime targetDate) {
@@ -63,9 +70,16 @@ class DayDetailScreen extends StatefulWidget {
 }
 
 class _DayDetailScreenState extends State<DayDetailScreen> {
-  late DateTime _currentDate;
+  // The day on screen. Only the title, the arrows and Ask Kyno read it, so
+  // a swipe rebuilds those, not the scaffold and every page.
+  late final ValueNotifier<DateTime> _date = ValueNotifier<DateTime>(widget.date);
+  late DateTime _reported = widget.date;
   late final PageController _dayPageController;
   late final int _initialPageIndex;
+
+  // The bar's surface and hairline: 0 while the day's list is at its top,
+  // 1 once it has scrolled 24 px under the bar (the dashboard's top bar).
+  final ValueNotifier<double> _barShade = ValueNotifier<double>(0);
 
   static final DateTime _todayMidnight = () {
     final now = DateTime.now();
@@ -94,7 +108,6 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _currentDate = widget.date;
     _initialPageIndex = _dateToPageIndex(widget.date);
     _dayPageController = PageController(initialPage: _initialPageIndex);
   }
@@ -102,36 +115,30 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
   @override
   void dispose() {
     _dayPageController.dispose();
+    _date.dispose();
+    _barShade.dispose();
     super.dispose();
   }
 
-  String get _dateLabel {
-    final d = _currentDate;
+  static String _dateLabel(DateTime d) {
     final wd = _weekdays[d.weekday - 1];
     return '$wd, ${d.day} ${_months[d.month - 1]} ${d.year}';
   }
 
   /// Secondary header line: how far this day is from today.
-  String get _relativeLabel {
+  static String _relativeLabel(DateTime day) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final d = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
+    final d = DateTime(day.year, day.month, day.day);
     final diff = d.difference(today).inDays;
     if (diff == -1) return 'Yesterday';
     if (diff == 1) return 'Tomorrow';
     return diff < 0 ? '${-diff} days ago' : 'In $diff days';
   }
 
-  bool get _isToday {
+  static bool _isToday(DateTime d) {
     final now = DateTime.now();
-    return _currentDate.year == now.year &&
-        _currentDate.month == now.month &&
-        _currentDate.day == now.day;
-  }
-
-  String get _dateKey {
-    final d = _currentDate;
-    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    return d.year == now.year && d.month == now.month && d.day == now.day;
   }
 
   /// Animated page step that collapses to a jump under reduced motion
@@ -157,84 +164,108 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
   }
 
   void _navigateToNextDay() {
-    if (_isToday) return;
+    if (_isToday(_date.value)) return;
     _stepPage(1);
+  }
+
+  /// Ask Kyno about the day on screen. The target is read here, on the tap,
+  /// rather than on every build.
+  void _openKyno() {
+    final day = _date.value;
+    final profile = currentUserProfile;
+    final target = profile != null
+        ? NutritionTargetEngine().effectiveTargetForDate(day, profile: profile, health: widget.health)
+        : null;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AiCoachScreen(
+          dateKey:                dateKey(day),
+          isGymDay:               target?.isTrainingDay,
+          workoutType:            target?.isTrainingDay == true ? target?.label : null,
+          targetCaloriesOverride: target?.calories,
+          weightContext:          widget.weightContext,
+        ),
+      ),
+    );
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.metrics.axis == Axis.vertical) {
+      final v = (n.metrics.pixels / 24).clamp(0.0, 1.0);
+      // Two decimals is finer than the eye can tell and keeps sub-pixel
+      // scroll jitter from repainting the bar.
+      _barShade.value = (v * 100).roundToDouble() / 100;
+    } else if (n is ScrollEndNotification && n.depth == 0) {
+      // Settled on a day (a swipe or an arrow): tell the dashboard, so its
+      // selected day and the rings' Hero tag match before the pop.
+      final day = _date.value;
+      if (!DateUtils.isSameDay(day, _reported)) {
+        _reported = day;
+        widget.onDayChanged?.call(day);
+      }
+    }
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final profile = currentUserProfile;
-
-    final target = profile != null
-        ? NutritionTargetEngine().effectiveTargetForDate(
-            _currentDate,
-            profile: profile,
-            health: widget.health,
-          )
-        : null;
-
     return KPage(
       tone: KTone.fuel,
       intensity: 0.85,
-      floatingActionButton: KAskKyno(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => AiCoachScreen(
-              dateKey:                _dateKey,
-              isGymDay:               target?.isTrainingDay,
-              workoutType:            target?.isTrainingDay == true ? target?.label : null,
-              targetCaloriesOverride: target?.calories,
-              weightContext:          widget.weightContext,
-            ),
-          ),
-        ),
-      ),
+      floatingActionButton: KAskKyno(onTap: _openKyno),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        flexibleSpace: _BarShade(shade: _barShade),
         leading: IconButton(
           icon: Icon(KIcons.back, color: KColor.textPrimary),
           tooltip: 'Back',
           onPressed: () => Navigator.of(context).pop(),
         ),
         titleSpacing: 0,
-        title: AnimatedSwitcher(
-          duration: KMotion.of(context, KMotion.quick),
-          switchInCurve: KMotion.decelerate,
-          switchOutCurve: KMotion.accelerate,
-          layoutBuilder: (current, previous) => Stack(
-            alignment: AlignmentDirectional.centerStart,
-            children: [...previous, ?current],
-          ),
-          // Cross-fades only between today and a past day (one line or two);
-          // from one past day to the next the letters morph in place.
-          child: Semantics(
-            key: ValueKey(_isToday),
-            header: true,
-            liveRegion: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                KTextMorph(
-                  _isToday ? 'Today' : _dateLabel,
-                  order: _dateToPageIndex(_currentDate),
-                  style: KText.h2.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                ),
-                if (!_isToday)
-                  KTextMorph(
-                    _relativeLabel,
-                    order: _dateToPageIndex(_currentDate),
-                    style: KText.caption.copyWith(
-                      color: KColor.textMuted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+        title: ValueListenableBuilder<DateTime>(
+          valueListenable: _date,
+          builder: (context, day, _) {
+            final today = _isToday(day);
+            return AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.quick),
+              switchInCurve: KMotion.decelerate,
+              switchOutCurve: KMotion.accelerate,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: AlignmentDirectional.centerStart,
+                children: [...previous, ?current],
+              ),
+              // Cross-fades only between today and a past day (one line or
+              // two); from one past day to the next the letters morph in place.
+              child: Semantics(
+                key: ValueKey(today),
+                header: true,
+                liveRegion: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    KTextMorph(
+                      today ? 'Today' : _dateLabel(day),
+                      order: _dateToPageIndex(day),
+                      style: KText.h2.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                     ),
-                  ),
-              ],
-            ),
-          ),
+                    if (!today)
+                      KTextMorph(
+                        _relativeLabel(day),
+                        order: _dateToPageIndex(day),
+                        style: KText.caption.copyWith(
+                          color: KColor.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
         actions: [
           // A balanced pair: "next" stays in place on today, just disabled,
@@ -245,36 +276,77 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
             tooltip: 'Previous day',
             onPressed: _navigateToPrevDay,
           ),
-          IconButton(
-            icon: const Icon(KIcons.next),
-            color: KColor.textPrimary,
-            disabledColor: KColor.textDisabled,
-            tooltip: _isToday ? 'Next day (you\'re on today)' : 'Next day',
-            onPressed: _isToday ? null : _navigateToNextDay,
+          ValueListenableBuilder<DateTime>(
+            valueListenable: _date,
+            builder: (context, day, _) {
+              final today = _isToday(day);
+              return IconButton(
+                icon: const Icon(KIcons.next),
+                color: KColor.textPrimary,
+                disabledColor: KColor.textDisabled,
+                tooltip: today ? 'Next day (you\'re on today)' : 'Next day',
+                onPressed: today ? null : _navigateToNextDay,
+              );
+            },
           ),
           const SizedBox(width: KSpacing.xs),
         ],
       ),
-      body: PageView.builder(
-        controller: _dayPageController,
-        itemCount: _todayPageIndex + 1,
-        onPageChanged: (index) {
-          kHapticSelect();
-          setState(() {
-            _currentDate = _pageIndexToDate(index);
-          });
-        },
-        itemBuilder: (context, index) {
-          final date = _pageIndexToDate(index);
-          return _DayDetailContent(
-            date: date,
-            health: widget.health,
-            weightContext: widget.weightContext,
-            // One orchestrated entrance — only for the day the screen opened on.
-            entrance: index == _initialPageIndex,
-          );
-        },
+      body: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: PageView.builder(
+          controller: _dayPageController,
+          itemCount: _todayPageIndex + 1,
+          onPageChanged: (index) {
+            kHapticSelect();
+            _date.value = _pageIndexToDate(index);
+            // The new day's list starts at its top.
+            _barShade.value = 0;
+          },
+          itemBuilder: (context, index) {
+            final date = _pageIndexToDate(index);
+            return _DayDetailContent(
+              date: date,
+              health: widget.health,
+              weightContext: widget.weightContext,
+            );
+          },
+        ),
       ),
+    );
+  }
+}
+
+/// The day screen's bar background: the surface, a hairline and a soft
+/// shade under its edge fade in as the day's list scrolls beneath it, so
+/// content slides under a shelf instead of being cut at an invisible line.
+/// Alphas scale directly (no Opacity layer) as the list scrolls.
+class _BarShade extends StatelessWidget {
+  const _BarShade({required this.shade});
+  final ValueListenable<double> shade;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: shade,
+      builder: (context, v, _) {
+        if (v <= 0) return const SizedBox.expand();
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: KColor.surface.withValues(alpha: v),
+            border: Border(bottom: BorderSide(color: KColor.hairline.withValues(alpha: KColor.hairline.a * v), width: 0.5)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: (KColor.isDark ? 0.55 : 0.07) * v),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+                spreadRadius: -6,
+              ),
+            ],
+          ),
+          child: const SizedBox.expand(),
+        );
+      },
     );
   }
 }
@@ -285,13 +357,11 @@ class _DayDetailContent extends StatefulWidget {
   final DateTime date;
   final HealthSyncResult? health;
   final WeightContext? weightContext;
-  final bool entrance;
 
   const _DayDetailContent({
     required this.date,
     this.health,
     this.weightContext,
-    this.entrance = false,
   });
 
   @override
@@ -301,17 +371,71 @@ class _DayDetailContent extends StatefulWidget {
 class _DayDetailContentState extends State<_DayDetailContent> {
   late DayLog _log;
 
+  // What the page shows about the day, worked out when the log changes, not
+  // on every build: the target, the verdict, Kyno's notes and fiber.
+  DayTarget? _target;
+  DayOutcomeResult? _dayStatus;
+  List<CoachInsight> _insights = const [];
+  double _targetFiber = 30.0;
+  bool _builtOnce = false;
+
+  /// The meal whose details are open in place; one at a time.
+  MealEntry? _openEntry;
+
+  void _toggleEntry(MealEntry e) =>
+      setState(() => _openEntry = identical(_openEntry, e) ? null : e);
+
+  void _derive() {
+    final target = NutritionTargetEngine().effectiveTargetForDate(
+      widget.date,
+      health: widget.health,
+    );
+    _target = target;
+    _dayStatus = DayStatusEngine.classify(_log, target);
+    _targetFiber = (14.0 * target.calories / 1000).clamp(20.0, 60.0);
+    // Coach notes look ahead ("aim for 104 g today", "per meal from here"),
+    // so they belong to today only; a finished day has nothing left to plan.
+    final isToday = dateKey(widget.date) == dateKey(DateTime.now());
+    _insights = isToday
+        ? CoachService.instance.insightsForDay(
+            _log,
+            target,
+            profile: currentUserProfile,
+            todayWorkout: WorkoutService.instance.sessionFor(widget.date),
+          )
+        : const <CoachInsight>[];
+  }
+
   @override
   void initState() {
     super.initState();
     _log = logFor(widget.date);
+    _derive();
+    // Meals, targets and the training pick change elsewhere too (the editor,
+    // an Undo on a toast, the target refresh below).
+    PersistenceService.dayLogNotifier.addListener(_onLogsChanged);
+  }
+
+  @override
+  void dispose() {
+    PersistenceService.dayLogNotifier.removeListener(_onLogsChanged);
+    super.dispose();
+  }
+
+  void _onLogsChanged() {
+    if (!mounted) return;
+    setState(() {
+      _log = logFor(widget.date);
+      _derive();
+    });
   }
 
   @override
   void didUpdateWidget(covariant _DayDetailContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.date != widget.date) {
+    if (oldWidget.date != widget.date || oldWidget.health != widget.health) {
       _log = logFor(widget.date);
+      _derive();
     }
   }
 
@@ -333,6 +457,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     if (!mounted) return;
     setState(() {
       _log = logFor(widget.date);
+      _derive();
     });
   }
 
@@ -440,10 +565,9 @@ class _DayDetailContentState extends State<_DayDetailContent> {
           builder: (_) => AddMealScreen(section: section, date: widget.date),
         ),
       );
-      if (entry != null) {
-        _refresh();
-        if (entry is MealEntry) _showLoggedFeedback(section);
-      }
+      // The editor already said "Logged" on its button and fired the
+      // commit haptic; the rings and the list tick up here.
+      if (entry != null) _refresh();
     } else if (option == 'photo') {
       if (!mounted) return;
       await openMealPhotoFlow(
@@ -461,22 +585,6 @@ class _DayDetailContentState extends State<_DayDetailContent> {
       );
       if (outcome?.entry != null) _refresh();
     }
-  }
-
-  /// Success acknowledgement after a meal comes back from the composer: the
-  /// summary ring and kcal count tick up to the new total (KRing / _CountUp
-  /// animate from their current value), one success haptic lands on the same
-  /// frame, and a short banner repeats the button's verb.
-  void _showLoggedFeedback(MealSection section) {
-    if (!mounted) return;
-    KHaptics.success();
-    final accessible = MediaQuery.accessibleNavigationOf(context);
-    showKToast(
-      context,
-      'Meal logged to ${section.displayName}.',
-      kind: KToastKind.success,
-      duration: Duration(seconds: accessible ? 8 : 2),
-    );
   }
 
   MealSection get _currentSection {
@@ -522,7 +630,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     if (kDebugMode) debugPrint('[QuickAddTap] ⏱️ Meal visible in list: T+${tVisible.toStringAsFixed(2)} ms');
 
     if (!mounted) return;
-    kHapticMedium();
+    // The tap already fired the commit haptic (one per commit).
     showKToast(
       context,
       '$name logged.',
@@ -554,7 +662,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
   }
 
   Future<void> _editDailyTarget() async {
-    final t = _dayTarget;
+    final t = _target;
     if (t == null) return;
     final currentOverride = _log.gymDay?.targetCaloriesOverride;
 
@@ -694,57 +802,27 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     );
   }
 
-  DayTarget? get _dayTarget =>
-      NutritionTargetEngine().effectiveTargetForDate(
-        widget.date,
-        health: widget.health,
-      );
-
-  double get _targetFiber {
-    final target = _dayTarget;
-    if (target == null) return 30.0;
-    return (14.0 * target.calories / 1000).clamp(20.0, 60.0);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final target = _dayTarget;
-    final dayStatus = target != null
-        ? DayStatusEngine.classify(_log, target)
-        : null;
-
-    final profile = currentUserProfile;
-    final todayWorkout = WorkoutService.instance.sessionFor(widget.date);
-    // Coach notes look ahead ("aim for 104 g today", "per meal from here"),
-    // so they belong to today only; a finished day has nothing left to plan.
-    final isToday = dateKey(widget.date) == dateKey(DateTime.now());
-    final insights = target != null && isToday
-        ? CoachService.instance.insightsForDay(
-            _log,
-            target,
-            profile: profile,
-            todayWorkout: todayWorkout,
-          )
-        : const <CoachInsight>[];
+    final target = _target;
+    final dayStatus = _dayStatus;
+    final insights = _insights;
+    // A meal added while the page is up fades its row in; the rows there
+    // when the page first builds just appear.
+    final fadeNew = _builtOnce;
+    _builtOnce = true;
 
     // Keyed blocks so conditional sections never steal another block's state.
-    var revealIndex = 0;
-    Widget block(String key, Widget child, {bool reveal = true}) {
-      // Only the first few blocks take part in the entrance; the rest are
-      // below the fold and should simply be there.
-      final i = revealIndex++;
-      if (!widget.entrance || i > 6 || !reveal) {
-        return KeyedSubtree(key: ValueKey(key), child: child);
-      }
-      return KReveal(key: ValueKey(key), index: i, child: child);
-    }
+    // No entrance of their own: the route's slide is the screen's one
+    // entrance, and the rings arrive by Hero.
+    Widget block(String key, Widget child) => KeyedSubtree(key: ValueKey(key), child: child);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.sm, KSpacing.p, 112),
       children: [
         // The rings arrive by Hero from the dashboard on the day the screen
-        // opened on: already drawn, and not faded (a fading target would
-        // flicker when the flight lands).
+        // opened on, already drawn. A day reached by swiping slides in with
+        // its rings drawn too: the swipe is the motion.
         block(
           'summary',
           _DaySummaryBanner(
@@ -753,9 +831,8 @@ class _DayDetailContentState extends State<_DayDetailContent> {
             dayStatus: dayStatus,
             onEditTarget: _editDailyTarget,
             heroTag: FuelLabel.heroTagFor(widget.date),
-            sweepIn: !widget.entrance,
+            sweepIn: false,
           ),
-          reveal: false,
         ),
         // ── Coach insights ───────────────────────────────────────
         if (insights.isNotEmpty)
@@ -789,6 +866,9 @@ class _DayDetailContentState extends State<_DayDetailContent> {
               onAdd: () => _openAddMeal(section),
               onEdit: _openEditMeal,
               onDelete: (entry) => _handleDeleteWithUndo(section, entry),
+              fadeNew: fadeNew,
+              openEntry: _openEntry,
+              onToggle: _toggleEntry,
             ),
           ),
         ),
@@ -940,6 +1020,8 @@ class _GymCard extends StatelessWidget {
                 ],
                 value: didGym,
                 dense: true,
+                // Dense defaults to 44 dp; every target here is 48.
+                height: 48,
                 segmentWidth: 56,
                 onChanged: (yes) {
                   if (!yes && fromSession) {
@@ -953,10 +1035,8 @@ class _GymCard extends StatelessWidget {
           ),
 
           // Workout type chips (only shown when gym = yes)
-          AnimatedSize(
-            duration: KMotion.of(context, KMotion.standard),
-            curve: KMotion.emphasizedCurve,
-            alignment: Alignment.topCenter,
+          EaseSize(
+            count: didGym ? 1 : 0,
             child: !didGym
                 ? const SizedBox(width: double.infinity)
                 : Builder(
@@ -1195,12 +1275,22 @@ class _MealSectionCard extends StatelessWidget {
   final ValueChanged<MealEntry>? onEdit;
   final ValueChanged<MealEntry> onDelete;
 
+  /// Fade a newly logged row in (the page was already showing).
+  final bool fadeNew;
+
+  /// The meal whose details are open on this day, if any.
+  final MealEntry? openEntry;
+  final ValueChanged<MealEntry> onToggle;
+
   const _MealSectionCard({
     required this.section,
     required this.log,
     required this.onAdd,
     this.onEdit,
     required this.onDelete,
+    this.fadeNew = false,
+    this.openEntry,
+    required this.onToggle,
   });
 
   @override
@@ -1240,17 +1330,21 @@ class _MealSectionCard extends StatelessWidget {
                 Semantics(
                   label: '$kcal kilocalories, $pro grams protein',
                   child: ExcludeSemantics(
-                    child: Text.rich(
-                      TextSpan(children: [
-                        TextSpan(
-                          text: thousands(kcal),
+                    // Rolls to the new total when a meal joins or leaves.
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        KRollingNumber.int(
+                          kcal,
                           style: KText.numSmall.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
                         ),
-                        TextSpan(
-                          text: ' kcal',
+                        Text(
+                          ' kcal',
                           style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
                         ),
-                      ]),
+                      ],
                     ),
                   ),
                 ),
@@ -1263,23 +1357,35 @@ class _MealSectionCard extends StatelessWidget {
             ],
           ),
         ),
-        if (hasEntries)
-          Padding(
-            padding: const EdgeInsets.only(left: 28, bottom: KSpacing.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < entries.length; i++) ...[
-                  if (i > 0) const KHairline(),
-                  _EntryTile(
-                    entry: entries[i],
-                    onTap: onEdit != null ? () => onEdit!(entries[i]) : null,
-                    onDelete: () => onDelete(entries[i]),
+        // The rows ease the section open as a meal is logged (the rings
+        // above animate meanwhile) and close fast when one is removed.
+        EaseSize(
+          count: entries.length,
+          child: !hasEntries
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(left: 28, bottom: KSpacing.sm),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < entries.length; i++) ...[
+                        if (i > 0) const KHairline(),
+                        RowFadeIn(
+                          key: ObjectKey(entries[i]),
+                          play: fadeNew,
+                          child: _EntryTile(
+                            entry: entries[i],
+                            onTap: onEdit != null ? () => onEdit!(entries[i]) : null,
+                            onDelete: () => onDelete(entries[i]),
+                            expanded: identical(openEntry, entries[i]),
+                            onToggle: () => onToggle(entries[i]),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
-              ],
-            ),
-          ),
+                ),
+        ),
       ],
     );
   }
@@ -1293,11 +1399,9 @@ class _AddIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Opens the add sheet: navigation, so no haptic.
     return Pressable(
-      onTap: () {
-        KHaptics.select();
-        onTap();
-      },
+      onTap: onTap,
       semanticLabel: semanticLabel,
       borderRadius: KRadius.pill,
       scale: 0.9,
@@ -1345,12 +1449,22 @@ class _SectionHead extends StatelessWidget {
 
 // ─── Entry tile ───────────────────────────────────────────────────────────────
 
+/// A logged meal. Tapping it opens its details in place (quality, macros,
+/// what to check, Edit); one meal is open at a time per day.
 class _EntryTile extends StatelessWidget {
   final MealEntry entry;
   final VoidCallback? onTap;
   final VoidCallback onDelete;
+  final bool expanded;
+  final VoidCallback onToggle;
 
-  const _EntryTile({required this.entry, this.onTap, required this.onDelete});
+  const _EntryTile({
+    required this.entry,
+    this.onTap,
+    required this.onDelete,
+    required this.expanded,
+    required this.onToggle,
+  });
 
   static Color _qualityColor(int score) => score >= 80
       ? KColor.success
@@ -1369,7 +1483,14 @@ class _EntryTile extends StatelessWidget {
     return Dismissible(
       key: ObjectKey(entry),
       direction: DismissDirection.endToStart,
-      onDismissed: (_) => onDelete(),
+      // Through KMotion, so reduced motion settles at once.
+      movementDuration: KMotion.of(context, KMotion.quick),
+      resizeDuration: KMotion.of(context, KMotion.quick),
+      onDismissed: (_) {
+        // The swipe is the commit: one haptic, then the row is gone with Undo.
+        KHaptics.commit();
+        onDelete();
+      },
       background: Container(
         alignment: AlignmentDirectional.centerEnd,
         padding: const EdgeInsetsDirectional.only(end: 20),
@@ -1386,267 +1507,239 @@ class _EntryTile extends StatelessWidget {
           ],
         ),
       ),
-      child: Pressable(
-        onTap: () => _showMealDetailSheet(context, entry, onTap),
-        scale: 0.985,
-        borderRadius: BorderRadius.zero,
-        semanticLabel: '${entry.finalSavedInput}, $kcal, $prot protein, logged at $time. Open details',
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 12, 0, 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      entry.finalSavedInput,
-                      style: KText.bodyMedium.copyWith(
-                        fontSize: 15,
-                        color: KColor.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    KDotStats([
-                      KDotStat('$kcalN', 'kcal', color: KColor.ember),
-                      KDotStat('$protN', 'g protein', color: KColor.protein),
-                      if (calMid >= 50 && entry.result.mealQualityScore != null)
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Pressable(
+            onTap: onToggle,
+            scale: 0.985,
+            borderRadius: BorderRadius.zero,
+            semanticLabel: '${entry.finalSavedInput}, $kcal, $prot protein, logged at $time. '
+                '${expanded ? 'Hide details' : 'Show details'}',
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 12, 0, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          'Quality ${entry.result.mealQualityScore}',
-                          style: KText.caption.copyWith(
-                            fontSize: 13,
-                            color: _qualityColor(entry.result.mealQualityScore!),
+                          entry.finalSavedInput,
+                          style: KText.bodyMedium.copyWith(
+                            fontSize: 15,
+                            color: KColor.textPrimary,
                             fontWeight: FontWeight.w600,
+                            height: 1.35,
                           ),
                         ),
-                    ]),
-                  ],
-                ),
-              ),
-              const SizedBox(width: KSpacing.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    time,
-                    style: KText.numSmall.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: KColor.textMuted,
+                        const SizedBox(height: 4),
+                        KDotStats([
+                          KDotStat('$kcalN', 'kcal', color: KColor.ember),
+                          KDotStat('$protN', 'g protein', color: KColor.protein),
+                          if (calMid >= 50 && entry.result.mealQualityScore != null)
+                            Text(
+                              'Quality ${entry.result.mealQualityScore}',
+                              style: KText.caption.copyWith(
+                                fontSize: 13,
+                                color: _qualityColor(entry.result.mealQualityScore!),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ]),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  KIcon(KIcons.next, size: 18, color: KColor.textDisabled),
+                  const SizedBox(width: KSpacing.sm),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        time,
+                        style: KText.numSmall.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: KColor.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      // Points down while the details are open.
+                      AnimatedRotation(
+                        turns: expanded ? 0.25 : 0,
+                        duration: KMotion.of(context, KMotion.quick),
+                        curve: KMotion.easeOut,
+                        child: KIcon(KIcons.next, size: 18, color: KColor.textDisabled),
+                      ),
+                    ],
+                  ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
+          // Details open in place: the row eases taller (standard) and they fade
+          // in at quick; under reduced motion they are simply there.
+          EaseSize(
+            count: expanded ? 1 : 0,
+            child: !expanded
+                ? const SizedBox(width: double.infinity)
+                : RowFadeIn(
+                    key: const ValueKey('details'),
+                    play: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: KSpacing.lg),
+                      child: _MealDetails(entry: entry, onEdit: onTap),
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }
 }
 
-void _showMealDetailSheet(BuildContext context, MealEntry entry, VoidCallback? onEditClick) {
-  final carbs = entry.result.carbohydrates;
-  final fat = entry.result.fat;
-  final fiber = entry.result.fiber;
-  final sugar = entry.result.sugar;
-  final satFat = entry.result.saturatedFat;
-  final sodium = entry.result.sodium;
-  // Same rule as the row: water, black coffee or a diet soda has no meal
-  // quality to judge, so under 50 kcal there is no score ring.
-  final score = entry.result.calories.mid >= 50 ? entry.result.mealQualityScore : null;
-  final userWarnings = entry.result.userFacingWarnings;
+/// What a meal is made of, shown in place under its row: the quality score
+/// and the one thing to try next time, every macro, anything worth checking,
+/// and Edit.
+class _MealDetails extends StatelessWidget {
+  const _MealDetails({required this.entry, this.onEdit});
+  final MealEntry entry;
+  final VoidCallback? onEdit;
 
-  showKSheet<void>(
-    context: context,
-    builder: (ctx) {
-      final scoreColor = score == null
-          ? KColor.textMuted
-          : (score >= 80
-              ? KColor.success
-              : (score >= 60 ? KColor.textSecondary : KColor.ember));
-      return SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(KSpacing.p, 0, KSpacing.p, KSpacing.xxl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const KDragHandle(),
-                const SizedBox(height: KSpacing.md),
-                Row(
+  @override
+  Widget build(BuildContext context) {
+    final carbs = entry.result.carbohydrates;
+    final fat = entry.result.fat;
+    final fiber = entry.result.fiber;
+    final sugar = entry.result.sugar;
+    final satFat = entry.result.saturatedFat;
+    final sodium = entry.result.sodium;
+    // Same rule as the row: water, black coffee or a diet soda has no meal
+    // quality to judge, so under 50 kcal there is no score ring.
+    final score = entry.result.calories.mid >= 50 ? entry.result.mealQualityScore : null;
+    final userWarnings = entry.result.userFacingWarnings;
+    final scoreColor = score == null
+        ? KColor.textMuted
+        : (score >= 80
+            ? KColor.success
+            : (score >= 60 ? KColor.textSecondary : KColor.ember));
+    final locked = entry.result.macrosLockedByUser;
+    final cards = <Widget>[
+      _buildGridMacroCell('Calories', _macroLabel(entry.result.calories.min, entry.result.calories.max, 'kcal'), KColor.ember, locked: locked),
+      _buildGridMacroCell('Protein',  _macroLabel(entry.result.protein.min,  entry.result.protein.max,  'g'),    KColor.protein, locked: locked),
+      // When macros are locked always show carbs/fat/fiber, even if 0.
+      if (locked || (carbs != null && (carbs.max > 0 || carbs.min > 0)))
+        _buildGridMacroCell('Carbs', _macroLabel(carbs?.min ?? 0, carbs?.max ?? 0, 'g'), KColor.carbs, locked: locked),
+      if (locked || (fat != null && (fat.max > 0 || fat.min > 0)))
+        _buildGridMacroCell('Fat', _macroLabel(fat?.min ?? 0, fat?.max ?? 0, 'g'), KColor.fat, locked: locked),
+      if (locked || (fiber != null && (fiber.max > 0 || fiber.min > 0)))
+        _buildGridMacroCell('Fiber', _macroLabel(fiber?.min ?? 0, fiber?.max ?? 0, 'g'), KColor.fiber, locked: locked),
+      if (sugar != null && (sugar.max > 0 || sugar.min > 0))
+        _buildGridMacroCell('Sugar', _macroLabel(sugar.min, sugar.max, 'g'), KColor.carbs),
+      if (satFat != null && (satFat.max > 0 || satFat.min > 0))
+        _buildGridMacroCell('Sat. fat', _macroLabel(satFat.min, satFat.max, 'g'), KColor.fat),
+      if (sodium != null && (sodium.max > 0 || sodium.min > 0))
+        _buildGridMacroCell('Sodium', _macroLabel(sodium.min, sodium.max, 'mg'), KColor.textSecondary),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (score != null) ...[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              RepaintBoundary(
+                child: KRing(
+                  progress: (score / 100).clamp(0.0, 1.0),
+                  colors: [scoreColor.withValues(alpha: 0.7), scoreColor],
+                  size: 44,
+                  stroke: 4,
+                  semanticsLabel: 'Meal quality',
+                  child: Text(
+                    '$score',
+                    style: KText.numSmall.copyWith(fontSize: 14, fontWeight: FontWeight.w800, color: scoreColor),
+                  ),
+                ),
+              ),
+              const SizedBox(width: KSpacing.md),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(entry.finalSavedInput, style: KText.h2),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Logged at ${entry.addedAt.hour.toString().padLeft(2, '0')}:${entry.addedAt.minute.toString().padLeft(2, '0')} · ${entry.section.displayName}',
-                            style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
-                          ),
-                        ],
+                    Text('Meal quality', style: KText.h3.copyWith(fontSize: 14)),
+                    if (entry.result.mealQualityExplanation != null &&
+                        entry.result.mealQualityExplanation!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        entry.result.mealQualityExplanation!,
+                        style: KText.caption.copyWith(fontSize: 13, height: 1.45),
                       ),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.close_rounded, color: KColor.textSecondary, size: 20),
-                      tooltip: 'Close',
-                      onPressed: () => Navigator.pop(ctx),
-                      style: IconButton.styleFrom(backgroundColor: KColor.cardHigh),
-                    ),
+                    ],
+                    // The one specific thing to try next time (fried, sweet,
+                    // salt, protein or veg). A 90+ plate needs none.
+                    if (score < 90 &&
+                        entry.result.mealQualityImprovement != null &&
+                        entry.result.mealQualityImprovement!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        entry.result.mealQualityImprovement!,
+                        style: KText.caption.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: KSpacing.xl),
-                if (score != null) ...[
-                  KReveal(
-                    child: KCard(
-                      boxShadow: const [],
-                      child: Row(
-                        children: [
-                          RepaintBoundary(
-                            child: KRing(
-                              progress: (score / 100).clamp(0.0, 1.0),
-                              colors: [scoreColor.withValues(alpha: 0.7), scoreColor],
-                              size: 52,
-                              stroke: 5,
-                              semanticsLabel: 'Meal quality',
-                              child: Text(
-                                '$score',
-                                style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w800, color: scoreColor),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: KSpacing.lg),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Meal quality', style: KText.h3),
-                                if (entry.result.mealQualityExplanation != null &&
-                                    entry.result.mealQualityExplanation!.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    entry.result.mealQualityExplanation!,
-                                    style: KText.caption.copyWith(fontSize: 13, height: 1.45),
-                                  ),
-                                ],
-                                // The one specific thing to try next time (fried,
-                                // sweet, salt, protein or veg). A 90+ plate needs none.
-                                if (score < 90 &&
-                                    entry.result.mealQualityImprovement != null &&
-                                    entry.result.mealQualityImprovement!.isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    entry.result.mealQualityImprovement!,
-                                    style: KText.caption.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: KSpacing.xl),
-                ],
-                Text('Macros', style: KText.h3.copyWith(color: KColor.textSecondary, fontSize: 14)),
-                const SizedBox(height: 10),
-                Builder(builder: (c) {
-                  final locked = entry.result.macrosLockedByUser;
-                  final cards = <Widget>[
-                    _buildGridMacroCell('Calories', _macroLabel(entry.result.calories.min, entry.result.calories.max, 'kcal'), KColor.ember, locked: locked),
-                    _buildGridMacroCell('Protein',  _macroLabel(entry.result.protein.min,  entry.result.protein.max,  'g'),    KColor.protein, locked: locked),
-                    // When macros are locked always show carbs/fat/fiber, even if 0.
-                    if (locked || (carbs != null && (carbs.max > 0 || carbs.min > 0)))
-                      _buildGridMacroCell('Carbs', _macroLabel(carbs?.min ?? 0, carbs?.max ?? 0, 'g'), KColor.carbs, locked: locked),
-                    if (locked || (fat != null && (fat.max > 0 || fat.min > 0)))
-                      _buildGridMacroCell('Fat', _macroLabel(fat?.min ?? 0, fat?.max ?? 0, 'g'), KColor.fat, locked: locked),
-                    if (locked || (fiber != null && (fiber.max > 0 || fiber.min > 0)))
-                      _buildGridMacroCell('Fiber', _macroLabel(fiber?.min ?? 0, fiber?.max ?? 0, 'g'), KColor.fiber, locked: locked),
-                    if (sugar != null && (sugar.max > 0 || sugar.min > 0))
-                      _buildGridMacroCell('Sugar', _macroLabel(sugar.min, sugar.max, 'g'), KColor.carbs),
-                    if (satFat != null && (satFat.max > 0 || satFat.min > 0))
-                      _buildGridMacroCell('Sat. fat', _macroLabel(satFat.min, satFat.max, 'g'), KColor.fat),
-                    if (sodium != null && (sodium.max > 0 || sodium.min > 0))
-                      _buildGridMacroCell('Sodium', _macroLabel(sodium.min, sodium.max, 'mg'), KColor.textSecondary),
-                  ];
-
-                  // Two-column flow with intrinsic heights, so large text
-                  // grows the cells instead of overflowing a fixed ratio.
-                  return LayoutBuilder(
-                    builder: (context, box) {
-                      final cellW = (box.maxWidth - 10) / 2;
-                      return Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          for (var i = 0; i < cards.length; i++)
-                            SizedBox(
-                              width: cellW,
-                              child: i < 8 ? KReveal(index: i, rise: 10, child: cards[i]) : cards[i],
-                            ),
-                        ],
-                      );
-                    },
-                  );
-                }),
-                if (userWarnings.isNotEmpty) ...[
-                  const SizedBox(height: KSpacing.xl),
-                  Text('Worth checking', style: KText.h3.copyWith(color: KColor.textSecondary, fontSize: 14)),
-                  const SizedBox(height: KSpacing.sm),
-                  ...userWarnings.map((w) => Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.only(top: 2.0),
-                          child: Icon(Icons.info_outline_rounded,
-                              color: KColor.warning, size: 13),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            w,
-                            style: KText.caption.copyWith(
-                              fontSize: 13,
-                              color: KColor.textSecondary,
-                              height: 1.45,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )),
-                ],
-                if (onEditClick != null) ...[
-                  const SizedBox(height: KSpacing.xxl),
-                  KButton(
-                    label: 'Edit this meal',
-                    icon: Icons.edit_rounded,
-                    width: double.infinity,
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      onEditClick();
-                    },
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
           ),
+          const SizedBox(height: KSpacing.lg),
+        ],
+        // Two-column flow with intrinsic heights, so large text grows the
+        // cells instead of overflowing a fixed ratio.
+        LayoutBuilder(
+          builder: (context, box) {
+            final cellW = (box.maxWidth - 10) / 2;
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final card in cards) SizedBox(width: cellW, child: card),
+              ],
+            );
+          },
         ),
-      );
-    },
-  );
+        if (userWarnings.isNotEmpty) ...[
+          const SizedBox(height: KSpacing.lg),
+          Text('Worth checking', style: KText.h3.copyWith(color: KColor.textSecondary, fontSize: 14)),
+          const SizedBox(height: KSpacing.sm),
+          for (final w in userWarnings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2.0),
+                    child: Icon(Icons.info_outline_rounded, color: KColor.warning, size: 13),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      w,
+                      style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+        if (onEdit != null) ...[
+          const SizedBox(height: KSpacing.sm),
+          KTextAction('Edit this meal', icon: Icons.edit_rounded, onTap: onEdit!),
+        ],
+      ],
+    );
+  }
 }
 
 Widget _buildGridMacroCell(String name, String value, Color color, {bool locked = false}) {
@@ -1835,12 +1928,24 @@ class _QuickAddCard extends StatefulWidget {
 
 class _QuickAddCardState extends State<_QuickAddCard> {
   Map<String, NutritionResult> _resolvedResults = {};
+
+  /// The item being logged: its row takes no second tap until it lands.
   String? _loadingItemId;
+
+  /// The item just logged: its "+" turns into a drawn check for ~700 ms.
+  String? _doneItemId;
+  Timer? _doneTimer;
 
   @override
   void initState() {
     super.initState();
     _resolveItems();
+  }
+
+  @override
+  void dispose() {
+    _doneTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _resolveItems() async {
@@ -1877,12 +1982,17 @@ class _QuickAddCardState extends State<_QuickAddCard> {
     final t0 = sw.elapsedMicroseconds / 1000.0;
     if (kDebugMode) debugPrint('[QuickAddTap] ⏱️ Tap received: T+${t0.toStringAsFixed(2)} ms (Item: "${item.name}")');
 
-    setState(() => _loadingItemId = item.id);
+    // The insert takes a frame, so no spinner: the "+" becomes a check at
+    // once (the optimistic answer) and turns back after ~700 ms.
+    setState(() {
+      _loadingItemId = item.id;
+      _doneItemId = item.id;
+    });
     KHaptics.commit();
-
-    await WidgetsBinding.instance.endOfFrame;
-    final t1 = sw.elapsedMicroseconds / 1000.0;
-    if (kDebugMode) debugPrint('[QuickAddTap] ⏱️ Loading state displayed: T+${t1.toStringAsFixed(2)} ms');
+    _doneTimer?.cancel();
+    _doneTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _doneItemId = null);
+    });
 
     try {
       await widget.onAdd(name: item.name, calories: calories, protein: protein);
@@ -1973,6 +2083,7 @@ class _QuickAddCardState extends State<_QuickAddCard> {
                 protein: prot.round(),
                 isCustom: true,
                 isLoading: isLoading,
+                done: _doneItemId == item.id,
                 onTap: () => _handleAdd(item, cals, prot),
                 onDelete: () => _deleteCustomItem(item),
               ),
@@ -1993,6 +2104,7 @@ class _QuickAddRow extends StatelessWidget {
   final int          protein;
   final bool         isCustom;
   final bool         isLoading;
+  final bool         done;
   final VoidCallback onTap;
   final VoidCallback? onDelete;
 
@@ -2002,6 +2114,7 @@ class _QuickAddRow extends StatelessWidget {
     required this.protein,
     required this.isCustom,
     this.isLoading = false,
+    this.done = false,
     required this.onTap,
     this.onDelete,
   });
@@ -2048,10 +2161,7 @@ class _QuickAddRow extends StatelessWidget {
       scale: 0.985,
       borderRadius: BorderRadius.zero,
       semanticLabel: 'Quick add $title, $calories kcal, $protein grams protein',
-      child: AnimatedOpacity(
-        duration: KMotion.of(context, KMotion.quick),
-        opacity: isLoading ? 0.6 : 1.0,
-        child: Padding(
+      child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Row(
             children: [
@@ -2089,11 +2199,11 @@ class _QuickAddRow extends StatelessWidget {
                 height: 24,
                 child: AnimatedSwitcher(
                   duration: KMotion.of(context, KMotion.quick),
-                  child: isLoading
-                      ? Padding(
-                          key: const ValueKey('busy'),
-                          padding: const EdgeInsets.all(3),
-                          child: KSpinner(size: 18, color: KColor.textSecondary),
+                  child: done
+                      ? KSuccessCheck(
+                          key: const ValueKey('done'),
+                          size: 22,
+                          color: KColor.textPrimary,
                         )
                       : Icon(
                           Icons.add_circle_outline,
@@ -2105,7 +2215,6 @@ class _QuickAddRow extends StatelessWidget {
               ),
             ],
           ),
-        ),
       ),
     );
   }
@@ -2294,10 +2403,8 @@ class _AddCustomQuickSheetState extends State<_AddCustomQuickSheet> {
                   ],
 
                   // Result
-                  AnimatedSize(
-                    duration: KMotion.of(context, KMotion.standard),
-                    curve: KMotion.emphasizedCurve,
-                    alignment: Alignment.topCenter,
+                  EaseSize(
+                    count: _calories == null ? 0 : 1,
                     child: _calories == null
                         ? const SizedBox(width: double.infinity)
                         : Padding(
