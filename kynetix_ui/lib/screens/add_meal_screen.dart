@@ -1683,8 +1683,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
     }
     // The height eases between states (the skeleton is taller than the
     // result), so the ingredients below glide up instead of jumping.
-    return _EaseSize(
-      duration: KMotion.of(context, KMotion.standard),
+    return KEaseSize(
       curve: KMotion.easeOut,
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
@@ -2194,8 +2193,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                  _EaseSize(
-                    duration: KMotion.of(context, KMotion.standard),
+                  KEaseSize(
                     curve: KMotion.emphasizedCurve,
                     alignment: Alignment.topCenter,
                     child: _validationWarning == null
@@ -2444,9 +2442,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
                     ),
                     // Matches are tappable on the very next frame; the space
                     // they take eases open, and closes faster than it opens.
-                    _EaseSize(
-                      duration: KMotion.of(context, KMotion.standard),
-                      reverseDuration: KMotion.of(context, KMotion.quick),
+                    KEaseSize(
                       curve: KMotion.easeOut,
                       alignment: Alignment.topCenter,
                       child: AnimatedSwitcher(
@@ -3138,37 +3134,6 @@ class _RowPresenceState extends State<_RowPresence> with SingleTickerProviderSta
           child: FadeTransition(opacity: _fade, child: widget.child),
         ),
       ),
-    );
-  }
-}
-
-/// [AnimatedSize] that steps aside when motion is off. At Duration.zero
-/// (KMotion.of under reduced motion) AnimatedSize asserts when its child
-/// changes size during layout, so the child simply takes its new size.
-class _EaseSize extends StatelessWidget {
-  const _EaseSize({
-    required this.duration,
-    this.reverseDuration,
-    this.curve = KMotion.easeOut,
-    this.alignment = Alignment.topCenter,
-    required this.child,
-  });
-
-  final Duration duration;
-  final Duration? reverseDuration;
-  final Curve curve;
-  final AlignmentGeometry alignment;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (duration == Duration.zero) return child;
-    return AnimatedSize(
-      duration: duration,
-      reverseDuration: reverseDuration,
-      curve: curve,
-      alignment: alignment,
-      child: child,
     );
   }
 }
