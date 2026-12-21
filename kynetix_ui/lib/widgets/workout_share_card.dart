@@ -13,6 +13,7 @@ import '../models/workout_split.dart' show ExerciseExecutionMode;
 import '../ui/k_brand_intro.dart' show KShearWordmark, kBrandBone, kBrandEmber, kBrandGraphite;
 import '../ui/k_segmented.dart';
 import '../ui/k_shear_text.dart';
+import '../ui/k_text_morph.dart';
 import '../services/analytics_service.dart';
 
 // ─── Data ─────────────────────────────────────────────────────────────────────
@@ -1130,10 +1131,25 @@ class _ShareSheet extends StatefulWidget {
   State<_ShareSheet> createState() => _ShareSheetState();
 }
 
-class _ShareSheetState extends State<_ShareSheet> {
+// Moments in the share studio:
+//   swipe:    neighbouring cards sit at 92% and grow to full size as they
+//             reach the centre, straight from the PageController's position
+//             (no opacity layer); the page dots follow the same position.
+//             One select haptic per page change. Reduced motion: no scaling.
+//   format:   the preview frame eases to the new aspect (standard, easeOut);
+//             the card fills it as it goes.
+//   backdrop: the centre card cross-fades to the new backdrop inside its own
+//             RepaintBoundary (standard); Share waits until the fade is done,
+//             so the export is never caught mid-fade. Reduced motion: instant.
+//   label:    the style name morphs letter by letter, rolling with the
+//             direction of the swipe.
+class _ShareSheetState extends State<_ShareSheet> with SingleTickerProviderStateMixin {
   final _keys = {for (final t in ShareTemplate.values) t: GlobalKey()};
   final _pages = PageController(viewportFraction: 0.78);
-  ShareTemplate _template = ShareTemplate.poster;
+
+  /// The centred style. A notifier, so a swipe rebuilds only what names the
+  /// style (the label, the dots, the controls), never the five canvases.
+  final _template = ValueNotifier<ShareTemplate>(ShareTemplate.poster);
   ShareFormat _format = ShareFormat.story;
   late ShareBackdrop _backdrop = KColor.isDark ? ShareBackdrop.graphite : ShareBackdrop.paper;
   Uint8List? _photoBytes;
@@ -1144,10 +1160,64 @@ class _ShareSheetState extends State<_ShareSheet> {
   bool _busy = false;
   String? _error;
 
+  /// The look the centre card is fading away from (null when settled).
+  (ShareBackdrop, ImageProvider?)? _fadeFrom;
+  late final AnimationController _fade;
+
+  bool get _fading => _fadeFrom != null;
+
+  @override
+  void initState() {
+    super.initState();
+    // Made up front: a lazy controller first touched in dispose would try to
+    // create its ticker on a dead element.
+    _fade = AnimationController(vsync: this, duration: KMotion.standard, value: 1)
+      ..addStatusListener(_onFadeStatus);
+  }
+
   @override
   void dispose() {
     _pages.dispose();
+    _template.dispose();
+    _fade.dispose();
     super.dispose();
+  }
+
+  /// The backdrop [t] is drawn on right now.
+  ShareBackdrop _backdropFor(ShareTemplate t) => t.transparent
+      ? (_stickerOnPhoto && _photo != null ? ShareBackdrop.photo : ShareBackdrop.graphite)
+      : _photo == null && _backdrop == ShareBackdrop.photo
+          ? ShareBackdrop.graphite
+          : _backdrop;
+
+  /// Applies a backdrop or photo change and cross-fades the centre card to
+  /// it (instantly under reduced motion).
+  void _changeLook(VoidCallback change) {
+    final t = _template.value;
+    final before = (_backdropFor(t), _photo);
+    change();
+    final after = (_backdropFor(t), _photo);
+    final fade = before != after && !KMotion.reduced(context);
+    setState(() => _fadeFrom = fade ? before : null);
+    if (fade) {
+      _fade.forward(from: 0);
+    } else {
+      _fade.value = 1;
+    }
+  }
+
+  void _onFadeStatus(AnimationStatus s) {
+    if (s == AnimationStatus.completed && _fadeFrom != null && mounted) {
+      setState(() => _fadeFrom = null);
+    }
+  }
+
+  /// Where the PageView is, in page units, before it has laid out too.
+  double get _pagePosition {
+    if (_pages.hasClients && _pages.position.haveDimensions) {
+      return _pages.page ?? _template.value.index.toDouble();
+    }
+    return _template.value.index.toDouble();
   }
 
   Future<void> _pickPhoto() async {
@@ -1181,11 +1251,11 @@ class _ShareSheetState extends State<_ShareSheet> {
       if (f == null) return;
       final bytes = await f.readAsBytes();
       if (!mounted) return;
-      setState(() {
+      _changeLook(() {
         _error = null;
         _photoBytes = bytes;
         _photo = MemoryImage(bytes);
-        if (_template.transparent) {
+        if (_template.value.transparent) {
           _stickerOnPhoto = true;
         } else {
           _backdrop = ShareBackdrop.photo;
@@ -1198,14 +1268,16 @@ class _ShareSheetState extends State<_ShareSheet> {
   }
 
   Future<void> _share() async {
-    if (_busy) return;
+    // Mid-fade the card is two backdrops at once; wait for it to settle.
+    if (_busy || _fading) return;
+    final template = _template.value;
     setState(() {
       _busy = true;
       _error = null;
     });
     KHaptics.commit();
     try {
-      final boundary = _keys[_template]!.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final boundary = _keys[template]!.currentContext?.findRenderObject() as RenderRepaintBoundary?;
       if (boundary == null) throw StateError('card not painted');
       final image = await boundary.toImage(pixelRatio: kShareCardPixelRatio);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -1219,7 +1291,7 @@ class _ShareSheetState extends State<_ShareSheet> {
         text: '${widget.data.dayName} done. Logged on Kynetix.',
       ));
       if (shared.status != ShareResultStatus.dismissed) {
-        AnalyticsService.instance.track('share_exported', {'template': _template.name.toLowerCase(), 'format': _format.name.toLowerCase(), 'backdrop': _backdrop.name.toLowerCase()});
+        AnalyticsService.instance.track('share_exported', {'template': template.name.toLowerCase(), 'format': _format.name.toLowerCase(), 'backdrop': _backdrop.name.toLowerCase()});
       }
     } catch (e) {
       debugPrint('[WORKOUT_SHARE] failed: $e');
@@ -1241,23 +1313,47 @@ class _ShareSheetState extends State<_ShareSheet> {
 
   Widget _page(ShareTemplate t) {
     final size = _format.size;
+    final canvas = ShareCanvas(
+      data: widget.data,
+      template: t,
+      format: _format,
+      backdrop: _backdropFor(t),
+      photo: _photo,
+    );
+    // Only the centre card cross-fades; the neighbours just switch.
+    final from = t == _template.value ? _fadeFrom : null;
+    // One boundary per card (its GlobalKey is what Share captures); the
+    // fade happens inside it.
     final card = RepaintBoundary(
       key: _keys[t],
-      child: ShareCanvas(
-        data: widget.data,
-        template: t,
-        format: _format,
-        backdrop: t.transparent
-            ? (_stickerOnPhoto && _photo != null ? ShareBackdrop.photo : ShareBackdrop.graphite)
-            : _photo == null && _backdrop == ShareBackdrop.photo
-                ? ShareBackdrop.graphite
-                : _backdrop,
-        photo: _photo,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (from != null)
+            ShareCanvas(
+              key: const ValueKey('from'),
+              data: widget.data,
+              template: t,
+              format: _format,
+              backdrop: from.$1,
+              photo: from.$2,
+            ),
+          FadeTransition(
+            key: const ValueKey('to'),
+            opacity: from != null ? _fade : kAlwaysCompleteAnimation,
+            child: canvas,
+          ),
+        ],
       ),
     );
     return Center(
-      child: AspectRatio(
-        aspectRatio: size.width / size.height,
+      // A format change eases the frame to its new shape; the card covers
+      // it on the way (at rest the two shapes are the same).
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: size.width / size.height),
+        duration: KMotion.of(context, KMotion.standard),
+        curve: KMotion.easeOut,
+        builder: (context, aspect, child) => AspectRatio(aspectRatio: aspect, child: child),
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: KRadius.lg,
@@ -1270,12 +1366,58 @@ class _ShareSheetState extends State<_ShareSheet> {
               children: [
                 if (t.transparent && !(_stickerOnPhoto && _photo != null))
                   CustomPaint(painter: _CheckerPainter(KColor.isDark)),
-                FittedBox(child: SizedBox.fromSize(size: size, child: card)),
+                FittedBox(fit: BoxFit.cover, child: SizedBox.fromSize(size: size, child: card)),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  /// Neighbouring cards sit at 92% and grow as they reach the centre,
+  /// straight from the scroll position: a transform, no opacity layer.
+  /// Reduced motion: every card stays full size.
+  Widget _scaled(int i, Widget child) {
+    if (KMotion.reduced(context)) return child;
+    return AnimatedBuilder(
+      animation: _pages,
+      child: child,
+      builder: (context, child) {
+        final d = (_pagePosition - i).abs().clamp(0.0, 1.0);
+        return Transform.scale(scale: 1 - 0.08 * d, child: child);
+      },
+    );
+  }
+
+  /// The page dots, driven by the same scroll position: the dot under the
+  /// centre stretches and darkens to ink as its card arrives.
+  Widget _dots() {
+    final n = ShareTemplate.values.length;
+    final rest = KColor.fg.withValues(alpha: 0.22);
+    return AnimatedBuilder(
+      animation: _pages,
+      builder: (context, _) {
+        final page = _pagePosition;
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            for (var i = 0; i < n; i++)
+              Builder(builder: (context) {
+                final c = (1 - (page - i).abs()).clamp(0.0, 1.0);
+                return Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  width: 6 + 12 * c,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: Color.lerp(rest, KColor.ink, c),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                );
+              }),
+          ],
+        );
+      },
     );
   }
 
@@ -1313,22 +1455,30 @@ class _ShareSheetState extends State<_ShareSheet> {
                 height: previewH,
                 child: PageView(
                   controller: _pages,
+                  // No setState: only what names the style listens.
                   onPageChanged: (i) {
                     KHaptics.select();
-                    setState(() => _template = ShareTemplate.values[i]);
+                    _template.value = ShareTemplate.values[i];
                   },
                   children: [
                     for (final (i, t) in ShareTemplate.values.indexed)
                       // Each preview speaks as one node ("Style 2 of 5,
                       // Receipt"); the card's own text would read as noise.
-                      Semantics(
-                        container: true,
-                        selected: t == _template,
-                        label: 'Style ${i + 1} of ${ShareTemplate.values.length}, '
-                            '${t.transparent ? '${t.label}, transparent' : t.label}',
-                        onTap: t == _template ? null : () => _showTemplate(i),
+                      ValueListenableBuilder<ShareTemplate>(
+                        valueListenable: _template,
                         child: ExcludeSemantics(
-                          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 7), child: _page(t)),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 7),
+                            child: _scaled(i, _page(t)),
+                          ),
+                        ),
+                        builder: (context, current, card) => Semantics(
+                          container: true,
+                          selected: t == current,
+                          label: 'Style ${i + 1} of ${ShareTemplate.values.length}, '
+                              '${t.transparent ? '${t.label}, transparent' : t.label}',
+                          onTap: t == current ? null : () => _showTemplate(i),
+                          child: card,
                         ),
                       ),
                   ],
@@ -1336,132 +1486,147 @@ class _ShareSheetState extends State<_ShareSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            Semantics(
-              label: 'Style ${_template.index + 1} of ${ShareTemplate.values.length}',
-              excludeSemantics: true,
-              child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                for (final t in ShareTemplate.values)
-                  AnimatedContainer(
-                    duration: KMotion.quick,
-                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                    width: t == _template ? 18 : 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: t == _template ? KColor.ember : KColor.fg.withValues(alpha: 0.22),
-                      borderRadius: BorderRadius.circular(3),
-                    ),
-                  ),
-              ],
+            ValueListenableBuilder<ShareTemplate>(
+              valueListenable: _template,
+              child: _dots(),
+              builder: (context, t, dots) => Semantics(
+                label: 'Style ${t.index + 1} of ${ShareTemplate.values.length}',
+                excludeSemantics: true,
+                child: dots,
               ),
             ),
             const SizedBox(height: 6),
-            Text(
-              _template.transparent
-                  ? (_stickerOnPhoto && _photo != null
-                      ? 'Sticker on your photo'
-                      : 'Sticker · clear. Chats like WhatsApp show clear as black, so add a photo')
-                  : _template.label,
-              textAlign: TextAlign.center,
-              style: KText.caption.copyWith(color: KColor.textSecondary),
-            ),
-            const SizedBox(height: 14),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Column(
+            ValueListenableBuilder<ShareTemplate>(
+              valueListenable: _template,
+              builder: (context, t, _) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  KSegmented<ShareFormat>(
-                    dense: true,
-                    segments: [
-                      for (final f in ShareFormat.values)
-                        KSegment(f, f.label, semanticLabel: switch (f) {
-                          ShareFormat.story => 'Story size, tall',
-                          ShareFormat.post => 'Post size, 4 by 5',
-                        }),
-                    ],
-                    value: _format,
-                    onChanged: (f) => setState(() => _format = f),
-                  ),
-                  if (_template.transparent) ...[
-                    const SizedBox(height: 10),
-                    KSegmented<bool>(
-                      dense: true,
-                      segments: [
-                        const KSegment(false, 'Clear', semanticLabel: 'Clear backdrop'),
-                        KSegment(
-                          true,
-                          'Photo',
-                          icon: Icons.photo_outlined,
-                          semanticLabel: _photoBytes == null ? 'Photo backdrop, choose a photo' : 'Photo backdrop',
-                        ),
-                      ],
-                      value: _stickerOnPhoto && _photo != null,
-                      onChanged: (v) {
-                        if (v && _photoBytes == null) {
-                          _pickPhoto();
-                          return;
-                        }
-                        setState(() => _stickerOnPhoto = v);
-                      },
-                    ),
-                    if (_stickerOnPhoto && _photo != null) _changePhoto(),
-                  ],
-                  if (!_template.transparent) ...[
-                    const SizedBox(height: 10),
-                    KSegmented<ShareBackdrop>(
-                      dense: true,
-                      segments: [
-                        const KSegment(ShareBackdrop.graphite, 'Graphite', semanticLabel: 'Graphite backdrop'),
-                        const KSegment(ShareBackdrop.paper, 'Paper', semanticLabel: 'Paper backdrop'),
-                        KSegment(
-                          ShareBackdrop.photo,
-                          'Photo',
-                          icon: Icons.photo_outlined,
-                          semanticLabel: _photoBytes == null ? 'Photo backdrop, choose a photo' : 'Photo backdrop',
-                        ),
-                      ],
-                      value: _photo == null && _backdrop == ShareBackdrop.photo ? ShareBackdrop.graphite : _backdrop,
-                      onChanged: (b) {
-                        if (b == ShareBackdrop.photo && _photoBytes == null) {
-                          _pickPhoto();
-                          return;
-                        }
-                        setState(() => _backdrop = b);
-                      },
-                    ),
-                    if (_backdrop == ShareBackdrop.photo && _photo != null) _changePhoto(),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: 10),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(_error!, textAlign: TextAlign.center, style: KText.caption.copyWith(color: KColor.danger)),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  Semantics(
-                    container: true,
-                    button: true,
-                    enabled: !_busy,
-                    label: _busy
-                        ? 'Making your image'
-                        : 'Share the ${_template.label} card as an image',
-                    onTap: _busy ? null : _share,
-                    excludeSemantics: true,
-                    child: KButton(
-                      label: 'Share',
-                      icon: Icons.ios_share_rounded,
-                      loading: _busy,
-                      onTap: _busy ? null : _share,
+                  Center(
+                    child: KTextMorph(
+                      t.label,
+                      order: t.index,
+                      style: KText.caption.copyWith(color: KColor.textSecondary),
                     ),
                   ),
+                  if (t.transparent)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(KSpacing.p, 2, KSpacing.p, 0),
+                      child: Text(
+                        _stickerOnPhoto && _photo != null
+                            ? 'On your photo'
+                            : 'Clear. Chats like WhatsApp show clear as black, so add a photo',
+                        textAlign: TextAlign.center,
+                        style: KText.caption.copyWith(color: KColor.textSecondary),
+                      ),
+                    ),
                 ],
               ),
             ),
+            const SizedBox(height: 14),
+            ValueListenableBuilder<ShareTemplate>(
+              valueListenable: _template,
+              builder: (context, template, _) => _controls(template),
+            ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Format, backdrop and Share, for the centred [template].
+  Widget _controls(ShareTemplate template) {
+    final canShare = !_busy && !_fading;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          KSegmented<ShareFormat>(
+            dense: true,
+            segments: [
+              for (final f in ShareFormat.values)
+                KSegment(f, f.label, semanticLabel: switch (f) {
+                  ShareFormat.story => 'Story size, tall',
+                  ShareFormat.post => 'Post size, 4 by 5',
+                }),
+            ],
+            value: _format,
+            onChanged: (f) => setState(() => _format = f),
+          ),
+          if (template.transparent) ...[
+            const SizedBox(height: 10),
+            KSegmented<bool>(
+              dense: true,
+              segments: [
+                const KSegment(false, 'Clear', semanticLabel: 'Clear backdrop'),
+                KSegment(
+                  true,
+                  'Photo',
+                  icon: Icons.photo_outlined,
+                  semanticLabel: _photoBytes == null ? 'Photo backdrop, choose a photo' : 'Photo backdrop',
+                ),
+              ],
+              value: _stickerOnPhoto && _photo != null,
+              onChanged: (v) {
+                if (v && _photoBytes == null) {
+                  _pickPhoto();
+                  return;
+                }
+                _changeLook(() => _stickerOnPhoto = v);
+              },
+            ),
+            if (_stickerOnPhoto && _photo != null) _changePhoto(),
+          ],
+          if (!template.transparent) ...[
+            const SizedBox(height: 10),
+            KSegmented<ShareBackdrop>(
+              dense: true,
+              segments: [
+                const KSegment(ShareBackdrop.graphite, 'Graphite', semanticLabel: 'Graphite backdrop'),
+                const KSegment(ShareBackdrop.paper, 'Paper', semanticLabel: 'Paper backdrop'),
+                KSegment(
+                  ShareBackdrop.photo,
+                  'Photo',
+                  icon: Icons.photo_outlined,
+                  semanticLabel: _photoBytes == null ? 'Photo backdrop, choose a photo' : 'Photo backdrop',
+                ),
+              ],
+              value: _photo == null && _backdrop == ShareBackdrop.photo ? ShareBackdrop.graphite : _backdrop,
+              onChanged: (b) {
+                if (b == ShareBackdrop.photo && _photoBytes == null) {
+                  _pickPhoto();
+                  return;
+                }
+                _changeLook(() => _backdrop = b);
+              },
+            ),
+            if (_backdrop == ShareBackdrop.photo && _photo != null) _changePhoto(),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Semantics(
+              liveRegion: true,
+              child: Text(_error!, textAlign: TextAlign.center, style: KText.caption.copyWith(color: KColor.danger)),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Semantics(
+            container: true,
+            button: true,
+            enabled: canShare,
+            label: _busy
+                ? 'Making your image'
+                : 'Share the ${template.label} card as an image',
+            onTap: canShare ? _share : null,
+            excludeSemantics: true,
+            child: KButton(
+              label: 'Share',
+              icon: Icons.ios_share_rounded,
+              loading: _busy,
+              onTap: canShare ? _share : null,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1477,8 +1642,11 @@ class _SourceOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       button: true,
       label: label,
+      // excludeSemantics drops the InkWell's own tap, so re-expose it.
+      onTap: onTap,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,

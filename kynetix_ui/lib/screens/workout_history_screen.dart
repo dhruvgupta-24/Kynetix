@@ -1,3 +1,4 @@
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' show max, min;
 import 'dart:ui' as ui;
 
@@ -6,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_theme.dart';
+import '../ui/k_rolling.dart';
 import '../ui/k_toast.dart';
 import '../ui/k_segmented.dart';
+import '../ui/k_text_morph.dart';
 import '../models/workout_history_view_model.dart';
 import '../models/workout_session.dart';
 import '../models/workout_split.dart';
@@ -22,8 +25,9 @@ import '../widgets/muscle_body_map.dart';
 //
 // Lives in the Train world. Chrome is monochrome (ink selected states,
 // hairlines); data is drawn in ink (series lines, the heatmap, the latest
-// bar). PRs wear the ember accent and always carry a trophy glyph and a
-// label, never colour alone.
+// bar). PRs carry a trophy glyph and a label in ink, never colour alone;
+// ember is kept for what needs attention (a session still running) and the
+// single PR moment on a session's own page.
 //
 // Tabs:
 //   1. Analytics — Bento stats grid, contribution heatmap, achievements,
@@ -48,7 +52,17 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
   int _selectedHeatmapYear = DateTime.now().year;
 
   late final TabController _tabCtrl;
-  WorkoutHistoryViewModel? _cachedVm;
+
+  /// Computed view models by (range, heatmap year), all from the history in
+  /// [_vmSource]. Flipping between ranges or years reuses what was already
+  /// worked out instead of recomputing the whole screen on every tap; any
+  /// change to the history itself empties it.
+  final Map<(TimeRangeFilter, int), WorkoutHistoryViewModel> _vmCache = {};
+
+  /// The session rows' heroes fly only to a session's own page. Train's last
+  /// workout chip shares a tag with one row, so they are switched off the
+  /// moment this screen pops: closing history never flings a row at Train.
+  final _sessionHeroes = ValueNotifier<bool>(true);
 
   @override
   void initState() {
@@ -61,6 +75,7 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
   void dispose() {
     _tabCtrl.dispose();
     _svc.removeListener(_onServiceChange);
+    _sessionHeroes.dispose();
     super.dispose();
   }
 
@@ -80,41 +95,42 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
 
   void _onServiceChange() {
     if (!mounted) return;
-    if (_cachedVm != null && _vmSource == _historySignature()) return;
-    setState(() {
-      _cachedVm = null; // Invalidate cache
-    });
+    if (_vmCache.isNotEmpty && _vmSource == _historySignature()) return;
+    setState(_vmCache.clear);
   }
 
   WorkoutHistoryViewModel _getVm() {
-    if (_cachedVm == null) _vmSource = _historySignature();
-    _cachedVm ??= WorkoutHistoryViewModel.compute(
-      service: _svc,
-      filter: _selectedFilter,
-      heatmapYear: _selectedHeatmapYear,
-    );
-    return _cachedVm!;
+    final source = _historySignature();
+    if (source != _vmSource) {
+      _vmCache.clear();
+      _vmSource = source;
+    }
+    return _vmCache[(_selectedFilter, _selectedHeatmapYear)] ??=
+        WorkoutHistoryViewModel.compute(
+          service: _svc,
+          filter: _selectedFilter,
+          heatmapYear: _selectedHeatmapYear,
+        );
   }
 
   @override
   Widget build(BuildContext context) {
     // History lives in WorkoutService; until it has hydrated, an empty view
-    // model would wrongly read as "nothing logged yet".
+    // model would wrongly read as "nothing logged yet". The wait is a
+    // skeleton shaped like the screen (shown only if it lasts), cross-faded
+    // to the real thing.
     final ready = _svc.isReady;
-    return KPage(
-      tone: KTone.train,
-      body: AnimatedSwitcher(
-        duration: KMotion.of(context, KMotion.standard),
-        switchInCurve: KMotion.emphasizedCurve,
-        switchOutCurve: KMotion.accelerate,
-        layoutBuilder: (current, previous) =>
-            Stack(fit: StackFit.expand, children: [...previous, ?current]),
-        child: ready
-            ? KeyedSubtree(
-                key: const ValueKey('history-ready'),
-                child: _buildHistory(context, _getVm()),
-              )
-            : const _HistoryLoading(key: ValueKey('history-loading')),
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _sessionHeroes.value = false;
+      },
+      child: KPage(
+        tone: KTone.train,
+        body: KSkeletonSwitcher(
+          loading: !ready,
+          skeleton: const _HistoryLoading(),
+          child: ready ? _buildHistory(context, _getVm()) : const SizedBox.shrink(),
+        ),
       ),
     );
   }
@@ -155,30 +171,80 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
           _AnalyticsTab(
             vm: vm,
             selectedHeatmapYear: _selectedHeatmapYear,
+            // The cache keys on both; a range or year seen before is
+            // instant.
             onFilterChanged: (filter) {
-              setState(() {
-                _selectedFilter = filter;
-                _cachedVm = null; // Invalidate cache
-              });
+              setState(() => _selectedFilter = filter);
             },
             onHeatmapYearChanged: (year) {
-              setState(() {
-                _selectedHeatmapYear = year;
-                _cachedVm = null; // Invalidate cache
-              });
+              setState(() => _selectedHeatmapYear = year);
             },
           ),
-          _SessionsTab(vm: vm, service: _svc),
+          ValueListenableBuilder<bool>(
+            valueListenable: _sessionHeroes,
+            builder: (context, on, tab) => HeroMode(enabled: on, child: tab!),
+            child: _SessionsTab(vm: vm, service: _svc),
+          ),
         ],
       ),
     );
   }
 }
 
-/// Waiting state while workout history hydrates: back button, title and the
-/// rep loader with an honest line about what is happening.
-class _HistoryLoading extends StatelessWidget {
-  const _HistoryLoading({super.key});
+/// Waiting state while workout history hydrates. The back button and title
+/// are there at once; the body is a skeleton shaped like the Analytics page
+/// (tabs, range chips, the overview bento, the heatmap) that only appears if
+/// the wait passes ~200 ms, so a quick load never flashes it. No Timer: one
+/// controller holds the delay and the fade.
+class _HistoryLoading extends StatefulWidget {
+  const _HistoryLoading();
+
+  /// How long a load may take before the skeleton shows.
+  static const Duration delay = Duration(milliseconds: 200);
+
+  @override
+  State<_HistoryLoading> createState() => _HistoryLoadingState();
+}
+
+class _HistoryLoadingState extends State<_HistoryLoading>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this);
+  Animation<double> _shown = kAlwaysDismissedAnimation;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // The delay holds under reduced motion too (it avoids a flash, it is
+    // not motion); only the fade after it goes.
+    final fade = KMotion.of(context, KMotion.quick);
+    final total = _HistoryLoading.delay + fade;
+    final start = _HistoryLoading.delay.inMicroseconds / total.inMicroseconds;
+    _shown = _ctrl.drive(CurveTween(
+      curve: fade == Duration.zero
+          ? const Threshold(1.0)
+          : Interval(start, 1.0, curve: KMotion.easeOut),
+    ));
+    _ctrl
+      ..duration = total
+      ..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  static Widget _box({double? width, required double height, BorderRadius radius = KRadius.md}) =>
+      Container(
+        width: width,
+        height: height,
+        // A mask only: KShimmer tints it.
+        decoration: BoxDecoration(color: Colors.white, borderRadius: radius),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -196,11 +262,64 @@ class _HistoryLoading extends StatelessWidget {
             style: KText.h2.copyWith(fontSize: 17, height: 1.15),
           ),
         ),
-        const Expanded(
-          child: KLoaderPanel(
-            loader: KRepLoader(size: 64, semanticsLabel: null),
-            messages: ['Pulling your history…'],
-            semanticsLabel: 'Loading workout history',
+        Expanded(
+          child: Semantics(
+            label: 'Loading workout history',
+            child: FadeTransition(
+              opacity: _shown,
+              child: KShimmer(
+                child: ListView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(KSpacing.lg, 2, KSpacing.lg, KSpacing.lg),
+                  children: [
+                    // Analytics / Sessions switch
+                    _box(height: 48, radius: KRadius.md),
+                    const SizedBox(height: KSpacing.lg),
+                    // Range chips
+                    Row(
+                      children: [
+                        for (final w in const [92.0, 84.0, 96.0])
+                          Padding(
+                            padding: const EdgeInsets.only(right: KSpacing.sm),
+                            child: _box(width: w, height: 40, radius: KRadius.pill),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: KSpacing.lg),
+                    // Overview: the hero and its two satellites
+                    _box(width: 96, height: 14, radius: KRadius.pill),
+                    const SizedBox(height: KSpacing.md),
+                    SizedBox(
+                      height: 176,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(flex: 11, child: _box(height: 176, radius: KRadius.xl)),
+                          const SizedBox(width: KSpacing.sm),
+                          Expanded(
+                            flex: 9,
+                            child: Column(
+                              children: [
+                                Expanded(child: _box(height: 84, radius: KRadius.lg)),
+                                const SizedBox(height: KSpacing.sm),
+                                Expanded(child: _box(height: 84, radius: KRadius.lg)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: KSpacing.sm),
+                    _box(height: 80, radius: KRadius.lg),
+                    const SizedBox(height: KSpacing.xxl),
+                    // Workout consistency
+                    _box(width: 150, height: 14, radius: KRadius.pill),
+                    const SizedBox(height: KSpacing.md),
+                    _box(height: 132, radius: KRadius.lg),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ],
@@ -309,14 +428,17 @@ class _SectionHeader extends StatelessWidget {
             ),
           ),
           Expanded(
+            flex: 3,
             child: Semantics(
               header: true,
               child: Text(title, style: KText.h3.copyWith(fontSize: 16)),
             ),
           ),
+          // The trailing tag may shrink and wrap at large text instead of
+          // pushing the row past the edge.
           if (trailing case final t?) ...[
             const SizedBox(width: KSpacing.sm),
-            t,
+            Flexible(flex: 2, child: t),
           ],
         ],
       ),
@@ -366,7 +488,8 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// Accent PR marker. Always icon + label.
+/// PR marker. Always the trophy glyph and the label, in ink: a session list
+/// full of PRs must not read as a list full of alerts.
 class _PrBadge extends StatelessWidget {
   const _PrBadge(this.label);
   final String label;
@@ -374,7 +497,7 @@ class _PrBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Badge(
     label: label,
-    color: KColor.ember,
+    color: KColor.ink,
     icon: Icons.emoji_events_rounded,
   );
 }
@@ -501,8 +624,8 @@ class _DrawInState extends State<_DrawIn> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => widget.builder(context, _ctrl);
 }
 
-/// Shared series renderer: an ink line with a fading ink area, revealed along
-/// its path length. Subclasses supply the point offsets for a size.
+/// Shared series renderer: an ink line over a flat, faint ink area, revealed
+/// along its path length. Subclasses supply the point offsets for a size.
 abstract class _RevealSeriesPainter extends CustomPainter {
   _RevealSeriesPainter(this.reveal) : super(repaint: reveal);
 
@@ -544,19 +667,14 @@ abstract class _RevealSeriesPainter extends CustomPainter {
       ..close();
     final metrics = _linePath.computeMetrics().toList();
     _metric = metrics.isEmpty ? null : metrics.first;
-    final rect = Offset.zero & size;
     _line
       ..strokeWidth = strokeWidth
       ..shader = null
       ..color = KColor.ink;
-    _area.shader = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: [
-        KColor.ink.withValues(alpha: areaAlpha * 0.6),
-        KColor.ink.withValues(alpha: 0.0),
-      ],
-    ).createShader(rect);
+    // A flat, faint ink wash under the line: no decorative gradient.
+    _area
+      ..shader = null
+      ..color = KColor.ink.withValues(alpha: areaAlpha * 0.3);
   }
 
   /// Paints the revealed series and returns the x of the line's tip.
@@ -813,6 +931,10 @@ class _BentoGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // The hero and its two satellites share one height, which only an
+        // intrinsic pass can give them. It is cheap now: the counts inside
+        // roll by moving digits (paint only), so it no longer re-runs on
+        // every frame of an 800 ms count.
         IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -861,31 +983,31 @@ class _BentoGrid extends StatelessWidget {
         const SizedBox(height: KSpacing.sm),
         _BentoVolume(totalVolume: vm.totalVolume, volumes: volumes),
         const SizedBox(height: KSpacing.sm),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _BentoCard(
-                  title: 'Sets logged',
-                  value: vm.totalSets,
-                  icon: Icons.playlist_add_check_rounded,
-                  color: KColor.textSecondary,
-                ),
+        // Two cards of the same build line up on their own; no intrinsic
+        // pass around their numbers.
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _BentoCard(
+                title: 'Sets logged',
+                value: vm.totalSets,
+                icon: Icons.playlist_add_check_rounded,
+                color: KColor.textSecondary,
               ),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: _BentoCard(
-                  title: 'Training hours',
-                  value: vm.totalHours,
-                  icon: Icons.timer_rounded,
-                  color: KColor.textSecondary,
-                  decimals: 1,
-                  suffix: 'h',
-                ),
+            ),
+            const SizedBox(width: KSpacing.sm),
+            Expanded(
+              child: _BentoCard(
+                title: 'Training hours',
+                value: vm.totalHours,
+                icon: Icons.timer_rounded,
+                color: KColor.textSecondary,
+                decimals: 1,
+                suffix: 'h',
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ],
     );
@@ -941,9 +1063,13 @@ class _BentoHero extends StatelessWidget {
                 ),
                 const SizedBox(height: KSpacing.sm),
                 // Solid ink figure: numbers are the hero, never gradient text.
-                KAnimatedCount(
-                  value: workouts,
+                // It rolls only when the count really changes (a new range),
+                // by moving its digits, so the row around it never relays out
+                // frame by frame.
+                KRollingNumber.int(
+                  workouts,
                   style: KText.numDisplay.copyWith(fontSize: 48),
+                  alignment: AlignmentDirectional.centerStart,
                 ),
                 const SizedBox(height: KSpacing.sm),
                 _Badge(
@@ -1027,11 +1153,10 @@ class _BentoCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                KAnimatedCount(
-                  value: value,
-                  decimalPlaces: decimals,
-                  suffix: suffix,
+                KRollingNumber(
+                  valueText,
                   style: KText.numMedium.copyWith(fontSize: 24),
+                  alignment: AlignmentDirectional.centerStart,
                 ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
@@ -1103,11 +1228,10 @@ class _BentoVolume extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: KSpacing.sm),
-                  KAnimatedCount(
-                    value: totalVolume / 1000,
-                    decimalPlaces: 1,
-                    suffix: 'k kg',
+                  KRollingNumber(
+                    '${(totalVolume / 1000).toStringAsFixed(1)}k kg',
                     style: KText.numMedium.copyWith(fontSize: 24),
+                    alignment: AlignmentDirectional.centerStart,
                   ),
                 ],
               ),
@@ -1238,41 +1362,40 @@ class _HighlightInfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget half(IconData icon, Color color, String label, String value) =>
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _IconTile(icon: icon, color: color, size: 26),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: KText.caption.copyWith(
-                        fontSize: 11.5,
-                        color: KColor.textSecondary,
-                      ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _IconTile(icon: icon, color: color, size: 26),
+            const SizedBox(width: KSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: KText.caption.copyWith(
+                      fontSize: 11.5,
+                      color: KColor.textSecondary,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      value,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: KText.caption.copyWith(
-                        fontSize: 13.5,
-                        color: KColor.textPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
+                  ),
+                  const SizedBox(height: 2),
+                  // A long exercise name wraps; it is never cut short.
+                  Text(
+                    value,
+                    style: KText.caption.copyWith(
+                      fontSize: 13.5,
+                      color: KColor.textPrimary,
+                      fontWeight: FontWeight.w700,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         );
 
+    // The divider is the second half's leading border, so it spans that
+    // half without an intrinsic-height pass over the row.
     return KCard(
       padding: const EdgeInsets.symmetric(
         horizontal: 14,
@@ -1280,29 +1403,35 @@ class _HighlightInfoRow extends StatelessWidget {
       ),
       borderRadius: KRadius.md,
       boxShadow: const [],
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            half(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: half(
               Icons.incomplete_circle_rounded,
               KColor.ink,
               'Most trained muscle',
               mostTrainedMuscle,
             ),
-            Container(
-              width: 1,
-              margin: const EdgeInsets.symmetric(horizontal: KSpacing.md),
-              color: _hairline,
+          ),
+          const SizedBox(width: KSpacing.md),
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: BorderDirectional(start: BorderSide(color: _hairline)),
+              ),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: KSpacing.md),
+                child: half(
+                  Icons.flash_on_rounded,
+                  KColor.textSecondary,
+                  'Most performed exercise',
+                  mostPerformedExercise,
+                ),
+              ),
             ),
-            half(
-              Icons.flash_on_rounded,
-              KColor.textSecondary,
-              'Most performed exercise',
-              mostPerformedExercise,
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1451,7 +1580,12 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                   widget.onYearChanged(widget.selectedYear - 1);
                 },
               ),
-              Text('${widget.selectedYear}', style: _num(15)),
+              // The year rolls in the direction you went.
+              KTextMorph(
+                '${widget.selectedYear}',
+                order: widget.selectedYear,
+                style: _num(15),
+              ),
               IconButton(
                 tooltip: 'Next year',
                 icon: Icon(
@@ -1515,8 +1649,9 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
               spacing: KSpacing.md,
               runSpacing: 6,
               children: [
-                Text(
+                KTextMorph(
                   '$trainedDays training days',
+                  order: widget.selectedYear,
                   style: KText.caption.copyWith(
                     fontSize: 12,
                     color: KColor.textSecondary,
@@ -1590,51 +1725,67 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                     child: SingleChildScrollView(
                       controller: _scroll,
                       scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: width,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              height: _kHeatPitch,
-                              child: Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  for (final (c, label) in monthLabels)
-                                    Positioned(
-                                      left: c * _kHeatPitch,
-                                      top: 0,
-                                      child: Text(
-                                        label,
-                                        style: KText.caption.copyWith(
-                                          fontSize: 10,
-                                          color: KColor.textSecondary,
-                                          height: 1.1,
+                      // A new year cross-fades in (quick, eased) instead of
+                      // snapping; the year going out takes no taps.
+                      child: AnimatedSwitcher(
+                        duration: KMotion.of(context, KMotion.quick),
+                        switchInCurve: KMotion.easeOut,
+                        switchOutCurve: KMotion.accelerate,
+                        layoutBuilder: (current, previous) => Stack(
+                          alignment: AlignmentDirectional.topStart,
+                          children: [...previous, ?current],
+                        ),
+                        transitionBuilder: (child, anim) => IgnorePointer(
+                          ignoring: child.key != ValueKey(widget.selectedYear),
+                          child: FadeTransition(opacity: anim, child: child),
+                        ),
+                        child: SizedBox(
+                          key: ValueKey(widget.selectedYear),
+                          width: width,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                height: _kHeatPitch,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    for (final (c, label) in monthLabels)
+                                      Positioned(
+                                        left: c * _kHeatPitch,
+                                        top: 0,
+                                        child: Text(
+                                          label,
+                                          style: KText.caption.copyWith(
+                                            fontSize: 10,
+                                            color: KColor.textSecondary,
+                                            height: 1.1,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: (details) {
-                                final p = details.localPosition;
-                                final col = (p.dx / _kHeatPitch).floor();
-                                final row = (p.dy / _kHeatPitch).floor();
-                                if (col < 0 || row < 0 || row > 6) return;
-                                final idx = col * 7 + row;
-                                if (idx < 0 || idx >= days.length) return;
-                                _showDayDetails(days[idx]);
-                              },
-                              child: RepaintBoundary(
-                                child: CustomPaint(
-                                  size: Size(width, 7 * _kHeatPitch),
-                                  painter: _HeatmapPainter(scene),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: (details) {
+                                  final p = details.localPosition;
+                                  final col = (p.dx / _kHeatPitch).floor();
+                                  final row = (p.dy / _kHeatPitch).floor();
+                                  if (col < 0 || row < 0 || row > 6) return;
+                                  final idx = col * 7 + row;
+                                  if (idx < 0 || idx >= days.length) return;
+                                  _showDayDetails(days[idx]);
+                                },
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    size: Size(width, 7 * _kHeatPitch),
+                                    painter: _HeatmapPainter(scene),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1729,9 +1880,8 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                       entry.exercise.id,
                       s.date,
                     );
-                    final isPr =
-                        prev == null ||
-                        top.estimatedOneRepMax > prev.estimatedOneRepMax + 0.01;
+                    // A first-ever lift is a baseline, not a PR.
+                    final isPr = WorkoutService.beatsPreviousBest(top, prev);
                     return sum + (isPr ? 1 : 0);
                   });
 
@@ -1745,11 +1895,8 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                       padding: const EdgeInsets.all(14),
                       borderRadius: KRadius.md,
                       boxShadow: const [],
-                      border: Border.all(
-                        color: prCount > 0
-                            ? KColor.ember.withValues(alpha: 0.35)
-                            : _hairline,
-                      ),
+                      // The PR badge says it; no ember frame.
+                      border: Border.all(color: _hairline),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1859,11 +2006,17 @@ class _HeatmapPainter extends CustomPainter {
     ..strokeWidth = 1.4
     ..color = KColor.ember;
 
+  /// The ramp, resolved once per painter: the [_kHeatRamp] getter builds a
+  /// new list each call, which paint() used to do for every one of ~370
+  /// cells.
+  final List<Color> _ramp = _kHeatRamp;
+
   static const _radius = Radius.circular(2.5);
 
   @override
   void paint(Canvas canvas, Size size) {
     final levels = scene.levels;
+    final ramp = _ramp;
     for (var i = 0; i < levels.length; i++) {
       final col = i ~/ 7;
       final row = i % 7;
@@ -1873,7 +2026,7 @@ class _HeatmapPainter extends CustomPainter {
         _kHeatCell,
         _kHeatCell,
       );
-      _cell.color = _kHeatRamp[levels[i].clamp(0, 4)];
+      _cell.color = ramp[levels[i].clamp(0, 4)];
       canvas.drawRRect(RRect.fromRectAndRadius(rect, _radius), _cell);
       if (i == scene.todayIndex) {
         canvas.drawRRect(
@@ -2192,126 +2345,129 @@ class _AchievementsList extends StatelessWidget {
   final List<AchievementInfo> achievements;
   const _AchievementsList({required this.achievements});
 
+  // No fixed strip height: the cards grow with the text (at 2x a fixed
+  // 132 px strip cut the description and overflowed), wrap instead of
+  // ellipsizing, and all take the tallest card's height.
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 132,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        itemCount: achievements.length,
-        itemBuilder: (context, i) {
-          final item = achievements[i];
-          final progressRatio = item.targetProgress > 0
-              ? (item.currentProgress / item.targetProgress).clamp(0.0, 1.0)
-              : 0.0;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in achievements) _card(item),
+          ],
+        ),
+      ),
+    );
+  }
 
-          return Padding(
-            padding: const EdgeInsets.only(right: KSpacing.sm),
-            child: Semantics(
-              container: true,
-              label:
-                  '${item.title}, ${item.achieved ? 'unlocked' : 'locked'}. ${item.description}. ${item.progressLabel}',
-              excludeSemantics: true,
-              child: Container(
-                width: 172,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  gradient: KShade.raised(item.achieved ? KColor.cardHigh : KColor.card),
-                  borderRadius: KRadius.md,
-                  border: Border.all(
-                    color: item.achieved
-                        ? KColor.ink.withValues(alpha: 0.30)
-                        : _hairline,
-                  ),
-                  boxShadow: KShadow.card,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _card(AchievementInfo item) {
+    final progressRatio = item.targetProgress > 0
+        ? (item.currentProgress / item.targetProgress).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: KSpacing.sm),
+      child: Semantics(
+        container: true,
+        label:
+            '${item.title}, ${item.achieved ? 'unlocked' : 'locked'}. ${item.description}. ${item.progressLabel}',
+        excludeSemantics: true,
+        child: Container(
+          width: 172,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            gradient: KShade.raised(item.achieved ? KColor.cardHigh : KColor.card),
+            borderRadius: KRadius.md,
+            border: Border.all(
+              color: item.achieved
+                  ? KColor.ink.withValues(alpha: 0.30)
+                  : _hairline,
+            ),
+            boxShadow: KShadow.card,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 30,
+                child: Stack(
+                  clipBehavior: Clip.none,
                   children: [
-                    SizedBox(
-                      width: 30,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          // Locked badges fade via the glyph colour (no
-                          // Opacity layer per list row).
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: KIcon(
-                              _achievementIcon(item.title),
-                              size: KIcons.lg,
-                              color: item.achieved ? KColor.ink : KColor.textMuted.withValues(alpha: KColor.textMuted.a * 0.3),
-                            ),
-                          ),
-                          if (!item.achieved)
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Icon(
-                                Icons.lock_rounded,
-                                size: 12,
-                                color: KColor.textMuted,
-                              ),
-                            ),
-                        ],
+                    // Locked badges fade via the glyph colour (no
+                    // Opacity layer per list row).
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: KIcon(
+                        _achievementIcon(item.title),
+                        size: KIcons.lg,
+                        color: item.achieved ? KColor.ink : KColor.textMuted.withValues(alpha: KColor.textMuted.a * 0.3),
                       ),
                     ),
-                    const SizedBox(width: KSpacing.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _sentenceCase(item.title),
-                            style: KText.caption.copyWith(
-                              fontSize: 12.5,
-                              color: item.achieved
-                                  ? KColor.textPrimary
-                                  : KColor.textSecondary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            item.description,
-                            style: KText.caption.copyWith(
-                              fontSize: 11,
-                              color: KColor.textSecondary,
-                              height: 1.3,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const Spacer(),
-                          if (!item.achieved && item.targetProgress > 0) ...[
-                            KBar(
-                              progress: progressRatio,
-                              colors: KGradient.primary,
-                              height: 4,
-                            ),
-                            const SizedBox(height: 4),
-                          ],
-                          Text(
-                            item.progressLabel,
-                            maxLines: 1,
-                            style: _num(
-                              11,
-                              color: item.achieved
-                                  ? KColor.textPrimary
-                                  : KColor.textMuted,
-                            ),
-                          ),
-                        ],
+                    if (!item.achieved)
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Icon(
+                          Icons.lock_rounded,
+                          size: 12,
+                          color: KColor.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: KSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _sentenceCase(item.title),
+                      style: KText.caption.copyWith(
+                        fontSize: 12.5,
+                        color: item.achieved
+                            ? KColor.textPrimary
+                            : KColor.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.description,
+                      style: KText.caption.copyWith(
+                        fontSize: 11,
+                        color: KColor.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: KSpacing.sm),
+                    const Spacer(),
+                    if (!item.achieved && item.targetProgress > 0) ...[
+                      KBar(
+                        progress: progressRatio,
+                        colors: KGradient.primary,
+                        height: 4,
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+                    Text(
+                      item.progressLabel,
+                      style: _num(
+                        11,
+                        color: item.achieved
+                            ? KColor.textPrimary
+                            : KColor.textMuted,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-          );
-        },
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2363,6 +2519,7 @@ class _ExerciseAnalyticsList extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
+                    flex: 3,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -2383,28 +2540,39 @@ class _ExerciseAnalyticsList extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: KSpacing.sm),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ExcludeSemantics(
-                            child: Icon(trendIcon, size: 14, color: trendColor),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(deltaLabel, style: _num(13, color: trendColor)),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Recent e1RM change',
-                        style: KText.caption.copyWith(
-                          fontSize: 11,
-                          color: KColor.textMuted,
+                  // May wrap at large text rather than push past the edge.
+                  Flexible(
+                    flex: 2,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ExcludeSemantics(
+                              child: Icon(trendIcon, size: 14, color: trendColor),
+                            ),
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                deltaLabel,
+                                textAlign: TextAlign.end,
+                                style: _num(13, color: trendColor),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          'Recent e1RM change',
+                          textAlign: TextAlign.end,
+                          style: KText.caption.copyWith(
+                            fontSize: 11,
+                            color: KColor.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 6),
                   ExcludeSemantics(
@@ -2866,31 +3034,44 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
                         _plotHeight,
                         values.length,
                       );
+                      // Touch shows a session; a sideways drag scrubs. Only a
+                      // horizontal drag is claimed (past the usual touch
+                      // slop), so a vertical swipe still scrolls the sheet,
+                      // and lifting the finger, or losing the gesture to the
+                      // scroll, always clears the readout.
                       return Semantics(
                         label:
                             'Estimated 1RM chart: ${values.first.toStringAsFixed(1)} kg on '
                             '${_formatDate(widget.dates.first)} to ${values.last.toStringAsFixed(1)} kg on '
                             '${_formatDate(widget.dates.last)}, ${plural(values.length, 'session')}',
                         child: ExcludeSemantics(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onPanUpdate: (details) => _handleTouch(
-                              geo.indexAt(details.localPosition.dx),
-                            ),
-                            onPanDown: (details) => _handleTouch(
-                              geo.indexAt(details.localPosition.dx),
-                            ),
-                            onTapUp: (_) =>
-                                setState(() => _selectedIndex = null),
-                            onPanEnd: (_) =>
-                                setState(() => _selectedIndex = null),
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                size: Size(box.maxWidth, _plotHeight),
-                                isComplex: true,
-                                painter: _LineChartPainter(
-                                  scene: scene,
-                                  reveal: _reveal,
+                          child: Listener(
+                            onPointerDown: (_) => _tickX = null,
+                            onPointerUp: (_) => _release(),
+                            onPointerCancel: (_) => _release(),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) => _scrub(geo, d.localPosition.dx),
+                              onTapCancel: () => scheduleMicrotask(() {
+                                // A drag that just won keeps the readout.
+                                if (!_dragging) _release();
+                              }),
+                              onHorizontalDragStart: (d) {
+                                _dragging = true;
+                                _scrub(geo, d.localPosition.dx);
+                              },
+                              onHorizontalDragUpdate: (d) =>
+                                  _scrub(geo, d.localPosition.dx),
+                              onHorizontalDragEnd: (_) => _release(),
+                              onHorizontalDragCancel: _release,
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  size: Size(box.maxWidth, _plotHeight),
+                                  isComplex: true,
+                                  painter: _LineChartPainter(
+                                    scene: scene,
+                                    reveal: _reveal,
+                                  ),
                                 ),
                               ),
                             ),
@@ -2943,14 +3124,29 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
     );
   }
 
-  void _handleTouch(int? idx) {
+  // Scrub haptics: one tick when the finger lands on a session, then one
+  // only when the selection has travelled at least 12 px from the last
+  // tick, so a dense chart never turns a drag into a buzz.
+  static const double _tickSpacing = 12;
+  double? _tickX;
+  bool _dragging = false;
+
+  void _scrub(_LineGeometry geo, double dx) {
+    final idx = geo.indexAt(dx);
     if (idx == null) return;
-    if (idx != _selectedIndex) {
+    final x = geo.xFor(idx);
+    final last = _tickX;
+    if (last == null || (idx != _selectedIndex && (x - last).abs() >= _tickSpacing)) {
       KHaptics.select();
-      setState(() {
-        _selectedIndex = idx;
-      });
+      _tickX = x;
     }
+    if (idx != _selectedIndex) setState(() => _selectedIndex = idx);
+  }
+
+  void _release() {
+    _dragging = false;
+    _tickX = null;
+    if (_selectedIndex != null && mounted) setState(() => _selectedIndex = null);
   }
 
   String _formatDate(DateTime d) => '${d.day} ${_shortMonth(d.month)}';
@@ -3245,6 +3441,7 @@ class _CalendarStripState extends State<_CalendarStrip> {
         trainedThisMonth++;
       }
     }
+    final monthOrder = _displayMonth.year * 12 + _displayMonth.month;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -3257,181 +3454,217 @@ class _CalendarStripState extends State<_CalendarStrip> {
         padding: const EdgeInsets.fromLTRB(6, 6, 6, KSpacing.md),
         borderRadius: KRadius.xl,
         boxShadow: const [],
-        child: Column(
-          children: [
-            // Month navigation
-            Row(
-              children: [
-                IconButton(
-                  tooltip: 'Previous month',
-                  icon: Icon(
-                    Icons.chevron_left_rounded,
-                    color: KColor.textSecondary,
-                  ),
-                  onPressed: () {
-                    KHaptics.select();
-                    setState(
-                      () => _displayMonth = DateTime(
-                        _displayMonth.year,
-                        _displayMonth.month - 1,
-                      ),
-                    );
-                  },
-                ),
-                Expanded(
-                  child: Column(
-                    children: [
-                      Text(
-                        '${_monthName(_displayMonth.month)} ${_displayMonth.year}',
-                        textAlign: TextAlign.center,
-                        style: KText.h3.copyWith(fontFeatures: _kTabular),
-                      ),
-                      Text(
-                        '$trainedThisMonth training ${trainedThisMonth == 1 ? 'day' : 'days'}',
-                        textAlign: TextAlign.center,
-                        style: KText.caption.copyWith(
-                          fontSize: 12,
-                          color: KColor.textSecondary,
-                          fontFeatures: _kTabular,
+        // A month with five rows or six: the card eases to its new height.
+        child: AnimatedSize(
+          duration: KMotion.of(context, KMotion.standard),
+          curve: KMotion.easeOut,
+          alignment: Alignment.topCenter,
+          child: Column(
+            children: [
+              // Month navigation
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Previous month',
+                    icon: Icon(
+                      Icons.chevron_left_rounded,
+                      color: KColor.textSecondary,
+                    ),
+                    onPressed: () {
+                      KHaptics.select();
+                      setState(
+                        () => _displayMonth = DateTime(
+                          _displayMonth.year,
+                          _displayMonth.month - 1,
                         ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Next month',
-                  icon: Icon(
-                    Icons.chevron_right_rounded,
-                    color: KColor.textSecondary,
+                  // The month and its count roll the way you paged.
+                  Expanded(
+                    child: Column(
+                      children: [
+                        KTextMorph(
+                          '${_monthName(_displayMonth.month)} ${_displayMonth.year}',
+                          order: monthOrder,
+                          style: KText.h3.copyWith(fontFeatures: _kTabular),
+                        ),
+                        KTextMorph(
+                          '$trainedThisMonth training ${trainedThisMonth == 1 ? 'day' : 'days'}',
+                          order: monthOrder,
+                          style: KText.caption.copyWith(
+                            fontSize: 12,
+                            color: KColor.textSecondary,
+                            fontFeatures: _kTabular,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  onPressed: () {
-                    KHaptics.select();
-                    setState(
-                      () => _displayMonth = DateTime(
-                        _displayMonth.year,
-                        _displayMonth.month + 1,
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            // Day headers
-            ExcludeSemantics(
-              child: Row(
-                children: const ['M', 'T', 'W', 'T', 'F', 'S', 'S']
-                    .map(
-                      (d) => Expanded(
-                        child: Center(
-                          child: Text(
-                            d,
-                            style: KText.label.copyWith(
-                              fontSize: 11,
-                              letterSpacing: 0.2,
+                  IconButton(
+                    tooltip: 'Next month',
+                    icon: Icon(
+                      Icons.chevron_right_rounded,
+                      color: KColor.textSecondary,
+                    ),
+                    onPressed: () {
+                      KHaptics.select();
+                      setState(
+                        () => _displayMonth = DateTime(
+                          _displayMonth.year,
+                          _displayMonth.month + 1,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              // Day headers
+              ExcludeSemantics(
+                child: Row(
+                  children: const ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+                      .map(
+                        (d) => Expanded(
+                          child: Center(
+                            child: Text(
+                              d,
+                              style: KText.label.copyWith(
+                                fontSize: 11,
+                                letterSpacing: 0.2,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    )
-                    .toList(),
+                      )
+                      .toList(),
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            // Grid
-            for (int row = 0; row < rows; row++)
-              Row(
-                children: List.generate(7, (col) {
-                  final cell = row * 7 + col;
-                  if (cell < startOffset || cell >= startOffset + daysInMonth) {
-                    return const Expanded(child: SizedBox(height: 40));
-                  }
-                  final day = cell - startOffset + 1;
-                  final date = DateTime(
-                    _displayMonth.year,
-                    _displayMonth.month,
-                    day,
-                  );
-                  final trained = _hasSession(date);
-                  final isToday = _dateKey(date) == _dateKey(now);
-                  final isSelected =
-                      widget.selectedDate != null &&
-                      _dateKey(date) == _dateKey(widget.selectedDate!);
-
-                  return Expanded(
-                    child: Semantics(
-                      button: trained,
-                      selected: isSelected,
-                      label:
-                          '$day ${_monthName(_displayMonth.month)}'
-                          '${trained ? ', workout logged' : ''}${isToday ? ', today' : ''}',
-                      excludeSemantics: true,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: trained
-                            ? () {
-                                KHaptics.select();
-                                widget.onDateSelected(date);
-                              }
-                            : null,
-                        child: AnimatedContainer(
-                          duration: KMotion.of(context, KMotion.quick),
-                          curve: KMotion.emphasizedCurve,
-                          margin: const EdgeInsets.all(2),
-                          height: 36,
-                          // Selected = ink; trained = an ink tint + dot;
-                          // today = a hairline ring.
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? KColor.ink
-                                : trained
-                                ? KColor.ink.withValues(
-                                    alpha: KColor.isDark ? 0.10 : 0.07,
-                                  )
-                                : Colors.transparent,
-                            borderRadius: KRadius.sm,
-                            border: isToday && !isSelected
-                                ? Border.all(
-                                    color: KColor.fg.withValues(alpha: 0.45),
-                                  )
-                                : null,
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                '$day',
-                                style: _num(
-                                  12,
-                                  color: isSelected
-                                      ? KColor.onInk
-                                      : trained
-                                      ? KColor.textPrimary
-                                      : KColor.textMuted,
-                                  weight: trained
-                                      ? FontWeight.w700
-                                      : FontWeight.w400,
-                                ),
-                              ),
-                              if (trained && !isSelected)
-                                Container(
-                                  margin: const EdgeInsets.only(top: 2),
-                                  width: 4,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: KColor.ink,
-                                    shape: BoxShape.circle,
+              const SizedBox(height: 4),
+              // Grid: a new month cross-fades in (quick) instead of snapping;
+              // the month going out takes no taps.
+              AnimatedSwitcher(
+                duration: KMotion.of(context, KMotion.quick),
+                switchInCurve: KMotion.easeOut,
+                switchOutCurve: KMotion.accelerate,
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.topCenter,
+                  children: [...previous, ?current],
+                ),
+                transitionBuilder: (child, anim) => IgnorePointer(
+                  ignoring: child.key != ValueKey(monthOrder),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Column(
+                  key: ValueKey(monthOrder),
+                  children: [
+                    for (int row = 0; row < rows; row++)
+                      Row(
+                        children: List.generate(7, (col) {
+                          final cell = row * 7 + col;
+                          if (cell < startOffset || cell >= startOffset + daysInMonth) {
+                            return const Expanded(child: SizedBox(height: 48));
+                          }
+                          final day = cell - startOffset + 1;
+                          final date = DateTime(
+                            _displayMonth.year,
+                            _displayMonth.month,
+                            day,
+                          );
+                          final trained = _hasSession(date);
+                          final isToday = _dateKey(date) == _dateKey(now);
+                          final isSelected =
+                              widget.selectedDate != null &&
+                              _dateKey(date) == _dateKey(widget.selectedDate!);
+        
+                          final VoidCallback? pick = trained
+                              ? () {
+                                  KHaptics.select();
+                                  widget.onDateSelected(date);
+                                }
+                              : null;
+                          return Expanded(
+                            child: Semantics(
+                              button: trained,
+                              selected: isSelected,
+                              label:
+                                  '$day ${_monthName(_displayMonth.month)}'
+                                  '${trained ? ', workout logged' : ''}${isToday ? ', today' : ''}',
+                              // excludeSemantics drops the detector's tap, so a
+                              // screen reader gets it back here.
+                              onTap: pick,
+                              excludeSemantics: true,
+                              // The whole 48 dp cell takes the tap; the visible day
+                              // sits inside it.
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: pick,
+                                child: Container(
+                                  constraints: const BoxConstraints(minHeight: 48),
+                                  alignment: Alignment.center,
+                                  child: AnimatedContainer(
+                                    duration: KMotion.of(context, KMotion.quick),
+                                    curve: KMotion.easeOut,
+                                    margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+                                    constraints: const BoxConstraints(minHeight: 40),
+                                    // Selected = ink; trained = an ink tint + dot;
+                                    // today = a hairline ring.
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? KColor.ink
+                                          : trained
+                                          ? KColor.ink.withValues(
+                                              alpha: KColor.isDark ? 0.10 : 0.07,
+                                            )
+                                          : Colors.transparent,
+                                      borderRadius: KRadius.sm,
+                                      border: isToday && !isSelected
+                                          ? Border.all(
+                                              color: KColor.fg.withValues(alpha: 0.45),
+                                            )
+                                          : null,
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          '$day',
+                                          style: _num(
+                                            12,
+                                            color: isSelected
+                                                ? KColor.onInk
+                                                : trained
+                                                ? KColor.textPrimary
+                                                : KColor.textMuted,
+                                            weight: trained
+                                                ? FontWeight.w700
+                                                : FontWeight.w400,
+                                          ),
+                                        ),
+                                        if (trained && !isSelected)
+                                          Container(
+                                            margin: const EdgeInsets.only(top: 2),
+                                            width: 4,
+                                            height: 4,
+                                            decoration: BoxDecoration(
+                                              color: KColor.ink,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
+                              ),
+                            ),
+                          );
+                        }),
                       ),
-                    ),
-                  );
-                }),
+                  ],
+                ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -3466,10 +3699,29 @@ class _SessionsTab extends StatefulWidget {
   State<_SessionsTab> createState() => _SessionsTabState();
 }
 
-class _SessionsTabState extends State<_SessionsTab> {
+class _SessionsTabState extends State<_SessionsTab>
+    with SingleTickerProviderStateMixin {
   DateTime? _selectedDate;
   String _searchQuery = '';
   final _searchCtrl = TextEditingController();
+
+  /// Picking or clearing a calendar day swaps the list: the new results fade
+  /// in (quick) instead of snapping. Typing in search updates in place.
+  late final AnimationController _listFade = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+
+  void _fadeInResults() {
+    final d = KMotion.of(context, KMotion.quick);
+    if (d == Duration.zero) {
+      _listFade.value = 1;
+      return;
+    }
+    _listFade
+      ..duration = d
+      ..forward(from: 0);
+  }
 
   static String _dateKey(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -3488,6 +3740,7 @@ class _SessionsTabState extends State<_SessionsTab> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _listFade.dispose();
     super.dispose();
   }
 
@@ -3527,6 +3780,7 @@ class _SessionsTabState extends State<_SessionsTab> {
       _selectedDate = null;
       _searchCtrl.clear();
     });
+    _fadeInResults();
   }
 
   // Filtered buckets, memoised on what they depend on: the calendar tap,
@@ -3600,6 +3854,7 @@ class _SessionsTabState extends State<_SessionsTab> {
                     ? null
                     : date;
               });
+              _fadeInResults();
             },
           ),
         ),
@@ -3685,43 +3940,59 @@ class _SessionsTabState extends State<_SessionsTab> {
         else if (buckets.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
-            child: KEmptyState(
-              type: KEmptyStateType.general,
-              title: 'No matches',
-              message: 'Try a different search, or clear the date you picked.',
-              actionLabel: 'Clear filters',
-              onAction: _clearAll,
+            child: FadeTransition(
+              opacity: _listFade,
+              child: KEmptyState(
+                type: KEmptyStateType.general,
+                title: 'No matches',
+                message: 'Try a different search, or clear the date you picked.',
+                actionLabel: 'Clear filters',
+                onAction: _clearAll,
+              ),
             ),
           )
         else
-          SliverList(
-            delegate: SliverChildBuilderDelegate((context, i) {
-              final (title, sessions) = buckets[i];
-              return _SessionGroupSection(
-                title: title,
-                sessions: sessions,
-                service: widget.service,
-              );
-            }, childCount: buckets.length),
-          ),
+          // One group per week: its header pins under the app bar while
+          // the week's sessions scroll beneath it, then leaves with them.
+          for (final (title, sessions) in buckets)
+            SliverFadeTransition(
+              key: ValueKey('week-$title'),
+              opacity: _listFade,
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  PinnedHeaderSliver(
+                    child: _SessionGroupHeader(title: title, sessions: sessions),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(KSpacing.lg, 0, KSpacing.lg, 4),
+                    sliver: SliverList.builder(
+                      itemCount: sessions.length,
+                      itemBuilder: (context, i) => _SessionTile(
+                        session: sessions[i],
+                        service: widget.service,
+                        isFirst: i == 0,
+                        isLast: i == sessions.length - 1,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
         SliverPadding(padding: EdgeInsets.only(bottom: bottom)),
       ],
     );
   }
 }
 
-// ─── Session Group Section (one week on the timeline) ─────────────────────────
+// ─── Session Group Header (one week on the timeline) ──────────────────────────
+// Pinned while its week scrolls by (PinnedHeaderSliver), so it sits on the
+// page colour: the sessions pass beneath it, never through it.
 
-class _SessionGroupSection extends StatelessWidget {
+class _SessionGroupHeader extends StatelessWidget {
   final String title;
   final List<WorkoutSession> sessions;
-  final WorkoutService service;
 
-  const _SessionGroupSection({
-    required this.title,
-    required this.sessions,
-    required this.service,
-  });
+  const _SessionGroupHeader({required this.title, required this.sessions});
 
   @override
   Widget build(BuildContext context) {
@@ -3729,53 +4000,41 @@ class _SessionGroupSection extends StatelessWidget {
       0,
       (s, w) => s + w.totalWorkingVolume,
     );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 0, KSpacing.lg, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, KSpacing.lg, 0, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    // Sentence case: 'This Week' → 'This week'; 'Week of …'
-                    // already reads correctly.
-                    child: Text(
-                      title.replaceAll(' Week', ' week'),
-                      style: KText.h3.copyWith(
-                        fontSize: 14,
-                        color: KColor.textSecondary,
-                      ),
-                    ),
+    return ColoredBox(
+      color: KColor.bg,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.lg, KSpacing.lg, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                // Sentence case: 'This Week' to 'This week'; 'Week of ...'
+                // already reads correctly.
+                child: Text(
+                  title.replaceAll(' Week', ' week'),
+                  style: KText.h3.copyWith(
+                    fontSize: 14,
+                    color: KColor.textSecondary,
                   ),
                 ),
-                const SizedBox(width: KSpacing.sm),
-                Flexible(
-                  child: Text(
-                    '${sessions.length} · ${totalVol.toStringAsFixed(0)} kg total',
-                    textAlign: TextAlign.end,
-                    style: _num(
-                      12,
-                      color: KColor.textMuted,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
+              ),
+            ),
+            const SizedBox(width: KSpacing.sm),
+            Flexible(
+              child: Text(
+                '${sessions.length} · ${totalVol.toStringAsFixed(0)} kg total',
+                textAlign: TextAlign.end,
+                style: _num(
+                  12,
+                  color: KColor.textMuted,
+                  weight: FontWeight.w600,
                 ),
-              ],
+              ),
             ),
-          ),
-          for (var i = 0; i < sessions.length; i++)
-            _SessionTile(
-              session: sessions[i],
-              service: service,
-              isFirst: i == 0,
-              isLast: i == sessions.length - 1,
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -3836,23 +4095,14 @@ class _SessionTile extends StatelessWidget {
             top: isFirst ? 22 : 0,
             bottom: isLast ? null : 0,
             height: isLast ? 22 : null,
+            // One flat hairline of ink; no fade along the rail.
             child: Container(
               width: 1.5,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    KColor.ink.withValues(
-                      alpha: KColor.isDark ? 0.40 : 0.32,
-                    ),
-                    KColor.ink.withValues(alpha: KColor.isDark ? 0.14 : 0.12),
-                  ],
-                ),
-              ),
+              color: KColor.ink.withValues(alpha: KColor.isDark ? 0.24 : 0.2),
             ),
           ),
-        // Node
+        // Node: a PR is told by the trophy glyph and the "PR" badge, in ink.
+        // Ember stays for what needs attention (a session still running).
         Positioned(
           left: hasPr ? 0 : 3.5,
           top: hasPr ? 13 : 17.5,
@@ -3862,14 +4112,14 @@ class _SessionTile extends StatelessWidget {
                     width: 18,
                     height: 18,
                     decoration: BoxDecoration(
-                      color: KColor.ember,
+                      color: KColor.ink,
                       shape: BoxShape.circle,
                       border: Border.all(color: KColor.bg, width: 2),
                     ),
                     child: Icon(
                       Icons.emoji_events_rounded,
                       size: 11,
-                      color: KColor.onAccent,
+                      color: KColor.onInk,
                     ),
                   )
                 : Container(
@@ -3903,38 +4153,39 @@ class _SessionTile extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               borderRadius: KRadius.lg,
               boxShadow: const [],
-              border: Border.all(
-                color: hasPr
-                    ? KColor.ember.withValues(alpha: 0.38)
-                    : _hairline,
-              ),
+              border: Border.all(color: _hairline),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Date block
-                  Container(
-                    width: 44,
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    decoration: BoxDecoration(
-                      color: _insetFill,
-                      borderRadius: KRadius.sm,
-                      border: Border.all(color: _hairline),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          '${session.date.day}',
-                          style: _num(17, weight: FontWeight.w800),
-                        ),
-                        Text(
-                          _kMonthsShort[session.date.month],
-                          style: KText.caption.copyWith(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: KColor.textSecondary,
+                  // Date block: flies into the date line of the session's
+                  // own page (SessionHero), and back.
+                  SessionHero(
+                    sessionId: session.id,
+                    child: Container(
+                      width: 44,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        color: _insetFill,
+                        borderRadius: KRadius.sm,
+                        border: Border.all(color: _hairline),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${session.date.day}',
+                            style: _num(17, weight: FontWeight.w800),
                           ),
-                        ),
-                      ],
+                          Text(
+                            _kMonthsShort[session.date.month],
+                            style: KText.caption.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: KColor.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: KSpacing.md),
@@ -4015,6 +4266,9 @@ class _SessionTile extends StatelessWidget {
     return count;
   }
 
+  /// The app's one PR rule (WorkoutService.beatsPreviousBest): a lift only
+  /// counts when it beats an earlier best, so a first-ever lift sets the
+  /// baseline and is not a PR.
   int _computePrs() {
     int count = 0;
     for (final entry in session.entries) {
@@ -4022,10 +4276,7 @@ class _SessionTile extends StatelessWidget {
           entry.topProgressionSet ?? entry.topWorkingSet ?? entry.topSet;
       if (top == null) continue;
       final prev = service.bestSetBefore(entry.exercise.id, session.date);
-      if (prev == null ||
-          top.estimatedOneRepMax > prev.estimatedOneRepMax + 0.01) {
-        count++;
-      }
+      if (WorkoutService.beatsPreviousBest(top, prev)) count++;
     }
     return count;
   }
@@ -4048,6 +4299,73 @@ class _StatChip extends StatelessWidget {
       ),
     ],
   );
+}
+
+// ─── SessionHero ──────────────────────────────────────────────────────────────
+// One session's shared element. The date block on a history row and the
+// "Last workout" chip on Train fly into the date line at the top of
+// [SessionDetailPage] (and back on pop). While flying, the two faces
+// cross-fade inside the moving box, each scaled down to fit it, so neither is
+// squeezed into the other's shape.
+//
+// The child is laid out unconstrained while it flies, so it must not hold an
+// Expanded or Flexible: use a single Text (it still wraps in place) or a
+// min-size Row of fixed pieces.
+//
+// Moment declaration: session continuity
+//   trigger: opening a session from history or from Train's last workout
+//   change:  the date flies from the row into the detail page's header
+//   duration role: the route's own (KMotion.page)
+//   haptic:  none (the tap that opened it is the commit)
+//   reduced motion: the route is instant, so there is no flight
+class SessionHero extends StatelessWidget {
+  const SessionHero({super.key, required this.sessionId, required this.child});
+
+  final String sessionId;
+  final Widget child;
+
+  /// The tag both ends share.
+  static Object tagFor(String sessionId) => 'session-$sessionId';
+
+  @override
+  Widget build(BuildContext context) {
+    return Hero(
+      tag: tagFor(sessionId),
+      flightShuttleBuilder: _shuttle,
+      child: Material(type: MaterialType.transparency, child: child),
+    );
+  }
+
+  static Widget _shuttle(
+    BuildContext flightContext,
+    Animation<double> animation,
+    HeroFlightDirection direction,
+    BuildContext fromContext,
+    BuildContext toContext,
+  ) {
+    final from = (fromContext.widget as Hero).child;
+    final to = (toContext.widget as Hero).child;
+    // [animation] is how present the detail page is: 0 to 1 on the push, back
+    // to 0 on the pop, so the detail face always rides it.
+    final push = direction == HeroFlightDirection.push;
+    final detail = push ? to : from;
+    final origin = push ? from : to;
+    Widget face(Widget c) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: c,
+        );
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          FadeTransition(opacity: ReverseAnimation(animation), child: face(origin)),
+          FadeTransition(opacity: animation, child: face(detail)),
+        ],
+      ),
+    );
+  }
 }
 
 // ─── Session Detail & Edit Page ───────────────────────────────────────────────
@@ -4270,8 +4588,11 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
         ),
         children: [
           // Session meta (hero)
+          // Fade only: the page itself slides in, and a rise on top of that
+          // read as diagonal motion (and moved the hero's landing spot).
           KReveal(
             index: 0,
+            rise: 0,
             child: KCard(
               padding: const EdgeInsets.all(KSpacing.lg),
               borderRadius: KRadius.xl,
@@ -4281,25 +4602,34 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      ExcludeSemantics(
-                        child: Icon(
-                          Icons.event_rounded,
-                          size: 14,
-                          color: KColor.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _formatDate(_currentSession.date),
-                          style: KText.caption.copyWith(
-                            color: KColor.textSecondary,
+                  // Where the history row's date block (or Train's last
+                  // workout chip) lands. One flex-free Text so it can fly,
+                  // and still wraps in place at large text.
+                  SessionHero(
+                    sessionId: _currentSession.id,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Padding(
+                              padding: const EdgeInsetsDirectional.only(end: 6),
+                              child: ExcludeSemantics(
+                                child: Icon(
+                                  Icons.event_rounded,
+                                  size: 14,
+                                  color: KColor.textSecondary,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          TextSpan(text: _formatDate(_currentSession.date)),
+                        ],
                       ),
-                    ],
+                      style: KText.caption.copyWith(
+                        color: KColor.textSecondary,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: KSpacing.lg),
                   Row(
@@ -4354,6 +4684,7 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
           // Planned vs Executed Structure Section
           KReveal(
             index: 1,
+            rise: 0,
             child: KCard(
               padding: const EdgeInsets.all(KSpacing.lg),
               borderRadius: KRadius.lg,
@@ -4422,7 +4753,7 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
           ),
           const SizedBox(height: KSpacing.lg),
 
-          KReveal(index: 2, child: _buildProgressionContext()),
+          KReveal(index: 2, rise: 0, child: _buildProgressionContext()),
 
           // Exercise breakdown timeline
           const _SectionHeader('Exercises'),
@@ -4621,20 +4952,17 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
 
   void _openEditSessionScreen() async {
     final toaster = KToaster.of(context);
+    // The editor saves (once) and returns the saved session; a null result
+    // is a discard.
     final updated = await Navigator.of(context).push<WorkoutSession>(
       kRiseRoute<WorkoutSession>(
         builder: (_) => _EditSessionScreen(session: _currentSession),
       ),
     );
-    if (updated != null) {
-      await widget.service.saveSession(updated);
-      if (!mounted) return;
-      setState(() {
-        _currentSession = updated;
-      });
-      KHaptics.success();
-      toaster.show('Changes saved.', kind: KToastKind.success);
-    }
+    if (updated == null || !mounted) return;
+    setState(() => _currentSession = updated);
+    KHaptics.success();
+    toaster.show('Changes saved.', kind: KToastKind.success);
   }
 }
 
@@ -4750,31 +5078,74 @@ class _EditSessionScreen extends StatefulWidget {
   State<_EditSessionScreen> createState() => _EditSessionScreenState();
 }
 
+/// One exercise card in the editor. Its [id] never changes while the editor
+/// is open, so its fields stay with it when a card above it goes. [original]
+/// keeps what the editor doesn't show (skips, substitutions, notes, the
+/// exact set grouping) so saving never drops it.
+class _EditExerciseRow {
+  _EditExerciseRow(this.id, this.original, this.originalSets, this.sets);
+  final int id;
+  final ExerciseEntry original;
+  final List<SetEntry> originalSets;
+  final List<_EditSetRow> sets;
+  bool leaving = false;
+
+  Exercise get exercise => original.exercise;
+  Iterable<_EditSetRow> get liveSets => sets.where((s) => !s.leaving);
+}
+
+/// One set row: a stable [id] for its fields' keys and the set it edits.
+/// [leaving] while it animates out; it is no longer part of the session.
+class _EditSetRow {
+  _EditSetRow(this.id, this.value, {this.entering = false});
+  final int id;
+  SetEntry value;
+  final bool entering;
+  bool leaving = false;
+
+  /// The number its row shows; frozen while it folds away.
+  int number = 0;
+}
+
+/// "62.5", "60": a number for a field, without a trailing ".0".
+String _fieldNum(num v) =>
+    v == v.truncateToDouble() ? v.toStringAsFixed(0) : v.toString();
+
 class _EditSessionScreenState extends State<_EditSessionScreen> {
   late final TextEditingController _durationCtrl;
   late final TextEditingController _notesCtrl;
-  late List<Exercise> _exercises;
-  late List<List<SetEntry>> _editableSets;
-  late List<String?> _exerciseNotes;
+  late final List<_EditExerciseRow> _rows;
   late DateTime _date;
+  int _nextId = 0;
   bool _enableRpeTracking = false;
   bool _saving = false;
+
+  int _newId() => _nextId++;
 
   @override
   void initState() {
     super.initState();
+    // No duration logged stays none: an empty field with a hint, never a
+    // made-up number that would then be saved as if it were true.
     _durationCtrl = TextEditingController(
-      text: widget.session.durationMinutes?.toString() ?? '45',
+      text: widget.session.durationMinutes?.toString() ?? '',
     );
     _notesCtrl = TextEditingController(text: widget.session.notes ?? '');
     _date = widget.session.date;
     _loadRpeSetting();
 
-    _exercises = widget.session.entries.map((e) => e.exercise).toList();
-    _exerciseNotes = widget.session.entries.map((e) => e.notes).toList();
-    _editableSets = widget.session.entries
-        .map((e) => List<SetEntry>.from(e.sets))
-        .toList();
+    _rows = [
+      for (final e in widget.session.entries)
+        () {
+          final sets = e.sets;
+          return _EditExerciseRow(
+            _newId(),
+            e,
+            sets,
+            [for (final s in sets) _EditSetRow(_newId(), s)],
+          );
+        }(),
+    ];
   }
 
   void _loadRpeSetting() async {
@@ -4793,13 +5164,92 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
     super.dispose();
   }
 
+  /// The session as the rows show it. An exercise whose sets weren't touched
+  /// keeps its exact grouping (drop sets stay under their set); a skipped
+  /// one stays skipped only while it still has no sets.
   List<ExerciseEntry> _buildEntries() {
-    return List.generate(_exercises.length, (i) {
-      return ExerciseEntry(
-        exercise: _exercises[i],
-        sets: _editableSets[i],
-        notes: _exerciseNotes[i],
+    final out = <ExerciseEntry>[];
+    for (final r in _rows) {
+      if (r.leaving) continue;
+      final sets = [for (final s in r.liveSets) s.value];
+      final o = r.original;
+      final untouched = sets.length == r.originalSets.length &&
+          Iterable<int>.generate(sets.length)
+              .every((i) => identical(sets[i], r.originalSets[i]));
+      final skipped = o.isSkipped && sets.isEmpty;
+      out.add(ExerciseEntry(
+        exercise: o.exercise,
+        logicalSets: untouched ? o.logicalSets : null,
+        sets: untouched ? null : sets,
+        notes: o.notes,
+        isSkipped: skipped,
+        skipReason: skipped ? o.skipReason : null,
+        isSubstitution: o.isSubstitution,
+        substitutedForExerciseId: o.substitutedForExerciseId,
+        substitutedForExerciseName: o.substitutedForExerciseName,
+        isTemporaryAddition: o.isTemporaryAddition,
+      ));
+    }
+    return out;
+  }
+
+  // Each edit keeps everything the row doesn't show: a timed hold's seconds,
+  // a cardio set's metres, a bodyweight set's belt load.
+  static SetEntry _edited(
+    SetEntry s, {
+    double? weight,
+    double? externalLoadKg,
+    int? reps,
+    double? Function()? rpe,
+    SetType? setType,
+  }) =>
+      SetEntry(
+        weight: weight ?? s.weight,
+        reps: reps ?? s.reps,
+        rpe: rpe != null ? rpe() : s.rpe,
+        setType: setType ?? s.setType,
+        durationSeconds: s.durationSeconds,
+        distanceMeters: s.distanceMeters,
+        externalLoadKg: externalLoadKg ?? s.externalLoadKg,
       );
+
+  void _removeSet(_EditExerciseRow row, _EditSetRow set) {
+    KHaptics.select();
+    // Reduced motion: gone at once. Otherwise it leaves the session now and
+    // its row folds away (see _SizeFade), then drops out of the list.
+    if (KMotion.reduced(context)) {
+      setState(() => row.sets.remove(set));
+    } else {
+      setState(() => set.leaving = true);
+    }
+  }
+
+  void _removeExercise(_EditExerciseRow row) {
+    KHaptics.select();
+    if (KMotion.reduced(context)) {
+      setState(() => _rows.remove(row));
+    } else {
+      setState(() => row.leaving = true);
+    }
+  }
+
+  void _addSet(_EditExerciseRow row) {
+    KHaptics.select();
+    setState(() {
+      final live = row.liveSets.toList();
+      final last = live.isNotEmpty ? live.last.value : const SetEntry(weight: 20, reps: 10);
+      row.sets.add(_EditSetRow(
+        _newId(),
+        SetEntry(
+          weight: last.weight,
+          reps: last.reps,
+          setType: SetType.normal,
+          durationSeconds: last.durationSeconds,
+          distanceMeters: last.distanceMeters,
+          externalLoadKg: last.externalLoadKg,
+        ),
+        entering: true,
+      ));
     });
   }
 
@@ -4954,7 +5404,7 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
                   keyboardType: TextInputType.number,
                   style: _num(14),
                   cursorColor: KColor.ink,
-                  decoration: _fieldDecoration(suffix: 'min'),
+                  decoration: _fieldDecoration(hint: 'Not logged', suffix: 'min'),
                 ),
                 const SizedBox(height: KSpacing.lg),
                 Text('Session notes', style: _formLabel),
@@ -4974,232 +5424,216 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
           ),
           const SizedBox(height: KSpacing.xxl),
 
-          // Exercise Sets editor
+          // Exercise Sets editor. Cards and set rows are keyed by ids that
+          // never change while the editor is open, so a field always edits
+          // the set it shows, whatever is removed around it.
           const _SectionHeader('Sets'),
-          ...List.generate(_exercises.length, (exIdx) {
-            final exercise = _exercises[exIdx];
-            final setsList = _editableSets[exIdx];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: KSpacing.md),
-              child: KCard(
-                padding: const EdgeInsets.fromLTRB(14, 6, 6, KSpacing.md),
-                borderRadius: KRadius.lg,
-                boxShadow: const [],
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            exercise.name,
-                            style: KText.h3.copyWith(fontSize: 14),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Remove ${exercise.name}',
-                          icon: Icon(
-                            Icons.delete_outline,
-                            color: KColor.danger,
-                            size: 18,
-                          ),
-                          onPressed: () {
-                            KHaptics.select();
-                            setState(() {
-                              _exercises.removeAt(exIdx);
-                              _editableSets.removeAt(exIdx);
-                              _exerciseNotes.removeAt(exIdx);
-                            });
-                          },
-                        ),
-                      ],
+          for (final row in _rows)
+            _SizeFade(
+              key: ValueKey('exercise-${row.id}'),
+              visible: !row.leaving,
+              onGone: () => setState(() => _rows.remove(row)),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: KSpacing.md),
+                child: _exerciseCard(row),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _exerciseCard(_EditExerciseRow row) {
+    var number = 0;
+    return IgnorePointer(
+      ignoring: row.leaving,
+      child: ExcludeSemantics(
+        excluding: row.leaving,
+        child: KCard(
+          padding: const EdgeInsets.fromLTRB(14, 6, 6, KSpacing.md),
+          borderRadius: KRadius.lg,
+          boxShadow: const [],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      row.exercise.name,
+                      style: KText.h3.copyWith(fontSize: 14),
                     ),
-                    const SizedBox(height: 2),
-                    ...List.generate(setsList.length, (setIdx) {
-                      final set = setsList[setIdx];
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 6.0, right: 4),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 22,
-                              height: 22,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: KColor.fg.withValues(
-                                  alpha: KColor.isDark ? 0.07 : 0.06,
-                                ),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Text(
-                                '${setIdx + 1}',
-                                style: _num(11, color: KColor.textSecondary),
-                              ),
-                            ),
-                            const SizedBox(width: KSpacing.sm),
-                            Expanded(
-                              child: _EditTextField(
-                                key: ValueKey('ex-$exIdx-set-$setIdx-weight'),
-                                label: 'kg',
-                                initialValue: set.weight.toString(),
-                                onChanged: (val) {
-                                  final d = double.tryParse(val) ?? 0.0;
-                                  final cur = setsList[setIdx];
-                                  setsList[setIdx] = SetEntry(
-                                    weight: d,
-                                    reps: cur.reps,
-                                    rpe: cur.rpe,
-                                    setType: cur.setType,
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: _EditTextField(
-                                key: ValueKey('ex-$exIdx-set-$setIdx-reps'),
-                                label: 'reps',
-                                initialValue: set.reps.toString(),
-                                onChanged: (val) {
-                                  final r = int.tryParse(val) ?? 0;
-                                  final cur = setsList[setIdx];
-                                  setsList[setIdx] = SetEntry(
-                                    weight: cur.weight,
-                                    reps: r,
-                                    rpe: cur.rpe,
-                                    setType: cur.setType,
-                                  );
-                                },
-                              ),
-                            ),
-                            if (_enableRpeTracking) ...[
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: _EditTextField(
-                                  key: ValueKey('ex-$exIdx-set-$setIdx-rpe'),
-                                  label: 'RPE',
-                                  initialValue: set.rpe?.toString() ?? '',
-                                  onChanged: (val) {
-                                    final r = double.tryParse(val);
-                                    final cur = setsList[setIdx];
-                                    setsList[setIdx] = SetEntry(
-                                      weight: cur.weight,
-                                      reps: cur.reps,
-                                      rpe: r,
-                                      setType: cur.setType,
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
-                            const SizedBox(width: 4),
-                            DropdownButton<SetType>(
-                              value: set.setType,
-                              dropdownColor: KColor.surface,
-                              isDense: true,
-                              borderRadius: KRadius.sm,
-                              underline: const SizedBox.shrink(),
-                              iconSize: 18,
-                              iconEnabledColor: KColor.textMuted,
-                              style: KText.caption.copyWith(
-                                color: KColor.textPrimary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                              items: SetType.values.map((t) {
-                                return DropdownMenuItem(
-                                  value: t,
-                                  child: Text(t.shortLabel),
-                                );
-                              }).toList(),
-                              onChanged: (newType) {
-                                if (newType != null) {
-                                  KHaptics.select();
-                                  setState(() {
-                                    final cur = setsList[setIdx];
-                                    setsList[setIdx] = SetEntry(
-                                      weight: cur.weight,
-                                      reps: cur.reps,
-                                      rpe: cur.rpe,
-                                      setType: newType,
-                                    );
-                                  });
-                                }
-                              },
-                            ),
-                            IconButton(
-                              tooltip: 'Remove set ${setIdx + 1}',
-                              visualDensity: VisualDensity.compact,
-                              constraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              padding: EdgeInsets.zero,
-                              icon: Icon(
-                                Icons.remove_circle_outline,
-                                color: KColor.textMuted,
-                                size: 17,
-                              ),
-                              onPressed: () {
-                                setState(() {
-                                  setsList.removeAt(setIdx);
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                    const SizedBox(height: 4),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: KColor.textPrimary,
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: KRadius.pill,
-                        ),
-                        side: BorderSide(
-                          color: KColor.fg.withValues(
-                            alpha: KColor.isDark ? 0.18 : 0.2,
-                          ),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        minimumSize: const Size(0, 48),
-                      ),
-                      icon: Icon(
-                        Icons.add,
-                        size: 16,
-                        color: KColor.textPrimary,
-                      ),
-                      label: Text(
-                        'Add set',
-                        style: KText.caption.copyWith(
-                          fontSize: 13,
-                          color: KColor.textPrimary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      onPressed: () {
-                        KHaptics.select();
-                        setState(() {
-                          final lastSet = setsList.isNotEmpty
-                              ? setsList.last
-                              : const SetEntry(weight: 20, reps: 10);
-                          setsList.add(
-                            SetEntry(
-                              weight: lastSet.weight,
-                              reps: lastSet.reps,
-                              setType: SetType.normal,
-                            ),
-                          );
-                        });
-                      },
+                  ),
+                  IconButton(
+                    tooltip: 'Remove ${row.exercise.name}',
+                    icon: Icon(
+                      Icons.delete_outline,
+                      color: KColor.textSecondary,
+                      size: 18,
                     ),
-                  ],
+                    onPressed: () => _removeExercise(row),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              for (final set in row.sets)
+                _SizeFade(
+                  key: ValueKey('set-${set.id}'),
+                  visible: !set.leaving,
+                  animateIn: set.entering,
+                  onGone: () => setState(() => row.sets.remove(set)),
+                  child: _setRow(row, set, set.leaving ? set.number : ++number),
+                ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: KColor.textPrimary,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: KRadius.pill,
+                  ),
+                  side: BorderSide(
+                    color: KColor.fg.withValues(
+                      alpha: KColor.isDark ? 0.18 : 0.2,
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  minimumSize: const Size(0, 48),
+                ),
+                icon: Icon(
+                  Icons.add,
+                  size: 16,
+                  color: KColor.textPrimary,
+                ),
+                label: Text(
+                  'Add set',
+                  style: KText.caption.copyWith(
+                    fontSize: 13,
+                    color: KColor.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onPressed: () => _addSet(row),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _setRow(_EditExerciseRow row, _EditSetRow set, int number) {
+    set.number = number;
+    final s = set.value;
+    // A bodyweight set's kilos are its belt load (the plain weight is 0
+    // there and counts for nothing), so that is what its field edits.
+    final belt = s.externalLoadKg != null;
+    return IgnorePointer(
+      ignoring: set.leaving,
+      child: ExcludeSemantics(
+        excluding: set.leaving,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 6.0, right: 4),
+          child: Row(
+            children: [
+              Container(
+                width: 22,
+                height: 22,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: KColor.fg.withValues(
+                    alpha: KColor.isDark ? 0.07 : 0.06,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '$number',
+                  style: _num(11, color: KColor.textSecondary),
                 ),
               ),
-            );
-          }),
-        ],
+              const SizedBox(width: KSpacing.sm),
+              Expanded(
+                child: _EditTextField(
+                  key: ValueKey('set-${set.id}-weight'),
+                  label: 'kg',
+                  initialValue: _fieldNum(belt ? s.externalLoadKg! : s.weight),
+                  onChanged: (val) {
+                    final kg = double.tryParse(val) ?? 0.0;
+                    set.value = belt
+                        ? _edited(set.value, externalLoadKg: kg)
+                        : _edited(set.value, weight: kg);
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _EditTextField(
+                  key: ValueKey('set-${set.id}-reps'),
+                  label: 'reps',
+                  decimal: false,
+                  initialValue: '${s.reps}',
+                  onChanged: (val) =>
+                      set.value = _edited(set.value, reps: int.tryParse(val) ?? 0),
+                ),
+              ),
+              if (_enableRpeTracking) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _EditTextField(
+                    key: ValueKey('set-${set.id}-rpe'),
+                    label: 'RPE',
+                    initialValue: s.rpe == null ? '' : _fieldNum(s.rpe!),
+                    onChanged: (val) {
+                      // Cleared means no RPE, not the old one.
+                      final rpe = double.tryParse(val);
+                      set.value = _edited(set.value, rpe: () => rpe);
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(width: 4),
+              DropdownButton<SetType>(
+                value: s.setType,
+                dropdownColor: KColor.surface,
+                isDense: true,
+                borderRadius: KRadius.sm,
+                underline: const SizedBox.shrink(),
+                iconSize: 18,
+                iconEnabledColor: KColor.textMuted,
+                style: KText.caption.copyWith(
+                  color: KColor.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+                items: SetType.values.map((t) {
+                  return DropdownMenuItem(
+                    value: t,
+                    child: Text(t.shortLabel),
+                  );
+                }).toList(),
+                onChanged: (newType) {
+                  if (newType == null) return;
+                  KHaptics.select();
+                  setState(() => set.value = _edited(set.value, setType: newType));
+                },
+              ),
+              IconButton(
+                tooltip: 'Remove set $number',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(
+                  minWidth: 48,
+                  minHeight: 48,
+                ),
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.remove_circle_outline,
+                  color: KColor.textMuted,
+                  size: 17,
+                ),
+                onPressed: () => _removeSet(row, set),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -5237,10 +5671,12 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
     }
   }
 
+  /// The one save. A failure keeps the editor open with every edit in place,
+  /// says so once and offers to try again; the button never stays spinning.
+  /// The detail page only adopts the saved session, it doesn't save again.
   Future<void> _saveChanges() async {
     if (_saving) return;
-    setState(() => _saving = true);
-    final dur = int.tryParse(_durationCtrl.text) ?? 45;
+    final minutes = int.tryParse(_durationCtrl.text.trim());
     final updated = WorkoutSession(
       id: widget.session.id,
       date: _date,
@@ -5249,17 +5685,121 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
       wasManuallySelected: widget.session.wasManuallySelected,
       entries: _buildEntries(),
       notes: _notesCtrl.text.trim().isNotEmpty ? _notesCtrl.text.trim() : null,
-      durationMinutes: dur,
+      durationMinutes: minutes != null && minutes > 0 ? minutes : null,
       status: widget.session.status,
       plannedExercises: widget.session.plannedExercises,
+      lastExerciseIndex: widget.session.lastExerciseIndex,
     );
-
-    await WorkoutService.instance.saveSession(updated);
-    if (mounted) {
-      // The detail page pushed this route typed <WorkoutSession>, so the
-      // result must be the session (popping `true` would be a type error).
-      Navigator.pop(context, updated);
+    final toaster = KToaster.of(context);
+    final navigator = Navigator.of(context);
+    setState(() => _saving = true);
+    try {
+      await WorkoutService.instance.saveSession(updated);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      KHaptics.reject();
+      toaster.show(
+        "Couldn't save your changes.",
+        kind: KToastKind.error,
+        actionLabel: 'Try again',
+        onAction: _saveChanges,
+      );
+      return;
     }
+    if (!mounted) return;
+    // The detail page pushed this route typed <WorkoutSession>, so the
+    // result must be the session (popping `true` would be a type error).
+    navigator.pop(updated);
+  }
+}
+
+/// Folds a row in (size and fade) when it mounts with [animateIn], and out
+/// when [visible] turns false, then calls [onGone] so the owner drops it.
+/// Height and opacity only, eased out on the way in and accelerating out.
+/// Under reduced motion the owner removes rows directly, so nothing folds.
+class _SizeFade extends StatefulWidget {
+  const _SizeFade({
+    super.key,
+    required this.visible,
+    required this.child,
+    this.onGone,
+    this.animateIn = false,
+  });
+
+  final bool visible;
+  final bool animateIn;
+  final VoidCallback? onGone;
+  final Widget child;
+
+  @override
+  State<_SizeFade> createState() => _SizeFadeState();
+}
+
+class _SizeFadeState extends State<_SizeFade> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    value: widget.animateIn ? 0 : 1,
+  );
+  late final Animation<double> _t = CurvedAnimation(
+    parent: _ctrl,
+    curve: KMotion.easeOut,
+    reverseCurve: KMotion.accelerate,
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (widget.animateIn && widget.visible) _show();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SizeFade old) {
+    super.didUpdateWidget(old);
+    if (old.visible == widget.visible) return;
+    widget.visible ? _show() : _hide();
+  }
+
+  void _show() {
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) {
+      _ctrl.value = 1;
+      return;
+    }
+    _ctrl.animateTo(1, duration: d);
+  }
+
+  void _hide() {
+    final d = KMotion.of(context, KMotion.quick);
+    void gone() {
+      if (mounted) widget.onGone?.call();
+    }
+
+    if (d == Duration.zero) {
+      _ctrl.value = 0;
+      // Not during this build: the owner's setState comes next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => gone());
+      return;
+    }
+    _ctrl.animateBack(0, duration: d).whenCompleteOrCancel(gone);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizeTransition(
+      sizeFactor: _t,
+      axisAlignment: -1,
+      child: FadeTransition(opacity: _t, child: widget.child),
+    );
   }
 }
 
@@ -5268,11 +5808,15 @@ class _EditTextField extends StatefulWidget {
   final String initialValue;
   final ValueChanged<String> onChanged;
 
+  /// Kilos and RPE take a decimal point; reps don't.
+  final bool decimal;
+
   const _EditTextField({
     super.key,
     required this.label,
     required this.initialValue,
     required this.onChanged,
+    this.decimal = true,
   });
 
   @override
@@ -5298,7 +5842,7 @@ class _EditTextFieldState extends State<_EditTextField> {
   Widget build(BuildContext context) {
     return TextField(
       controller: _ctrl,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
       style: _num(14),
       cursorColor: KColor.ink,
       onChanged: widget.onChanged,

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import '../models/workout_split.dart';
 import '../models/exercise_definition.dart';
@@ -63,6 +66,17 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
   late final TextEditingController _searchController;
   late final FocusNode _searchFocusNode;
 
+  /// One scored search of the ~1,400-movement catalog takes longer than a
+  /// frame on a phone (about 33 ms in a debug test run), so typing waits for
+  /// a short pause before searching; the typed letter itself shows at once.
+  static const Duration _searchPause = Duration(milliseconds: 100);
+  Timer? _searchDebounce;
+
+  /// Whether the field is empty (drives the clear button without rebuilding
+  /// the sheet on every keystroke).
+  bool _fieldEmpty = true;
+
+  /// The query the list was searched for (lags the field by [_searchPause]).
   String _query = '';
   String _selectedCategory = 'ALL';
   String _selectedEquipment = 'ALL';
@@ -72,6 +86,16 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
   Map<String, int> _cachedEqCounts = {};
   Set<String> _splitIds = const {};
   Set<String> _recentIds = const {};
+
+  final ScrollController _resultsScroll = ScrollController();
+
+  /// Live favourites, for the hearts: a toggle repaints only them.
+  final ValueNotifier<Set<String>> _favs = ValueNotifier<Set<String>>(const <String>{});
+
+  /// Favourites as the sheet opened. This is what orders the list, so a
+  /// heart never re-sorts the rows under the thumb; a toggle moves its row
+  /// the next time the picker opens.
+  Set<String> _favOrder = const {};
 
   static const List<String> _categories = [
     'ALL',
@@ -104,7 +128,19 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     _searchController.addListener(_onSearchChanged);
     _searchFocusNode.addListener(_onFocusChanged);
     ExerciseLibraryService.instance.addListener(_onLibraryUpdated);
-    UserExercisePreferencesService.instance.initialize();
+
+    final prefs = UserExercisePreferencesService.instance;
+    _favs.value = prefs.favorites;
+    _favOrder = _favs.value;
+    prefs.initialize().then((_) {
+      // First open of the app: the saved favourites land after the list.
+      if (!mounted || setEquals(prefs.favorites, _favOrder)) return;
+      setState(() {
+        _favs.value = prefs.favorites;
+        _favOrder = _favs.value;
+        _recomputeData();
+      });
+    });
 
     _recomputeData();
 
@@ -118,11 +154,14 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.removeListener(_onSearchChanged);
     _searchFocusNode.removeListener(_onFocusChanged);
     ExerciseLibraryService.instance.removeListener(_onLibraryUpdated);
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _resultsScroll.dispose();
+    _favs.dispose();
     super.dispose();
   }
 
@@ -134,11 +173,29 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   void _onSearchChanged() {
     final text = _searchController.text;
-    if (_query != text) {
-      setState(() {
-        _query = text;
-        _recomputeData();
-      });
+    if (text.isEmpty != _fieldEmpty) {
+      setState(() => _fieldEmpty = text.isEmpty);
+    }
+    _searchDebounce?.cancel();
+    if (_query == text) return;
+    // Clearing is instant; typing searches once the letters pause.
+    if (text.trim().isEmpty) {
+      _applyQuery(text);
+    } else {
+      _searchDebounce = Timer(_searchPause, () => _applyQuery(text));
+    }
+  }
+
+  void _applyQuery(String text) {
+    _searchDebounce?.cancel();
+    if (!mounted || _query == text) return;
+    setState(() {
+      _query = text;
+      _recomputeData();
+    });
+    // A new query starts at its best match, wherever the last list was.
+    for (final p in _resultsScroll.positions) {
+      if (p.pixels != 0) p.jumpTo(0);
     }
   }
 
@@ -183,40 +240,18 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
       return;
     }
 
-    // Typing: the list and both chip counts each needed a full scored search
-    // of the ~1,400-movement catalog (three per keystroke). The counts only
-    // need the matches under the *other* filter, so memoise by filter pair:
-    // with no filters (the common case while typing) all three share one
-    // search, and with one filter set they share two.
-    final memo = <String, List<ExerciseSearchResult>>{};
-    List<ExerciseSearchResult> run(String cat, String eq) => memo['$cat|$eq'] ??= lib.searchDetailed(
-          query: _query,
-          category: cat,
-          equipmentGroup: eq,
-          excludeIds: widget.excludeIds,
-          splitExerciseIds: splitIds,
-          recentExerciseIds: recentIds,
-          limit: 1500,
-        );
-
-    final both = run(_selectedCategory, _selectedEquipment);
-    _cachedResults = both.length > 150 ? both.sublist(0, 150) : both;
-
-    final catCounts = <String, int>{'ALL': 0};
-    for (final r in run('ALL', _selectedEquipment)) {
-      catCounts['ALL'] = catCounts['ALL']! + 1;
-      final c = r.definition.category;
-      catCounts[c] = (catCounts[c] ?? 0) + 1;
-    }
-    _cachedCatCounts = catCounts;
-
-    final eqCounts = <String, int>{'ALL': 0};
-    for (final r in run(_selectedCategory, 'ALL')) {
-      eqCounts['ALL'] = eqCounts['ALL']! + 1;
-      final g = r.definition.equipmentGroup;
-      eqCounts[g] = (eqCounts[g] ?? 0) + 1;
-    }
-    _cachedEqCounts = eqCounts;
+    // Typing: one scored search, for the list. The chips drop their counts
+    // while a query is in (each count was another full search of the
+    // catalog, up to three per keystroke).
+    _cachedResults = lib.searchDetailed(
+      query: _query,
+      category: _selectedCategory,
+      equipmentGroup: _selectedEquipment,
+      excludeIds: widget.excludeIds,
+      splitExerciseIds: splitIds,
+      recentExerciseIds: recentIds,
+      limit: 150,
+    );
   }
 
   void _selectExercise(ExerciseDefinition def) {
@@ -230,10 +265,10 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   void _toggleFavorite(String exerciseId) {
     KHaptics.select();
-    setState(() {
-      UserExercisePreferencesService.instance.toggleFavorite(exerciseId);
-      _recomputeData();
-    });
+    final prefs = UserExercisePreferencesService.instance;
+    prefs.toggleFavorite(exerciseId); // saved in the background
+    // Only the hearts listen; the list keeps its order (see _favOrder).
+    _favs.value = prefs.favorites;
   }
 
   Future<void> _createCustomExercise() async {
@@ -250,6 +285,8 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
       text: name,
       selection: TextSelection.collapsed(offset: name.length),
     );
+    // A tapped correction is a decision, not typing: search at once.
+    _applyQuery(name);
   }
 
   /// The user's custom exercises under the current filters, newest first.
@@ -304,7 +341,6 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     // Empty query: your own exercises → favourites → recent → everything
     // else (popular first). Customs are listed in full: the popularity cap
     // on the browse list would otherwise hide them.
-    final prefs = UserExercisePreferencesService.instance;
     final own = _ownExercises();
     final ownIds = {for (final r in own) r.definition.id};
     final favs = <ExerciseSearchResult>[];
@@ -316,7 +352,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     }
     for (final r in otherMatches) {
       if (ownIds.contains(r.definition.id)) continue;
-      if (prefs.isFavorite(r.definition.id)) {
+      if (_favOrder.contains(r.definition.id)) {
         favs.add(r);
       } else if (_recentIds.contains(r.definition.id)) {
         recents.add(r);
@@ -345,8 +381,10 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final bottomInset = media.viewInsets.bottom;
+    // Size and text scale only: the keyboard's inset is read by
+    // [_KeyboardInset] alone, so its slide never rebuilds the sheet.
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final textScaler = MediaQuery.textScalerOf(context);
 
     final isSearching = _query.trim().isNotEmpty;
     final bestMatches = isSearching
@@ -357,15 +395,13 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         : _cachedResults;
 
     final isEmpty = _cachedResults.isEmpty;
-    // Result-group key: the list crossfades when the group changes (mode,
-    // filters or the top hit) — never a per-row stagger on each keystroke.
-    final groupKey = isEmpty
-        ? 'zero|$_selectedCategory|$_selectedEquipment'
-        : '${isSearching ? 'search' : 'browse'}|$_selectedCategory|$_selectedEquipment|'
-            '${_cachedResults.first.definition.id}';
+    // Result-group key: the list fades in when the mode or a filter changes.
+    // Typing never changes it, so the rows update in place as letters land.
+    final mode = isEmpty ? 'empty' : (isSearching ? 'search' : 'browse');
+    final groupKey = '$mode|$_selectedCategory|$_selectedEquipment';
 
     // 48dp rows so every filter chip is a full-size touch target.
-    final chipRowHeight = media.textScaler.scale(48).clamp(48.0, 80.0);
+    final chipRowHeight = textScaler.scale(48).clamp(48.0, 80.0);
 
     return PopScope(
       canPop: !_searchFocusNode.hasFocus,
@@ -375,10 +411,9 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
           _searchFocusNode.unfocus();
         }
       },
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottomInset),
+      child: _KeyboardInset(
         child: Container(
-          constraints: BoxConstraints(maxHeight: media.size.height * 0.90),
+          constraints: BoxConstraints(maxHeight: screenHeight * 0.90),
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: KColor.surface,
@@ -454,7 +489,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                           size: 20,
                         ),
                       ),
-                      suffixIcon: _query.isNotEmpty
+                      suffixIcon: !_fieldEmpty
                           ? IconButton(
                               tooltip: 'Clear search',
                               icon: Icon(Icons.clear_rounded, color: KColor.textSecondary, size: 18),
@@ -495,12 +530,13 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                   itemBuilder: (context, i) {
                     final cat = _categories[i];
                     final isSelected = _selectedCategory.toUpperCase() == cat.toUpperCase();
-                    final count = _cachedCatCounts[cat] ?? 0;
+                    final name = cat == 'ALL' ? 'All' : cat;
 
                     return Padding(
                       padding: const EdgeInsets.only(right: KSpacing.sm),
                       child: _filterChip(
-                        label: '${cat == 'ALL' ? 'All' : cat} ($count)',
+                        // Counts only while browsing; a query hides them.
+                        label: isSearching ? name : '$name (${_cachedCatCounts[cat] ?? 0})',
                         isSelected: isSelected,
                         accent: KColor.ink,
                         onSelected: (selected) {
@@ -526,12 +562,12 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                   itemBuilder: (context, i) {
                     final eq = _equipmentGroups[i];
                     final isSelected = _selectedEquipment.toUpperCase() == eq.toUpperCase();
-                    final count = _cachedEqCounts[eq] ?? 0;
+                    final name = eq == 'ALL' ? 'All' : eq;
 
                     return Padding(
                       padding: const EdgeInsets.only(right: KSpacing.sm),
                       child: _filterChip(
-                        label: '${eq == 'ALL' ? 'All' : eq} ($count)',
+                        label: isSearching ? name : '$name (${_cachedEqCounts[eq] ?? 0})',
                         isSelected: isSelected,
                         accent: KColor.ink,
                         onSelected: (selected) {
@@ -554,7 +590,9 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                 padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg),
                 child: Semantics(
                   button: true,
-                  label: 'Create custom exercise',
+                  label: 'Create a custom exercise',
+                  // excludeSemantics drops the InkWell's tap: re-expose it.
+                  onTap: _createCustomExercise,
                   excludeSemantics: true,
                   child: Material(
                     type: MaterialType.transparency,
@@ -585,7 +623,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                '+ Create Custom Exercise',
+                                'Create a custom exercise',
                                 style: KText.bodyMedium.copyWith(
                                   color: KColor.textPrimary,
                                   fontSize: 14,
@@ -607,24 +645,18 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
               // 6. Ranked Exercise List View
               Flexible(
+                // Opacity only: the new group fades in quickly and the old
+                // one leaves at once, so two lists never overlap.
                 child: AnimatedSwitcher(
                   duration: KMotion.of(context, KMotion.quick),
-                  switchInCurve: KMotion.decelerate,
-                  switchOutCurve: KMotion.accelerate,
+                  reverseDuration: Duration.zero,
+                  switchInCurve: KMotion.easeOut,
                   layoutBuilder: (current, previous) => Stack(
                     alignment: Alignment.topCenter,
                     children: [...previous, ?current],
                   ),
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.012),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  ),
+                  transitionBuilder: (child, animation) =>
+                      FadeTransition(opacity: animation, child: child),
                   child: KeyedSubtree(
                     key: ValueKey(groupKey),
                     child: isEmpty
@@ -658,7 +690,9 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         style: KText.caption.copyWith(
           color: isSelected ? KColor.onInk : KColor.textSecondary,
           fontSize: 13,
-          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+          // One weight either way, so selecting a chip never changes its
+          // width and nudges the row (bold text, if asked for, wins).
+          fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.w700 : FontWeight.w600,
           height: 1.2,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
@@ -687,18 +721,36 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
   }
 
   Widget _buildResultsList(List<_Entry> entries) {
+    // Rows are keyed by exercise, so a row that moves while typing keeps its
+    // element (and its decoded thumbnail) instead of showing another row's
+    // photo. One key per exercise: a repeat keeps no key.
+    final rowKeys = List<Key?>.filled(entries.length, null);
+    final indexOfKey = <Key, int>{};
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      if (e is! _RowEntry) continue;
+      final key = ValueKey<String>('row-${e.result.definition.id}');
+      if (indexOfKey.containsKey(key)) continue;
+      indexOfKey[key] = i;
+      rowKeys[i] = key;
+    }
     return ListView.builder(
+      controller: _resultsScroll,
       physics: const BouncingScrollPhysics(),
       padding: EdgeInsets.only(
         top: KSpacing.xs,
-        bottom: KSpacing.lg + MediaQuery.paddingOf(context).bottom,
+        // viewPadding, not padding: the keyboard doesn't change it, so its
+        // slide never rebuilds the sheet.
+        bottom: KSpacing.lg + MediaQuery.viewPaddingOf(context).bottom,
       ),
       itemCount: entries.length,
+      findChildIndexCallback: (key) => indexOfKey[key],
       itemBuilder: (context, i) => switch (entries[i]) {
         _HeaderEntry(:final title, :final accent, :final icon) =>
           _buildSectionHeader(title, accent, icon),
         _DidYouMeanEntry(:final definition) => _buildDidYouMean(definition),
-        _RowEntry(:final result, :final isBest) => _buildExerciseRow(result, isBest: isBest),
+        _RowEntry(:final result, :final isBest) =>
+          _buildExerciseRow(result, isBest: isBest, key: rowKeys[i]),
       },
     );
   }
@@ -734,6 +786,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
       child: Semantics(
         button: true,
         label: 'Did you mean ${def.displayName}?',
+        onTap: () => _applySuggestion(def.displayName),
         excludeSemantics: true,
         child: Material(
           type: MaterialType.transparency,
@@ -778,13 +831,13 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     );
   }
 
-  Widget _buildExerciseRow(ExerciseSearchResult result, {required bool isBest}) {
+  Widget _buildExerciseRow(ExerciseSearchResult result, {required bool isBest, Key? key}) {
     final def = result.definition;
-    final isFav = UserExercisePreferencesService.instance.isFavorite(def.id);
     final isSplit = _splitIds.contains(def.id);
     final reasonLabel = result.matchReason.label;
 
     return Material(
+      key: key,
       type: MaterialType.transparency,
       child: InkWell(
         onTap: () => _selectExercise(def),
@@ -847,10 +900,18 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (isFav) ...[
-                          const SizedBox(width: 6),
-                          Icon(Icons.favorite_rounded, color: KColor.ember, size: 14),
-                        ],
+                        // Follows a toggle in place; the row doesn't move.
+                        ValueListenableBuilder<Set<String>>(
+                          valueListenable: _favs,
+                          builder: (context, favs, _) => favs.contains(def.id)
+                              ? Padding(
+                                  padding: const EdgeInsetsDirectional.only(start: 6),
+                                  child: ExcludeSemantics(
+                                    child: Icon(Icons.favorite_rounded, color: KColor.ember, size: 14),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                         if (isSplit) ...[
                           const SizedBox(width: 6),
                           Container(
@@ -912,23 +973,37 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                 ),
               ),
 
-              // Favorite Quick Toggle
-              IconButton(
-                tooltip: isFav ? 'Remove from favourites' : 'Add to favourites',
-                icon: AnimatedSwitcher(
-                  duration: KMotion.of(context, KMotion.standard),
-                  switchInCurve: KMotion.overshoot,
-                  transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
-                  child: Icon(
-                    isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                    key: ValueKey(isFav),
-                    color: isFav ? KColor.ember : KColor.textMuted,
-                    size: 19,
-                  ),
-                ),
-                onPressed: () => _toggleFavorite(def.id),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                padding: EdgeInsets.zero,
+              // Favourite toggle: only this heart (and the one by the name)
+              // repaints; the glyph swap fades and settles from 85%.
+              ValueListenableBuilder<Set<String>>(
+                valueListenable: _favs,
+                builder: (context, favs, _) {
+                  final isFav = favs.contains(def.id);
+                  return IconButton(
+                    tooltip: isFav ? 'Remove from favourites' : 'Add to favourites',
+                    icon: AnimatedSwitcher(
+                      duration: KMotion.of(context, KMotion.quick),
+                      switchInCurve: KMotion.easeOut,
+                      switchOutCurve: KMotion.easeOut,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(
+                          scale: anim.drive(Tween<double>(begin: 0.85, end: 1)),
+                          child: child,
+                        ),
+                      ),
+                      child: Icon(
+                        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        key: ValueKey(isFav),
+                        color: isFav ? KColor.ember : KColor.textMuted,
+                        size: 19,
+                      ),
+                    ),
+                    onPressed: () => _toggleFavorite(def.id),
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    padding: EdgeInsets.zero,
+                  );
+                },
               ),
 
               // Detail Info Button
@@ -952,7 +1027,29 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     );
   }
 
+  bool get _filtersOn => _selectedCategory != 'ALL' || _selectedEquipment != 'ALL';
+
+  void _clearFilters() {
+    KHaptics.select();
+    setState(() {
+      _selectedCategory = 'ALL';
+      _selectedEquipment = 'ALL';
+      _recomputeData();
+    });
+  }
+
+  /// Nothing to show. With a filter on, the filter is the likely cause, so
+  /// clearing it is the action; otherwise the query found nothing in the
+  /// catalog and making your own is the way forward.
   Widget _buildZeroResultsView(BuildContext context) {
+    final q = _query.trim();
+    final filtered = _filtersOn;
+    final String title;
+    if (filtered) {
+      title = q.isEmpty ? 'Nothing matches these filters' : 'Nothing matches "$q" with these filters';
+    } else {
+      title = q.isEmpty ? 'No exercises to show' : 'No catalog exercises match "$q"';
+    }
     return SingleChildScrollView(
       padding: const EdgeInsets.all(KSpacing.xxl),
       child: Column(
@@ -960,34 +1057,48 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         children: [
           const SizedBox(height: KSpacing.lg),
           // Quiet hairline ring around the "nothing found" glyph.
-          Container(
-            width: 76,
-            height: 76,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: KShade.raised(KColor.isDark ? KColor.card : KColor.cardHigh),
-              border: Border.all(color: _hairline(), width: 1),
+          ExcludeSemantics(
+            child: Container(
+              width: 76,
+              height: 76,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: KShade.raised(KColor.isDark ? KColor.card : KColor.cardHigh),
+                border: Border.all(color: _hairline(), width: 1),
+              ),
+              child: Icon(
+                filtered ? Icons.filter_alt_off_outlined : Icons.search_off_rounded,
+                size: 32,
+                color: KColor.textSecondary,
+              ),
             ),
-            child: Icon(Icons.search_off_rounded, size: 32, color: KColor.textSecondary),
           ),
           const SizedBox(height: KSpacing.lg),
           Text(
-            'No catalog exercises match "$_query"',
+            title,
             style: KText.h3,
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 6),
           Text(
-            'Check the spelling or loosen the filters. Or make your own below.',
+            filtered
+                ? 'Clear the filters to see everything that matches.'
+                : 'Check the spelling, or make your own.',
             style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 14),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: KSpacing.xl),
-          KButton(
-            label: 'Create Custom Exercise',
-            icon: Icons.add_rounded,
-            onTap: _createCustomExercise,
-          ),
+          filtered
+              ? KButton(
+                  label: 'Clear filters',
+                  icon: Icons.filter_alt_off_outlined,
+                  onTap: _clearFilters,
+                )
+              : KButton(
+                  label: 'Create a custom exercise',
+                  icon: Icons.add_rounded,
+                  onTap: _createCustomExercise,
+                ),
         ],
       ),
     );
@@ -998,6 +1109,20 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
 /// Theme hairline: a whisper of white on Carbon, the warm paper border on Paper.
 Color _hairline() => KColor.isDark ? KColor.fg.withValues(alpha: 0.09) : KColor.border;
+
+/// Lifts the sheet above the keyboard. Only this reads the keyboard inset,
+/// and its child is the same widget instance every frame, so the keyboard's
+/// slide rebuilds this padding and nothing under it.
+class _KeyboardInset extends StatelessWidget {
+  const _KeyboardInset({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: child,
+      );
+}
 
 class _TrainBadge extends StatelessWidget {
   const _TrainBadge({required this.icon});

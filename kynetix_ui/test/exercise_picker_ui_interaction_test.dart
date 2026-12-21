@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kynetix/config/app_theme.dart';
 import 'package:kynetix/models/exercise_definition.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/services/exercise_library_service.dart';
@@ -248,7 +249,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('No catalog exercises match'), findsOneWidget);
-      expect(find.text('Create Custom Exercise'), findsOneWidget);
+      // Sentence case since the picker polish pass; the bar above says the
+      // same, so look for the empty state's own button.
+      expect(find.widgetWithText(KButton, 'Create a custom exercise'), findsOneWidget);
     });
   });
 }

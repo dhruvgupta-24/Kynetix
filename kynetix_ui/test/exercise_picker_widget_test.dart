@@ -51,8 +51,8 @@ void main() {
       expect(find.textContaining('Barbell'), findsWidgets);
       expect(find.textContaining('Dumbbell'), findsWidgets);
 
-      // Check Custom exercise bar
-      expect(find.text('+ Create Custom Exercise'), findsOneWidget);
+      // Check Custom exercise bar (sentence case since the picker polish pass)
+      expect(find.text('Create a custom exercise'), findsOneWidget);
     });
 
     testWidgets('ExercisePickerSheet filters dynamically on search text entry',

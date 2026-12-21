@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import '../models/exercise_definition.dart';
+import '../models/workout_session.dart' show SetEntry;
 import '../models/workout_split.dart';
 import '../services/workout_service.dart';
 import '../services/profile_service.dart';
 import '../services/strength_standards_service.dart';
 import '../widgets/strength_standard_card.dart';
 import '../config/app_theme.dart';
+import '../ui/k_rolling.dart';
 import '../widgets/exercise_media_widget.dart';
 
 /// Shows the detailed anatomical information, step-by-step cues, equipment info,
@@ -25,7 +27,7 @@ Future<Exercise?> showExerciseDetailSheet(
   );
 }
 
-class ExerciseDetailSheet extends StatelessWidget {
+class ExerciseDetailSheet extends StatefulWidget {
   final ExerciseDefinition definition;
   final bool showAddButton;
 
@@ -36,19 +38,80 @@ class ExerciseDetailSheet extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    // Rebuilds when workout history hydrates or changes, so the bests panel
-    // moves from its loader to real numbers without reopening the sheet.
-    return ListenableBuilder(
-      listenable: WorkoutService.instance,
-      builder: (context, _) => _buildSheet(context),
-    );
+  State<ExerciseDetailSheet> createState() => _ExerciseDetailSheetState();
+
+  /// How many times any sheet has worked out its bests (tests read it to
+  /// prove a live workout's draft saves don't rescan history).
+  @visibleForTesting
+  static int debugBestsComputes = 0;
+}
+
+/// The bests panel's numbers, worked out once per change of saved history.
+class _Bests {
+  const _Bests({
+    required this.ready,
+    required this.hasLogs,
+    required this.maxWeight,
+    required this.maxReps,
+    required this.bestE1rm,
+    required this.lastTopSet,
+    required this.strength,
+  });
+
+  final bool ready;
+  final bool hasLogs;
+  final double maxWeight;
+  final int maxReps;
+  final double bestE1rm;
+  final SetEntry? lastTopSet;
+  final StrengthStandardResult? strength;
+}
+
+class _ExerciseDetailSheetState extends State<ExerciseDetailSheet> {
+  final _svc = WorkoutService.instance;
+
+  /// The history the bests were worked out from (see [_signature]).
+  Object? _source;
+  late _Bests _bests = _computeBests();
+
+  @override
+  void initState() {
+    super.initState();
+    // Moves the bests panel from its loader to real numbers when history
+    // hydrates, without reopening the sheet.
+    _svc.addListener(_onWorkoutsChanged);
   }
 
-  Widget _buildSheet(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final ready = WorkoutService.instance.isReady;
-    final history = WorkoutService.instance.historyFor(definition.id);
+  @override
+  void didUpdateWidget(covariant ExerciseDetailSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.definition.id != widget.definition.id) {
+      _bests = _computeBests();
+    }
+  }
+
+  @override
+  void dispose() {
+    _svc.removeListener(_onWorkoutsChanged);
+    super.dispose();
+  }
+
+  /// Whether history has loaded, and which session objects it holds (a save
+  /// or an edit swaps one in). A live workout's draft save notifies on every
+  /// logged set but changes neither, so it no longer rescans the history and
+  /// rebuilds the sheet underneath the session.
+  Object _signature() => (_svc.isReady, Object.hashAll(_svc.sessions));
+
+  void _onWorkoutsChanged() {
+    if (!mounted || _signature() == _source) return;
+    setState(() => _bests = _computeBests());
+  }
+
+  _Bests _computeBests() {
+    ExerciseDetailSheet.debugBestsComputes++;
+    _source = _signature();
+    final definition = widget.definition;
+    final history = _svc.historyFor(definition.id);
 
     double maxWeight = 0.0;
     int maxReps = 0;
@@ -67,7 +130,6 @@ class ExerciseDetailSheet extends StatelessWidget {
     }
 
     final lastSession = history.isNotEmpty ? history.first : null;
-    final lastTopSet = lastSession?.entry.topWorkingSet;
 
     final userProfile = ProfileService.instance.currentUserProfile;
     final strengthStandard = (hasLogs && bestE1rm > 0 && userProfile != null && userProfile.weight > 0)
@@ -81,8 +143,32 @@ class ExerciseDetailSheet extends StatelessWidget {
           )
         : null;
 
+    return _Bests(
+      ready: _svc.isReady,
+      hasLogs: hasLogs,
+      maxWeight: maxWeight,
+      maxReps: maxReps,
+      bestE1rm: bestE1rm,
+      lastTopSet: lastSession?.entry.topWorkingSet,
+      strength: strengthStandard,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final definition = widget.definition;
+    final showAddButton = widget.showAddButton;
+    final b = _bests;
+    final ready = b.ready;
+    final hasLogs = b.hasLogs;
+    final maxWeight = b.maxWeight;
+    final maxReps = b.maxReps;
+    final bestE1rm = b.bestE1rm;
+    final lastTopSet = b.lastTopSet;
+    final strengthStandard = b.strength;
+
     return Container(
-      constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
       decoration: BoxDecoration(
         color: KColor.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -170,13 +256,13 @@ class ExerciseDetailSheet extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 0. Visual demonstration & media
-                  ClipRRect(
+                  // 0. Visual demonstration & media. The card draws its own
+                  // border at the sheet's object radius; an outer clip at a
+                  // different radius used to cut through that border.
+                  ExerciseMediaWidget(
+                    definition: definition,
+                    height: 190,
                     borderRadius: KRadius.lg,
-                    child: ExerciseMediaWidget(
-                      definition: definition,
-                      height: 190,
-                    ),
                   ),
                   const SizedBox(height: KSpacing.xl),
 
@@ -373,16 +459,13 @@ class ExerciseDetailSheet extends StatelessWidget {
                       Icons.format_list_numbered_rounded,
                     ),
                     const SizedBox(height: KSpacing.md),
+                    // No entrance: the cues sit below the fold, and a reveal
+                    // there only ran unseen during the sheet's rise.
                     for (final (i, text) in definition.instructions.indexed)
-                      KReveal(
-                        index: i,
-                        maxIndex: 8,
-                        rise: 10,
-                        child: _CueRow(
-                          index: i + 1,
-                          text: text,
-                          isLast: i == definition.instructions.length - 1,
-                        ),
+                      _CueRow(
+                        index: i + 1,
+                        text: text,
+                        isLast: i == definition.instructions.length - 1,
                       ),
                   ],
                 ],
@@ -425,6 +508,7 @@ class ExerciseDetailSheet extends StatelessWidget {
   /// Short descriptive line under the title (equipment · primary muscle),
   /// written in sentence case so it never duplicates the uppercase tags.
   String? get _subtitle {
+    final definition = widget.definition;
     final parts = <String>[
       if (definition.equipment.trim().isNotEmpty) definition.equipment.trim(),
       if (definition.bodyPart.trim().isNotEmpty)
@@ -561,14 +645,15 @@ class _StatColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        KAnimatedCount(
-          value: value,
-          decimalPlaces: decimals,
-          suffix: unit,
+        // Shown as it is on open; the digits roll only if a best changes
+        // while the sheet is up (never a count up from 0 on every open).
+        KRollingNumber(
+          '${value.toStringAsFixed(decimals)}$unit',
           style: KText.numMedium.copyWith(
             color: color,
             fontSize: 19,
           ),
+          alignment: Alignment.center,
         ),
         const SizedBox(height: KSpacing.xs),
         Text(
