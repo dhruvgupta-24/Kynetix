@@ -70,7 +70,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
 
     // Today is empty; the past day has one tracked meal.
-    expect(find.textContaining('Tracked for 1 of 1 meal'), findsOneWidget);
+    expect(find.text('Tracked for 1 of 1 meal that day'), findsOneWidget);
     expect(find.text('Nothing logged today'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
