@@ -2634,6 +2634,8 @@ class _ComposerPill extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       excludeFromSemantics: true,
+      // Its long-press buzz would bypass the app's Haptics switch.
+      enableFeedback: false,
       // Opens the camera or the scanner: a plain way in, so no haptic. The
       // log inside it buzzes once on its own commit.
       child: Pressable(
