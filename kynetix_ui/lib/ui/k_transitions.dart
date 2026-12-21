@@ -7,11 +7,20 @@ import 'package:flutter/services.dart' show PredictiveBackEvent;
 import '../config/app_theme.dart';
 
 // ─── Page transitions ─────────────────────────────────────────────────────────
-// Signature navigation: a shared-axis X move. The new screen slides in 24 px
-// from the trailing side while it fades up; the screen underneath drifts a
-// little the other way and fades into the page colour. No zoom. 300 ms on
-// KMotion.easeOut, so it answers the tap at once and lands softly. Applied
-// globally through PageTransitionsTheme so every MaterialPageRoute gets it.
+// Signature navigation: a shared-axis X move. The new screen (with its own
+// page colour) slides in 24 px from the trailing side while it fades up; the
+// screen underneath drifts a little the other way and fades into its page
+// colour. No zoom. 300 ms on KMotion.easeOut, so it answers the tap at once
+// and lands softly. Applied globally through PageTransitionsTheme so every
+// MaterialPageRoute gets it.
+//
+// Back runs its own curves, fixed for the whole run the way CurvedAnimation's
+// reverseCurve is: the controllers run 1 -> 0, so each forward curve is
+// flipped (KMotion.easeOut.flipped for the slides). The leaving screen is
+// gone by halfway and the one underneath is back within 60%, so a pop moves
+// from its first frame instead of sitting still and swapping at the end. A
+// push interrupted by back keeps the curve it started with, so it reverses
+// from where it is without a jump.
 //
 // Android predictive back: the back swipe scrubs the same transition (the
 // top screen slides back toward the trailing edge and fades, the screen
@@ -80,11 +89,17 @@ class KSharedAxisPageTransitionsBuilder extends PageTransitionsBuilder {
 
 /// The shared-axis X move on its own, for custom routes.
 ///
-/// [animation] brings this screen in (slide from +[shift] px, fade up);
-/// [secondaryAnimation] moves it out of the way when another screen covers
-/// it (drift to -[shift]/2 px and fade into the page colour, which stays
-/// opaque behind it, so the backdrop never shows through mid-transition).
-class KSharedAxisTransition extends StatelessWidget {
+/// [animation] brings this screen in: it slides from +[shift] px and fades
+/// up together with its page colour, so the screen underneath shows through
+/// until it lands. [secondaryAnimation] moves it out of the way when another
+/// screen covers it: the content drifts to -[shift]/2 px and fades into the
+/// page colour, which stays opaque behind it, so whatever is below this
+/// screen never shows through mid-transition.
+///
+/// Each animation gets a forward curve and a back curve, chosen once per run
+/// (see [CurvedAnimation.reverseCurve]); [linear] follows the controller
+/// as-is, for a finger scrubbing the route.
+class KSharedAxisTransition extends StatefulWidget {
   const KSharedAxisTransition({
     super.key,
     required this.animation,
@@ -107,37 +122,104 @@ class KSharedAxisTransition extends StatelessWidget {
   // exposure.
   static const _outFade = Interval(0, 0.5, curve: KMotion.easeOut);
 
+  // Back (both controllers run 1 -> 0): the same jobs in the other
+  // direction. The slides land softly, the leaving screen is gone by halfway
+  // and the screen underneath is back within 60%.
+  static const _slideBack = FlippedCurve(KMotion.easeOut);
+  static const _inFadeBack = FlippedCurve(_outFade);
+  static const _outFadeBack = FlippedCurve(_inFade);
+
+  @override
+  State<KSharedAxisTransition> createState() => _KSharedAxisTransitionState();
+}
+
+class _KSharedAxisTransitionState extends State<KSharedAxisTransition> {
+  // Created once per pair of animations, never per build: routes rebuild
+  // their transitions every frame, and each CurvedAnimation holds a status
+  // listener to remember which way its run started.
+  late CurvedAnimation _inSlide;
+  late CurvedAnimation _inOpacity;
+  late CurvedAnimation _outSlide;
+  late CurvedAnimation _outOpacity;
+  late Animation<double> _outOpacityInverse;
+  late Animation<double> _secondaryInverse;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(covariant KSharedAxisTransition old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation || old.secondaryAnimation != widget.secondaryAnimation) {
+      _unbind();
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _unbind();
+    super.dispose();
+  }
+
+  void _bind() {
+    final a = widget.animation;
+    final s = widget.secondaryAnimation;
+    _inSlide = CurvedAnimation(parent: a, curve: KMotion.easeOut, reverseCurve: KSharedAxisTransition._slideBack);
+    _inOpacity = CurvedAnimation(
+      parent: a,
+      curve: KSharedAxisTransition._inFade,
+      reverseCurve: KSharedAxisTransition._inFadeBack,
+    );
+    _outSlide = CurvedAnimation(parent: s, curve: KMotion.easeOut, reverseCurve: KSharedAxisTransition._slideBack);
+    _outOpacity = CurvedAnimation(
+      parent: s,
+      curve: KSharedAxisTransition._outFade,
+      reverseCurve: KSharedAxisTransition._outFadeBack,
+    );
+    _outOpacityInverse = ReverseAnimation(_outOpacity);
+    _secondaryInverse = ReverseAnimation(s);
+  }
+
+  void _unbind() {
+    _inSlide.dispose();
+    _inOpacity.dispose();
+    _outSlide.dispose();
+    _outOpacity.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final w = widget;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final dir = rtl ? -1.0 : 1.0;
-    final Curve slide = linear ? Curves.linear : KMotion.easeOut;
-    final Curve inFade = linear ? Curves.linear : _inFade;
-    final Curve outFade = linear ? Curves.linear : _outFade;
+    final linear = w.linear;
 
-    final inOpacity = animation.drive(CurveTween(curve: inFade));
-    final inShift = animation.drive(
-      Tween(begin: shift * dir, end: 0.0).chain(CurveTween(curve: slide)),
-    );
-    final outOpacity = secondaryAnimation.drive(
-      Tween(begin: 1.0, end: 0.0).chain(CurveTween(curve: outFade)),
-    );
-    final outShift = secondaryAnimation.drive(
-      Tween(begin: 0.0, end: -shift / 2 * dir).chain(CurveTween(curve: slide)),
-    );
-
-    // Outer: this screen as the one being covered. Inner: as the one coming
-    // in. Only opacity and translation change per frame; the page itself is
-    // a cached layer (routes wrap pages in a RepaintBoundary).
-    return ColoredBox(
-      color: KColor.bg,
-      child: _ShiftX(
-        dx: outShift,
-        child: FadeTransition(
-          opacity: outOpacity,
+    // Inner: this screen's content as the one being covered (it fades into
+    // its own page colour). Outer: the whole screen, colour included, as the
+    // one coming in. The tree shape never changes, so switching between
+    // curved and linear never remounts the page; only opacity and
+    // translation change per frame over the page's cached layer (routes
+    // wrap pages in a RepaintBoundary).
+    return _ShiftX(
+      t: linear ? w.animation : _inSlide,
+      from: w.shift * dir,
+      to: 0,
+      child: FadeTransition(
+        opacity: linear ? w.animation : _inOpacity,
+        child: ColoredBox(
+          color: KColor.bg,
           child: _ShiftX(
-            dx: inShift,
-            child: FadeTransition(opacity: inOpacity, child: child),
+            t: linear ? w.secondaryAnimation : _outSlide,
+            from: 0,
+            to: -w.shift / 2 * dir,
+            child: FadeTransition(
+              opacity: linear ? _secondaryInverse : _outOpacityInverse,
+              child: w.child,
+            ),
           ),
         ),
       ),
@@ -145,18 +227,21 @@ class KSharedAxisTransition extends StatelessWidget {
   }
 }
 
-/// Translates [child] horizontally by [dx] logical pixels without rebuilding
-/// it: only this tiny widget rebuilds per frame.
+/// Translates [child] horizontally from [from] to [to] logical pixels as [t]
+/// runs 0 to 1, without rebuilding it: only this tiny widget rebuilds per
+/// frame.
 class _ShiftX extends AnimatedWidget {
-  const _ShiftX({required Animation<double> dx, required this.child})
-    : super(listenable: dx);
+  const _ShiftX({required Animation<double> t, required this.from, required this.to, required this.child})
+    : super(listenable: t);
 
+  final double from;
+  final double to;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final v = (listenable as Animation<double>).value;
-    return Transform.translate(offset: Offset(v, 0), child: child);
+    return Transform.translate(offset: Offset(from + (to - from) * v, 0), child: child);
   }
 }
 
@@ -394,36 +479,72 @@ PageRoute<T> kRiseRoute<T>({
         : KMotion.page - const Duration(milliseconds: 40),
     transitionsBuilder: (ctx, anim, sec, child) {
       if (KMotion.reduced(ctx)) return child;
-      final rise = anim.drive(
-        Tween(begin: const Offset(0, 0.08), end: Offset.zero).chain(
-          CurveTween(
-            curve: _Directional(KMotion.sheetCurve, KMotion.accelerate, anim),
-          ),
-        ),
-      );
-      return FadeTransition(
-        opacity: anim.drive(
-          CurveTween(curve: const Interval(0, 0.5, curve: KMotion.easeOut)),
-        ),
-        child: SlideTransition(position: rise, child: child),
-      );
+      return _RiseTransition(animation: anim, child: child);
     },
   );
 }
 
-/// Uses [forward] while [animation] runs forward and [reverse] on the way
-/// back, without registering a status listener per build (unlike
-/// CurvedAnimation).
-class _Directional extends Curve {
-  const _Directional(this.forward, this.reverse, this.animation);
-  final Curve forward;
-  final Curve reverse;
+/// [kRiseRoute]'s move: rises 8% on the sheet spring while it fades up; on
+/// the way back it drops away (KMotion.accelerate run backwards lands
+/// softly) and is gone by halfway. The curves are chosen once per run, so a
+/// push interrupted by back reverses from where it is instead of jumping to
+/// the other curve.
+class _RiseTransition extends StatefulWidget {
+  const _RiseTransition({required this.animation, required this.child});
+
   final Animation<double> animation;
+  final Widget child;
+
+  static const _fade = Interval(0, 0.5, curve: KMotion.easeOut);
 
   @override
-  double transform(double t) => animation.status == AnimationStatus.reverse
-      ? reverse.transform(t)
-      : forward.transform(t);
+  State<_RiseTransition> createState() => _RiseTransitionState();
+}
+
+class _RiseTransitionState extends State<_RiseTransition> {
+  late CurvedAnimation _rise;
+  late CurvedAnimation _fade;
+  late Animation<Offset> _offset;
+
+  @override
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RiseTransition old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation) {
+      _unbind();
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _unbind();
+    super.dispose();
+  }
+
+  void _bind() {
+    _rise = CurvedAnimation(parent: widget.animation, curve: KMotion.sheetCurve, reverseCurve: KMotion.accelerate);
+    _fade = CurvedAnimation(
+      parent: widget.animation,
+      curve: _RiseTransition._fade,
+      reverseCurve: const FlippedCurve(_RiseTransition._fade),
+    );
+    _offset = _rise.drive(Tween(begin: const Offset(0, 0.08), end: Offset.zero));
+  }
+
+  void _unbind() {
+    _rise.dispose();
+    _fade.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _fade, child: SlideTransition(position: _offset, child: widget.child));
 }
 
 /// Route that fades through (no spatial relationship): auth to app, etc.
