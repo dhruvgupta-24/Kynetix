@@ -270,8 +270,6 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
             date: date,
             health: widget.health,
             weightContext: widget.weightContext,
-            // One orchestrated entrance — only for the day the screen opened on.
-            entrance: index == _initialPageIndex,
           );
         },
       ),
@@ -285,13 +283,11 @@ class _DayDetailContent extends StatefulWidget {
   final DateTime date;
   final HealthSyncResult? health;
   final WeightContext? weightContext;
-  final bool entrance;
 
   const _DayDetailContent({
     required this.date,
     this.health,
     this.weightContext,
-    this.entrance = false,
   });
 
   @override
@@ -711,23 +707,16 @@ class _DayDetailContentState extends State<_DayDetailContent> {
         : const <CoachInsight>[];
 
     // Keyed blocks so conditional sections never steal another block's state.
-    var revealIndex = 0;
-    Widget block(String key, Widget child, {bool reveal = true}) {
-      // Only the first few blocks take part in the entrance; the rest are
-      // below the fold and should simply be there.
-      final i = revealIndex++;
-      if (!widget.entrance || i > 6 || !reveal) {
-        return KeyedSubtree(key: ValueKey(key), child: child);
-      }
-      return KReveal(key: ValueKey(key), index: i, child: child);
-    }
+    // No entrance of their own: the route's slide is the screen's one
+    // entrance, and the rings arrive by Hero.
+    Widget block(String key, Widget child) => KeyedSubtree(key: ValueKey(key), child: child);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.sm, KSpacing.p, 112),
       children: [
         // The rings arrive by Hero from the dashboard on the day the screen
-        // opened on: already drawn, and not faded (a fading target would
-        // flicker when the flight lands).
+        // opened on, already drawn. A day reached by swiping slides in with
+        // its rings drawn too: the swipe is the motion.
         block(
           'summary',
           _DaySummaryBanner(
@@ -736,9 +725,8 @@ class _DayDetailContentState extends State<_DayDetailContent> {
             dayStatus: dayStatus,
             onEditTarget: _editDailyTarget,
             heroTag: FuelLabel.heroTagFor(widget.date),
-            sweepIn: !widget.entrance,
+            sweepIn: false,
           ),
-          reveal: false,
         ),
         // ── Coach insights ───────────────────────────────────────
         if (insights.isNotEmpty)
@@ -1487,54 +1475,53 @@ void _showMealDetailSheet(BuildContext context, MealEntry entry, VoidCallback? o
                 ),
                 const SizedBox(height: KSpacing.xl),
                 if (score != null) ...[
-                  KReveal(
-                    child: KCard(
-                      boxShadow: const [],
-                      child: Row(
-                        children: [
-                          RepaintBoundary(
-                            child: KRing(
-                              progress: (score / 100).clamp(0.0, 1.0),
-                              colors: [scoreColor.withValues(alpha: 0.7), scoreColor],
-                              size: 52,
-                              stroke: 5,
-                              semanticsLabel: 'Meal quality',
-                              child: Text(
-                                '$score',
-                                style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w800, color: scoreColor),
-                              ),
+                  // The sheet's slide is its entrance; the content is just there.
+                  KCard(
+                    boxShadow: const [],
+                    child: Row(
+                      children: [
+                        RepaintBoundary(
+                          child: KRing(
+                            progress: (score / 100).clamp(0.0, 1.0),
+                            colors: [scoreColor.withValues(alpha: 0.7), scoreColor],
+                            size: 52,
+                            stroke: 5,
+                            semanticsLabel: 'Meal quality',
+                            child: Text(
+                              '$score',
+                              style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w800, color: scoreColor),
                             ),
                           ),
-                          const SizedBox(width: KSpacing.lg),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Meal quality', style: KText.h3),
-                                if (entry.result.mealQualityExplanation != null &&
-                                    entry.result.mealQualityExplanation!.isNotEmpty) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    entry.result.mealQualityExplanation!,
-                                    style: KText.caption.copyWith(fontSize: 13, height: 1.45),
-                                  ),
-                                ],
-                                // The one specific thing to try next time (fried,
-                                // sweet, salt, protein or veg). A 90+ plate needs none.
-                                if (score < 90 &&
-                                    entry.result.mealQualityImprovement != null &&
-                                    entry.result.mealQualityImprovement!.isNotEmpty) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    entry.result.mealQualityImprovement!,
-                                    style: KText.caption.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary),
-                                  ),
-                                ],
+                        ),
+                        const SizedBox(width: KSpacing.lg),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Meal quality', style: KText.h3),
+                              if (entry.result.mealQualityExplanation != null &&
+                                  entry.result.mealQualityExplanation!.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  entry.result.mealQualityExplanation!,
+                                  style: KText.caption.copyWith(fontSize: 13, height: 1.45),
+                                ),
                               ],
-                            ),
+                              // The one specific thing to try next time (fried,
+                              // sweet, salt, protein or veg). A 90+ plate needs none.
+                              if (score < 90 &&
+                                  entry.result.mealQualityImprovement != null &&
+                                  entry.result.mealQualityImprovement!.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  entry.result.mealQualityImprovement!,
+                                  style: KText.caption.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary),
+                                ),
+                              ],
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: KSpacing.xl),
@@ -1570,11 +1557,7 @@ void _showMealDetailSheet(BuildContext context, MealEntry entry, VoidCallback? o
                         spacing: 10,
                         runSpacing: 10,
                         children: [
-                          for (var i = 0; i < cards.length; i++)
-                            SizedBox(
-                              width: cellW,
-                              child: i < 8 ? KReveal(index: i, rise: 10, child: cards[i]) : cards[i],
-                            ),
+                          for (final card in cards) SizedBox(width: cellW, child: card),
                         ],
                       );
                     },
