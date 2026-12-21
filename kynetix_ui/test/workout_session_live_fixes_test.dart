@@ -69,4 +69,71 @@ void main() {
       expect(find.text('Skip'), findsOneWidget);
     });
   });
+
+  group('Timed and cardio consoles', () {
+    const plank = Exercise(
+      id: 'live_plank',
+      name: 'Plank',
+      muscleGroup: 'Core',
+      type: ExerciseType.bodyweight,
+      defaultTargetSets: 1,
+      executionMode: ExerciseExecutionMode.timed,
+    );
+
+    testWidgets('each +15s tap moves the hold and the logged set keeps it', (tester) async {
+      await pumpSession(tester, const [plank], name: 'Hold steppers');
+      expect(find.text('60 seconds'), findsOneWidget);
+
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.text('+15s'));
+        await tester.pump();
+      }
+      expect(find.text('120 seconds'), findsOneWidget, reason: 'four +15s taps add a minute, not 15 s once');
+
+      await tester.tap(find.text('Log set 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish workout'));
+      await tester.pumpAndSettle();
+      final set = WorkoutService.instance.lastSessionFor('Hold steppers')!.entries.single.sets.single;
+      expect(set.durationSeconds, 120);
+    });
+
+    testWidgets('stopping the hold timer shows the time it measured', (tester) async {
+      await pumpSession(tester, const [plank], name: 'Hold stopwatch');
+      await tester.tap(find.text('Start timer'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 7));
+      await tester.tap(find.byIcon(Icons.stop_circle_rounded));
+      await tester.pump();
+      expect(find.text('7 seconds'), findsOneWidget);
+    });
+
+    testWidgets('cardio steppers move the duration and distance', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpSession(tester, const [
+        Exercise(
+          id: 'live_run',
+          name: 'Treadmill Run',
+          muscleGroup: 'Cardio',
+          type: ExerciseType.bodyweight,
+          defaultTargetSets: 1,
+          executionMode: ExerciseExecutionMode.cardio,
+        ),
+      ], name: 'Cardio steppers');
+      expect(find.bySemanticsLabel(RegExp('15m 00s')), findsOneWidget);
+
+      await tester.tap(find.text('+1m'));
+      await tester.pump();
+      await tester.tap(find.text('+1m'));
+      await tester.pump();
+      await tester.tap(find.text('+500m'));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp('17m 00s')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'2\.50 km')), findsOneWidget);
+      semantics.dispose();
+    });
+  });
 }

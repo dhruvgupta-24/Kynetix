@@ -147,9 +147,17 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
   int? _weightGlideTarget;
   int? _repsGlideTarget;
 
+  /// The newest hold / cardio values sent up. A step reads these, so a tap
+  /// that lands before the parent has rebuilt still steps from the number
+  /// the last tap made (four +15s taps add a minute, never 15 s once).
+  int? _duration;
+  double? _distance;
+
   @override
   void initState() {
     super.initState();
+    _duration = widget.durationSeconds;
+    _distance = widget.distanceMeters;
     final wIdx = (widget.selectedWeight / 0.5).round().clamp(0, 700);
     _weightController = FixedExtentScrollController(initialItem: wIdx);
 
@@ -164,6 +172,8 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
   @override
   void didUpdateWidget(ExerciseExecutionInputView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.durationSeconds != widget.durationSeconds) _duration = widget.durationSeconds;
+    if (oldWidget.distanceMeters != widget.distanceMeters) _distance = widget.distanceMeters;
     if (_isInternalUpdating) return;
     if (oldWidget.selectedWeight != widget.selectedWeight && _weightController.hasClients) {
       final wIdx = (widget.selectedWeight / 0.5).round().clamp(0, 700);
@@ -199,7 +209,13 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
       setState(() {
         _isStopwatchRunning = false;
       });
-      widget.onDurationChanged(_stopwatchElapsed.value);
+      // The measured hold becomes the set's time. A stop inside the first
+      // second measured nothing, so the target stays as it was.
+      final elapsed = _stopwatchElapsed.value;
+      if (elapsed > 0) {
+        _duration = elapsed;
+        widget.onDurationChanged(elapsed);
+      }
       KHaptics.commit();
     } else {
       _stopwatchElapsed.value = 0;
@@ -725,19 +741,21 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
 
   void _adjustDuration(int deltaSeconds) {
     // Step from the value on screen (15 min on cardio, not 1 min).
-    final cur = widget.durationSeconds ??
+    final cur = _duration ??
         ExecutionDefaults.durationFor(widget.exercise.effectiveExecutionMode) ??
         ExecutionDefaults.timedSeconds;
     final next = (cur + deltaSeconds).clamp(5, 7200);
-    if (next == cur && widget.durationSeconds != null) return;
+    if (next == cur && _duration != null) return;
+    _duration = next;
     widget.onDurationChanged(next);
     KHaptics.select();
   }
 
   void _adjustDistance(double deltaMeters) {
-    final cur = widget.distanceMeters ?? ExecutionDefaults.cardioMeters;
+    final cur = _distance ?? ExecutionDefaults.cardioMeters;
     final next = (cur + deltaMeters).clamp(50.0, 50000.0);
-    if (next == cur && widget.distanceMeters != null) return;
+    if (next == cur && _distance != null) return;
+    _distance = next;
     widget.onDistanceChanged(next);
     KHaptics.select();
   }

@@ -2820,6 +2820,11 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
   }
   late int _selectedReps;
 
+  /// Hold and cardio console values, kept here like weight and reps so a
+  /// stepper tap moves the number at once (only the console rebuilds).
+  int? _durationSeconds;
+  double? _distanceMeters;
+
   /// Bumped on every weight/reps dial change. Only the dial readout, the plate
   /// stack and the input view listen, so spinning a wheel (one callback per
   /// detent) no longer rebuilds the hero, journal and cues of this page.
@@ -2855,6 +2860,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     _selectedReps = widget.initialReps;
     _selectedRpe = widget.initialRpe;
     _selectedSetType = widget.initialSetType;
+    _durationSeconds = widget.initialDurationSeconds;
+    _distanceMeters = widget.initialDistanceMeters;
     _seenSetCount = widget.sets.length;
     _seenGroupCount = groupLegacyFlatSets(widget.sets).length;
 
@@ -2886,6 +2893,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       _selectedReps = widget.initialReps;
       _selectedRpe = widget.initialRpe;
       _selectedSetType = widget.initialSetType;
+      _durationSeconds = widget.initialDurationSeconds;
+      _distanceMeters = widget.initialDistanceMeters;
 
       _notesController.text = widget.initialNotes;
       _sessionNotesController.text = widget.sessionNotes;
@@ -2900,6 +2909,12 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       // Loaded from outside (last session's value, a restore).
       if (oldWidget.initialExternalLoad != widget.initialExternalLoad) {
         _externalLoad = widget.initialExternalLoad;
+      }
+      if (oldWidget.initialDurationSeconds != widget.initialDurationSeconds) {
+        _durationSeconds = widget.initialDurationSeconds;
+      }
+      if (oldWidget.initialDistanceMeters != widget.initialDistanceMeters) {
+        _distanceMeters = widget.initialDistanceMeters;
       }
       if (_selectedReps != widget.initialReps) {
         _selectedReps = widget.initialReps;
@@ -4075,8 +4090,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
             selectedWeight: _selectedWeight,
             selectedReps: _selectedReps,
             externalLoadKg: _externalLoad,
-            durationSeconds: widget.initialDurationSeconds,
-            distanceMeters: widget.initialDistanceMeters,
+            durationSeconds: _durationSeconds,
+            distanceMeters: _distanceMeters,
             onWeightChanged: (w) {
               if (w == _selectedWeight) return;
               _selectedWeight = w;
@@ -4096,9 +4111,15 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
               widget.onExternalLoadChange?.call(load);
             },
             onDurationChanged: (dur) {
+              if (dur == _durationSeconds) return;
+              _durationSeconds = dur;
+              _dialTick.value++;
               widget.onDurationChange?.call(dur);
             },
             onDistanceChanged: (dist) {
+              if (dist == _distanceMeters) return;
+              _distanceMeters = dist;
+              _dialTick.value++;
               widget.onDistanceChange?.call(dist);
             },
           ),
