@@ -71,7 +71,7 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingObserver {
   late DateTime _selectedDate = widget.initialDate ?? DateTime.now();
   late DateTime _focusedMonth = _selectedDate;
 
@@ -214,6 +214,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_onDayLogChange);
     BodyMetricsService.instance.changes.addListener(_onBodyChange);
+    // The profile is saved again right after a cloud sync, which can swap in
+    // today's log (and its stored target) without ringing the log bell.
+    ProfileService.instance.profile.addListener(_onProfileChange);
+    WidgetsBinding.instance.addObserver(this);
     // Show a loading indicator if user already connected
     if (currentUserProfile?.healthSyncEnabled == true) {
       _syncing = true;
@@ -236,6 +240,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     WorkoutService.instance.removeListener(_onWorkoutServiceChange);
     PersistenceService.dayLogNotifier.removeListener(_onDayLogChange);
     BodyMetricsService.instance.changes.removeListener(_onBodyChange);
+    ProfileService.instance.profile.removeListener(_onProfileChange);
+    WidgetsBinding.instance.removeObserver(this);
     _calendarPageController.dispose();
     _weekPageController.dispose();
     _scroll.dispose();
@@ -255,6 +261,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) {
       setState(() => _logTick++);
     }
+  }
+
+  // A plain rebuild: each section compares its inputs (the profile, the
+  // selected day's log and stored target, the last cloud sync) and only the
+  // ones that changed are rebuilt.
+  void _onProfileChange() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the background: pick up a new calendar day or a sync that
+    // wrote while the app was away.
+    if (state == AppLifecycleState.resumed && mounted) setState(() {});
   }
 
   Future<void> _checkCalorieCarryForward() async {
@@ -766,6 +786,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _openDay(DateTime date) async {
+    // No refresh on the way back: it rebuilt every section mid Hero flight.
+    // Whatever the day screen changes rings the log bell (meals, targets,
+    // the training pick), and sections rebuild from that.
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DayDetailScreen(
@@ -775,7 +798,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
-    _refresh();   // refresh rings after returning
   }
 
   /// Scan a packaged product and log it to the selected day.
@@ -991,7 +1013,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _onTabChange() {
     if (AppShell.currentTab.value != 0) return;
-    _refresh();
+    // A plain rebuild, not an epoch bump: only sections whose inputs changed
+    // on another tab (profile, logs, the stored target) rebuild, so the tab's
+    // fade-in no longer rebuilds ~650 widgets.
+    if (mounted) setState(() {});
     _onBackOnScreen();
   }
 
@@ -1026,13 +1051,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
 
     // Inputs every section depends on: palette (colours are resolved into
-    // widget fields), reduced motion (durations), explicit refreshes, and the
-    // calendar day (for "today").
+    // widget fields), reduced motion (durations), explicit refreshes, the
+    // calendar day (for "today"), and the selected day's log as stored:
+    // a cloud sync swaps in the day's log object (stored target included)
+    // and a save can freeze a target, neither ringing the log bell, so any
+    // later rebuild (a profile save, a tab return, the app resuming) picks
+    // them up.
+    final selectedLog = _selectedLog;
     final common = [
       KColor.palette,
       KMotion.reduced(context),
       _epoch,
       dateKey(DateTime.now()),
+      PersistenceService.lastDayLogsHydratedAt,
+      selectedLog,
+      selectedLog.targetCalories,
+      selectedLog.targetProtein,
+      selectedLog.gymDay?.targetCaloriesOverride,
+      selectedLog.carryForwardAdjustment,
     ];
     final selectedKey = dateKey(_selectedDate);
     final hour = TimeOfDay.now().hour;
