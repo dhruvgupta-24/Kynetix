@@ -140,9 +140,13 @@ class _StrengthStandardCardState extends State<StrengthStandardCard>
     )..addStatusListener(_onCelebrateStatus);
     ctrl.value = 0;
     // Wait for the sheet (or page) to finish rising, so the moment is seen.
+    // Either way the old roadmap is drawn for a frame first, so the badge
+    // has an old name to morph from.
     final anim = ModalRoute.of(context)?.animation;
     if (anim == null || anim.status == AnimationStatus.completed) {
-      _start();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _start();
+      });
     } else {
       _route?.animation?.removeStatusListener(_onRouteStatus);
       _route = ModalRoute.of(context);
