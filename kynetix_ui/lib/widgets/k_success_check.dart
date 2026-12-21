@@ -18,7 +18,7 @@ import '../config/app_theme.dart';
 /// larger moment, or leave [progress] null and it plays on its own the first
 /// time it is shown, calling [onDrawn] when the stroke is complete.
 class KSuccessCheck extends StatefulWidget {
-  static const drawDuration = Duration(milliseconds: 300);
+  static const drawDuration = KMotion.standard;
 
   final double size;
   final Color color;

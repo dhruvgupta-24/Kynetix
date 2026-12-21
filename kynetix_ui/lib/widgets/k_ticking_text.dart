@@ -27,7 +27,7 @@ class KTickingText extends StatelessWidget {
     this.countdown = false,
   });
 
-  static const Duration tick = Duration(milliseconds: 240);
+  static const Duration tick = KMotion.standard;
 
   @override
   Widget build(BuildContext context) {

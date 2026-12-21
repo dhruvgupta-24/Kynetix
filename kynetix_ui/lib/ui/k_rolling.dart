@@ -6,7 +6,7 @@ import '../config/app_theme.dart';
 /// A number whose digits roll like an odometer when it changes.
 ///
 /// Each digit is its own clipped column of 0 to 9 sliding under a window, so
-/// only the digits that changed move, with an ease-out over ~450 ms. Tabular
+/// only the digits that changed move, with an ease-out over KMotion.emphasized. Tabular
 /// figures keep every digit the same width; when the digit count changes the
 /// box eases to its new width instead of jumping, and a new leading digit
 /// rolls up from 0. In a slot narrower than the number it scales down
@@ -57,7 +57,7 @@ class KRollingNumber extends StatefulWidget {
 
   /// The roll: long enough to read the digits pass, short enough to feel
   /// like an answer to the tap that changed it.
-  static const Duration rollDuration = Duration(milliseconds: 450);
+  static const Duration rollDuration = KMotion.emphasized;
   static const Curve rollCurve = Curves.easeOutCubic;
 
   static String thousandsOf(int v) {

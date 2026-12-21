@@ -53,12 +53,13 @@ class AppShell extends StatefulWidget {
       return;
     }
     KHaptics.select();
-    // A frequent action: quick (kit: scroll-to-top within 300 ms).
+    // Programmatic scroll is an occasional surface: within 300 ms, eased
+    // out so it answers at once and lands softly.
     final d = KMotion.of(context, KMotion.standard);
     if (d == Duration.zero) {
       controller.jumpTo(0);
     } else {
-      controller.animateTo(0, duration: d, curve: KMotion.emphasizedCurve);
+      controller.animateTo(0, duration: d, curve: KMotion.easeOut);
     }
   }
 
@@ -1247,7 +1248,7 @@ class _NavItem extends StatelessWidget {
     };
     Widget item = Pressable(
       scale: 0.92,
-      duration: const Duration(milliseconds: 70),
+      duration: KMotion.tap,
       onTap: onTap,
       // Mid-slide only: at rest the layout gives the name all the room it
       // needs (or leaves it out), so nothing is ever clipped.

@@ -110,6 +110,10 @@ class KPalette {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// The dim behind sheets and dialogs (figure and ground): 60% black on
+  /// Graphite, 45% on Paper, so the layer on top stands alone.
+  Color get scrim => Color.fromRGBO(0, 0, 0, isDark ? 0.60 : 0.45);
+
   /// Graphite, Bone, Ember.
   static const dark = KPalette(
     brightness: Brightness.dark,
@@ -256,6 +260,9 @@ abstract class KColor {
 
   /// Unfilled part of rings and progress bars.
   static Color get track => _p.track;
+
+  /// The dim behind sheets and dialogs (one strength for both).
+  static Color get scrim => _p.scrim;
 
   // ── Data series, as tints of the three colours ──
   /// Carbs: the accent, softened.
@@ -992,7 +999,7 @@ class KSectionTitle extends StatelessWidget {
 //   idle     label (and optional icon), tappable.
 //   loading  the spinner leads the label; taps are ignored.
 //   success  the label cross-fades to a check mark that draws itself
-//            (~300 ms) beside [successLabel] ("Logged"). One success haptic
+//            (KMotion.standard) beside [successLabel] ("Logged"). One success haptic
 //            fires on the frame it switches. Taps are ignored until the
 //            caller sets the state back to idle.
 
@@ -1050,7 +1057,7 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
   // succeed, and they should not carry a ticker for it.
   AnimationController? _done;
 
-  static const _successDuration = Duration(milliseconds: 300);
+  static const _successDuration = KMotion.standard;
 
   AnimationController _ensureDone(double value) =>
       _done ??= AnimationController(

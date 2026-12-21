@@ -16,8 +16,8 @@ import '../widgets/k_success_check.dart';
 //   trigger: showKToast (a save, an undoable delete, a failure)
 //   change:  enters with a fade, a 12 px rise and a 0.96 to 1 scale; leaves
 //            faster with a fade and a small drop
-//   duration role: 260 ms in (KMotion.easeOut), 180 ms out, 140 ms when
-//            replaced
+//   duration role: KMotion.standard in (easeOut), KMotion.quick out,
+//            KMotion.instant when replaced
 //   haptic:  none here; the caller fires one on its commit frame
 //   reduced motion: fade only
 //
@@ -149,8 +149,8 @@ class _KToastViewState extends State<_KToastView>
 
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 260),
-    reverseDuration: const Duration(milliseconds: 180),
+    duration: KMotion.standard,
+    reverseDuration: KMotion.quick,
   );
   late final Animation<double> _t = CurvedAnimation(
     parent: _ctrl,
@@ -201,7 +201,7 @@ class _KToastViewState extends State<_KToastView>
 
   void _exit({required bool fast}) {
     _timer?.cancel();
-    if (fast) _ctrl.reverseDuration = const Duration(milliseconds: 140);
+    if (fast) _ctrl.reverseDuration = KMotion.instant;
     _ctrl.reverse().whenCompleteOrCancel(widget.handle.remove);
   }
 

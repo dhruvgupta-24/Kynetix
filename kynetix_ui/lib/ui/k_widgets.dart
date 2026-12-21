@@ -225,11 +225,12 @@ class _BarPainter extends CustomPainter {
 
 // ─── showKSheet ───────────────────────────────────────────────────────────────
 // Bottom sheet with the app's sheet chrome. Enters on KMotion.sheetSpring
-// (firm landing, no visible bounce), leaves quickly on an accelerating curve.
+// (firm landing, no visible bounce), leaves quicker than it came.
 // Figure / ground: the scene behind softly blurs (sigma 0 to 6) and dims
-// (52% dark, 26% light) as the sheet rises, both driven by the route's own
-// animation, so dragging the sheet down un-blurs the page with the finger.
-// Reduced motion: no animation, and a static light blur.
+// (KColor.scrim: 60% dark, 45% light, the same as dialogs) as the sheet
+// rises, both driven by the route's own animation, so dragging the sheet
+// down un-blurs the page with the finger. Reduced motion: no animation, and
+// a static light blur.
 // Every sheet draws its own handle (KDragHandle / KSheetHeader), so none is
 // added here.
 
@@ -254,7 +255,7 @@ Future<T?> showKSheet<T>({
       isDismissible: isDismissible,
       enableDrag: enableDrag,
       backgroundColor: backgroundColor ?? KColor.surface,
-      modalBarrierColor: Colors.black.withValues(alpha: KColor.isDark ? 0.52 : 0.26),
+      modalBarrierColor: KColor.scrim,
       barrierLabel: MaterialLocalizations.of(context).scrimLabel,
       barrierOnTapHint: MaterialLocalizations.of(context)
           .scrimOnTapHint(MaterialLocalizations.of(context).bottomSheetLabel),
@@ -263,7 +264,7 @@ Future<T?> showKSheet<T>({
           ? AnimationStyle.noAnimation
           : AnimationStyle(
               duration: KMotion.sheetDuration,
-              reverseDuration: const Duration(milliseconds: 240),
+              reverseDuration: KMotion.sheetExitDuration,
               curve: KMotion.sheetCurve,
               reverseCurve: KMotion.accelerate,
             ),

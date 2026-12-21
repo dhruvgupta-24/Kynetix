@@ -84,17 +84,22 @@ abstract class KMotion {
   static const SpringDescription pressSpring =
       SpringDescription(mass: 1, stiffness: 320, damping: 30.41);
 
-  /// Sheets and raised layers: ~450 ms response, bounce under 0.1 (damping
-  /// ratio 0.92), so a sheet lands firmly without bouncing.
+  /// Sheets and raised layers: damping ratio 0.85 (stiffness 876, damping
+  /// 50.3), inside the 0.7-0.85 spring band, settling within 0.1% in
+  /// ~300 ms. Its 0.6% overshoot is clamped by [sheetCurve], so a sheet
+  /// lands firmly without bouncing.
   static const SpringDescription sheetSpring =
-      SpringDescription(mass: 1, stiffness: 195, damping: 25.69);
+      SpringDescription(mass: 1, stiffness: 876, damping: 50.3);
 
   /// [sheetSpring] as a curve for APIs that take a duration and a curve
   /// (AnimationStyle, implicit animations). Pair it with [sheetDuration].
   static final Curve sheetCurve = KSpringSimulationCurve(sheetSpring, sheetDuration);
 
   /// Time [sheetSpring] needs to settle within 0.1%.
-  static const sheetDuration = Duration(milliseconds: 500);
+  static const sheetDuration = Duration(milliseconds: 300);
+
+  /// A sheet leaving: shorter than it took to arrive.
+  static const sheetExitDuration = Duration(milliseconds: 240);
 
   /// True when the platform asks for reduced motion.
   static bool reduced(BuildContext context) =>
