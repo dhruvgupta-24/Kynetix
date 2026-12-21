@@ -17,10 +17,10 @@ abstract final class KScene {
 /// Full-bleed hero photo under a scrim that settles into [KColor.bg].
 ///
 /// Moment: scene change. Trigger: [asset] changes (a new chapter or mode).
-/// Change: the old photo cross-fades out while the new one fades in and
-/// settles from a 4% push-in to rest — a single, one-shot camera move, never
-/// a loop. Duration: slow. Haptic: none. Reduced motion: instant swap, no
-/// push-in. The scrim is a gradient into the page background, so text set on
+/// Change: the old photo cross-fades into the new one, nothing more (no
+/// push-in), so it rides along with the step's own movement instead of
+/// adding a second one. Duration: standard. Haptic: none. Reduced motion:
+/// instant swap. The scrim is a gradient into the page background, so text set on
 /// the lower part of the hero reads in Carbon and in Paper (where the veil is
 /// lighter and the bottom fade carries the contrast).
 class KSceneBackdrop extends StatelessWidget {
@@ -69,13 +69,11 @@ class KSceneBackdrop extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 ColoredBox(color: bg),
-                // Clipped so the one-shot push-in (scale 1.04) never spills past
-                // the scrim and leaves a hard photo edge across the page.
                 ClipRect(
                   child: RepaintBoundary(
                     child: AnimatedSwitcher(
-                      duration: KMotion.of(context, KMotion.slow),
-                      switchInCurve: KMotion.decelerate,
+                      duration: KMotion.of(context, KMotion.standard),
+                      switchInCurve: KMotion.easeOut,
                       switchOutCurve: KMotion.accelerate,
                       layoutBuilder: (current, previous) => Stack(
                         fit: StackFit.expand,
@@ -128,8 +126,7 @@ class _ScenePhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final settle = KMotion.of(context, KMotion.celebrate);
-    final image = Image.asset(
+    return Image.asset(
       asset,
       fit: BoxFit.cover,
       alignment: alignment,
@@ -141,22 +138,12 @@ class _ScenePhoto extends StatelessWidget {
         if (sync) return child;
         return AnimatedOpacity(
           opacity: frame == null ? 0 : 1,
-          duration: KMotion.of(context, KMotion.emphasized),
-          curve: KMotion.decelerate,
+          duration: KMotion.of(context, KMotion.standard),
+          curve: KMotion.easeOut,
           child: child,
         );
       },
       errorBuilder: (_, _, _) => const SizedBox.expand(),
-    );
-    if (settle == Duration.zero) return image;
-    // One-shot settle: a gentle push-in that comes to rest. Keyed by asset,
-    // so it plays once per scene.
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 1.04, end: 1.0),
-      duration: settle,
-      curve: KMotion.emphasizedCurve,
-      builder: (context, s, child) => Transform.scale(scale: s, child: child),
-      child: image,
     );
   }
 }

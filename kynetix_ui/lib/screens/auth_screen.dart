@@ -341,8 +341,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Full-bleed scene: the lifter for sign-in, the rack for sign-up. The
-    // photo cross-fades when the mode flips; the form sits where the scrim
+    // Full-bleed scene: one photo for both modes, so flipping Sign in and
+    // Sign up changes the form, not the room. The form sits where the scrim
     // has settled into the page background.
     final size = MediaQuery.sizeOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
@@ -382,9 +382,9 @@ class _AuthScreenState extends State<AuthScreen> {
             left: 0,
             right: 0,
             height: heroH + topInset,
-            child: KSceneBackdrop(
-              asset: _isSignup ? KScene.rack : KScene.lifter,
-              alignment: _isSignup ? const Alignment(0, -0.1) : const Alignment(0.3, -0.35),
+            child: const KSceneBackdrop(
+              asset: KScene.lifter,
+              alignment: Alignment(0.3, -0.35),
             ),
           ),
           SafeArea(
