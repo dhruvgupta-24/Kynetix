@@ -2008,7 +2008,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               return;
                             }
                             _cancelPendingAutoAdvance();
-                            _cancelRestTimer();
+                            // The rest keeps running: it belongs to the
+                            // session, not the page in view.
                             // A swipe ticks here; a chip / chevron / auto
                             // advance already gave its feedback (once).
                             if (!_isPageAnimating) KHaptics.select();
