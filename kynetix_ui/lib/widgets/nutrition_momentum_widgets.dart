@@ -269,11 +269,15 @@ class ThisWeekCard extends StatelessWidget {
                   child: Text('This week', style: KText.h3.copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
                 ),
               ),
-              Text(
-                done == total
-                    ? 'All $total done'
-                    : (daysLeft <= 1 ? 'Last day' : '$done of $total done · $daysLeft days left'),
-                style: KText.caption.copyWith(color: KColor.textMuted),
+              // Wraps at large text sizes instead of pushing past the edge.
+              Flexible(
+                child: Text(
+                  done == total
+                      ? 'All $total done'
+                      : (daysLeft <= 1 ? 'Last day' : '$done of $total done · $daysLeft days left'),
+                  textAlign: TextAlign.end,
+                  style: KText.caption.copyWith(color: KColor.textMuted),
+                ),
               ),
             ],
           ),
