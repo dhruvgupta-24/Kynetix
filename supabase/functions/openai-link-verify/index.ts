@@ -20,6 +20,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { refreshAccessTokenIfNeeded } from "../shared/oauth_refresh.ts";
 import { selectSiwcModel, SIWC_RESPONSES_URL } from "../shared/siwc.ts";
 import { AUTH_HEADERS_TIMEOUT_MS, AUTH_TOTAL_TIMEOUT_MS, timedFetch } from "../shared/timed_fetch.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 // The test generation must finish inside the app's 90s call budget.
 const CODEX_HEADERS_TIMEOUT_MS = 45_000;
@@ -60,7 +61,7 @@ Deno.serve(async (req: Request) => {
     const jwt = authHeader.replace('Bearer ', '').trim();
     const supabaseAnon = createClient(
       Deno.env.get('SUPABASE_URL')      ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${jwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -68,7 +69,7 @@ Deno.serve(async (req: Request) => {
 
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL')              ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      secretKey(),
     );
 
     // ── 2. Retrieve stored access_token ──────────────────────────────────────

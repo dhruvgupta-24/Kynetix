@@ -4,6 +4,7 @@
 // @ts-ignore
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { refreshAccessTokenIfNeeded } from "../shared/oauth_refresh.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -24,7 +25,7 @@ Deno.serve(async (req: Request) => {
     const jwt = authHeader.replace('Bearer ', '').trim();
     const supabaseAnon = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${jwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -32,7 +33,7 @@ Deno.serve(async (req: Request) => {
 
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      secretKey(),
     );
 
     const { data: link } = await supabaseAdmin

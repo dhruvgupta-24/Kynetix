@@ -1,7 +1,11 @@
 // deno test --allow-env supabase/functions/shared/free_providers_test.ts
 import {
   buildFallbackChain,
+  buildTeenChain,
   chatBody,
+  extraBodyFor,
+  isFastPurpose,
+  isOpenAiReasoningModel,
   GEMINI_URL,
   GROQ_URL,
   isFreeOpenRouterModel,
@@ -35,7 +39,9 @@ Deno.test('only OpenRouter key → OpenRouter free models only (unchanged fallth
 
 Deno.test('order is Gemini → Groq → OpenRouter when all keys set', () => {
   const env = envOf({ GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', OPENROUTER_API_KEY: 'o' });
-  for (const vision of [false, true]) {
+  // OpenRouter has no zero-retention free vision model, so photos skip it.
+  eq(providers(buildFallbackChain(env, true)), ['gemini', 'groq'], 'vision order');
+  for (const vision of [false]) {
     const chain = buildFallbackChain(env, vision);
     eq(providers(chain), ['gemini', 'groq', 'openrouter'], `order vision=${vision}`);
     const firstIdx = (p: string) => chain.findIndex((a) => a.provider === p);
@@ -47,7 +53,7 @@ Deno.test('order is Gemini → Groq → OpenRouter when all keys set', () => {
 
 Deno.test('each provider skipped silently when its key is missing or blank', () => {
   eq(providers(buildFallbackChain(envOf({ GROQ_API_KEY: 'q', OPENROUTER_API_KEY: 'o' }), false)), ['groq', 'openrouter'], 'no gemini');
-  eq(providers(buildFallbackChain(envOf({ GEMINI_API_KEY: 'g', OPENROUTER_API_KEY: 'o' }), true)), ['gemini', 'openrouter'], 'no groq');
+  eq(providers(buildFallbackChain(envOf({ GEMINI_API_KEY: 'g', OPENROUTER_API_KEY: 'o' }), false)), ['gemini', 'openrouter'], 'no groq');
   eq(providers(buildFallbackChain(envOf({ GEMINI_API_KEY: '  ', GROQ_API_KEY: 'q' }), false)), ['groq'], 'blank gemini');
 });
 
@@ -111,3 +117,51 @@ Deno.test('jsonMode adds response_format only for Groq/OpenRouter, never when st
     assert(!('response_format' in chatBody(a, msgs, 400, false)), 'off by default');
   }
 });
+
+// ── Audit 2026-12-21: models and data terms ──────────────────────────────────
+
+Deno.test('every Gemini model gets a reasoning setting it accepts', () => {
+  eq(extraBodyFor('gemini', 'gemini-3.5-flash-lite'), { reasoning_effort: 'minimal' }, 'flash-lite');
+  eq(extraBodyFor('gemini', 'gemini-helium'), { reasoning_effort: 'minimal' }, 'helium');
+  eq(extraBodyFor('gemini', 'gemini-3.6-flash'), { reasoning_effort: 'minimal' }, '3.6 flash');
+  // These reject 'minimal' with an error, which left the backup slot dead.
+  eq(extraBodyFor('gemini', 'gemini-3.8-flash'), { reasoning_effort: 'low' }, '3.8 flash');
+  eq(extraBodyFor('gemini', 'gemini-4-hydrogen'), { reasoning_effort: 'low' }, '4 hydrogen');
+  eq(extraBodyFor('gemini', 'gemini-2.5-flash'), { reasoning_effort: 'none' }, '2.5');
+});
+
+Deno.test('quick structured jobs start with the fastest model; conversations with the strongest', () => {
+  assert(isFastPurpose('meal_estimate') && isFastPurpose('label_read'), 'fast purposes');
+  assert(!isFastPurpose('coach') && !isFastPurpose('weekly_summary') && !isFastPurpose(undefined), 'slow purposes');
+  const env = envOf({ GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q' });
+  const first = (chain: { provider: string; model: string }[], p: string) => chain.find((a) => a.provider === p)?.model;
+  eq(first(buildFallbackChain(env, false, true), 'gemini'), 'gemini-3.5-flash-lite', 'fast text gemini');
+  eq(first(buildFallbackChain(env, false, true), 'groq'), 'openai/gpt-oss-20b', 'fast text groq');
+  eq(first(buildFallbackChain(env, true, true), 'gemini'), 'gemini-3.5-flash-lite', 'fast vision gemini');
+  eq(first(buildFallbackChain(env, false), 'gemini'), 'gemini-helium', 'coach gemini');
+  eq(first(buildFallbackChain(env, false), 'groq'), 'openai/gpt-oss-120b', 'coach groq');
+});
+
+Deno.test('OpenRouter: zero-retention free model only, and data collection denied', () => {
+  const chain = buildFallbackChain(envOf({ OPENROUTER_API_KEY: 'o' }), false);
+  eq(chain.map((a) => a.model), ['z-ai/glm-5.3:free'], 'models');
+  eq(chain[0].extraBody, { provider: { data_collection: 'deny' } }, 'deny data collection');
+  assert(chain.every((a) => !a.model.startsWith('nvidia/') && a.model !== 'openrouter/free'), 'no trial-terms or random models');
+  eq(buildFallbackChain(envOf({ OPENROUTER_API_KEY: 'o' }), true), [], 'no OpenRouter vision');
+});
+
+Deno.test('teens: Groq models on the free plan, then a live OpenAI model', () => {
+  const chain = buildTeenChain(envOf({ GROQ_API_KEY: 'q', OPENAI_API_KEY: 'k' }), false);
+  eq(chain.map((a) => `${a.provider}:${a.model}`), [
+    'groq:openai/gpt-oss-120b', 'groq:openai/gpt-oss-20b', 'groq:qwen/qwen3.8-27b', 'openai:gpt-6-luna',
+  ], 'teen text chain');
+  assert(chain.every((a) => !a.model.includes('llama-3.1-8b') && a.model !== 'gpt-5-mini'), 'no retired models');
+  const luna = chain[chain.length - 1];
+  const body = chatBody(luna, [{ role: 'user', content: 'hi' }], 300, false);
+  assert(!('temperature' in body), 'gpt-6 takes the default temperature');
+  eq(body.max_completion_tokens, 300 + 1024, 'max_completion_tokens with reasoning headroom');
+  eq(body.reasoning_effort, 'low', 'low reasoning');
+  assert(isOpenAiReasoningModel('gpt-6-luna') && isOpenAiReasoningModel('gpt-5-mini') && isOpenAiReasoningModel('o4-mini'), 'reasoning families');
+  assert(!isOpenAiReasoningModel('gpt-4.1-mini'), 'gpt-4.1 is not a reasoning model');
+});
+

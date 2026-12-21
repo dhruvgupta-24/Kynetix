@@ -15,6 +15,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { AUTH_HEADERS_TIMEOUT_MS, AUTH_TOTAL_TIMEOUT_MS, timedFetch } from "../shared/timed_fetch.ts";
 import { LEGACY_DEVICE_LINK_GONE, legacyDeviceLinkAllowed } from "../shared/legacy_link.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -57,7 +58,7 @@ Deno.serve(async (req: Request) => {
     const jwt = authHeader.replace('Bearer ', '').trim();
     const supabaseAnon = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${jwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -114,7 +115,7 @@ Deno.serve(async (req: Request) => {
     // ── 3. Save pending session to DB ─────────────────────────────────────────
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      secretKey(),
     );
 
     const expiresAt = new Date(Date.now() + SESSION_TTL_MINUTES * 60 * 1000).toISOString();

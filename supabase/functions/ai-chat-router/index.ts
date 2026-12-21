@@ -66,7 +66,8 @@ const breaker = new ProviderBreaker();
 const STREAM_CHAIN_BUDGET_MS = 52_000;
 const CHAT_CHAIN_BUDGET_MS = 80_000;
 import { BodyTooLargeError, readJsonLimited } from "../shared/body_limit.ts";
-import { buildFallbackChain, buildTeenChain, chatBody, type ProviderAttempt } from "../shared/free_providers.ts";
+import { buildFallbackChain, buildTeenChain, chatBody, isFastPurpose, type ProviderAttempt } from "../shared/free_providers.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -678,7 +679,7 @@ Deno.serve(async (req: Request) => {
     const userJwt = authHeader.replace('Bearer ', '').trim();
     const supabaseAnon = createClient(
       Deno.env.get('SUPABASE_URL')      ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${userJwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -743,7 +744,7 @@ Deno.serve(async (req: Request) => {
     // ── Set up service-role client for token lookup + tracking ────────────────
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL')              ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      secretKey(),
     );
 
 
@@ -784,7 +785,7 @@ Deno.serve(async (req: Request) => {
     // Teens: Groq then OpenAI only; Gemini and OpenRouter are 18+.
     const fallbackChain = audience === 'teen'
       ? buildTeenChain((k: string) => Deno.env.get(k), imageRequest)
-      : buildFallbackChain((k: string) => Deno.env.get(k), imageRequest);
+      : buildFallbackChain((k: string) => Deno.env.get(k), imageRequest, isFastPurpose(guarded.purpose));
     if (audience === 'teen' && fallbackChain.length === 0 && !userProvider) {
       return jsonError(teenAiOffError(), corsHeaders);
     }

@@ -28,6 +28,7 @@ import {
 } from "./plan.ts";
 import { BodyTooLargeError, readJsonLimited } from "../shared/body_limit.ts";
 import { revokeSiwcLink } from "../shared/siwc.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -94,7 +95,7 @@ Deno.serve(async (req: Request) => {
 
     const supabaseAnon = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${jwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -124,7 +125,7 @@ Deno.serve(async (req: Request) => {
 
     const admin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      secretKey(),
       { auth: { persistSession: false, autoRefreshToken: false } },
     );
 

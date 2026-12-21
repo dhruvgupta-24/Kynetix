@@ -36,32 +36,38 @@ export const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 // users with safeguards (its "Under-18 guidance"); Gemini and OpenRouter
 // require users to be 18, so teens never reach them. Override with
 // OPENAI_TEEN_MODELS / OPENAI_TEEN_VISION_MODELS. TEEN_AI=off turns it off.
-export const OPENAI_TEEN_MODELS = ['gpt-5-mini', 'gpt-4.1-mini'];
-export const OPENAI_TEEN_VISION_MODELS = ['gpt-5-mini', 'gpt-4.1-mini'];
+// gpt-5-mini was shut down on 2026-12-11 and gpt-4.1-mini goes on
+// 2027-01-14; gpt-6-luna is the listed replacement and takes images.
+export const OPENAI_TEEN_MODELS = ['gpt-6-luna'];
+export const OPENAI_TEEN_VISION_MODELS = ['gpt-6-luna'];
 
-// Gemini free tier (stable models, Oct 2026). Flash-Lite is fastest and has
-// the largest free daily quota; Flash is the stronger backup. Both take images.
-export const GEMINI_TEXT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
-export const GEMINI_VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+// Gemini (models read 2026-12-21). Helium is the strongest free model and
+// takes images; 3.6 Flash is next; Flash-Lite is the fastest. Conversations
+// (coach, weekly summary) start with the strongest; quick structured jobs
+// (meal estimate, label read) start with the fastest. 3.8 Flash is left out:
+// it is previous-generation now. Free-tier input may be read by Google's
+// reviewers: link billing to the Gemini project (see docs/AI_PROVIDERS.md).
+export const GEMINI_TEXT_MODELS = ['gemini-helium', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+export const GEMINI_VISION_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
+export const GEMINI_FAST_TEXT_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
+export const GEMINI_FAST_VISION_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
 
-// Groq free plan. qwen3.8-27b is Groq's generally-available vision model.
-// llama-3.3-70b-versatile returned 404 model_not_found on this account
-// (2026-11-07), so the second slot is gpt-oss-20b.
-export const GROQ_TEXT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
-// Teen chain: three models with separate free-tier rate limits.
-export const GROQ_TEEN_TEXT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'];
+// Groq free plan (10 RPM / 100 RPD / 8K TPM per model, read 2026-12-21):
+// three models spread the load. qwen3.8-27b is Groq's only free vision model
+// (Preview). llama-3.3-70b-versatile and llama-3.1-8b-instant are not on the
+// free plan.
+export const GROQ_TEXT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+export const GROQ_FAST_TEXT_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'];
+export const GROQ_TEEN_TEXT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
 export const GROQ_VISION_MODELS = ['qwen/qwen3.8-27b'];
 
-// OpenRouter: free models only by default (the account has no credit).
-export const OPENROUTER_FREE_TEXT_MODELS = [
-  'nvidia/nemotron-3.5-super-vl:free',
-  'openrouter/free',
-];
-export const OPENROUTER_FREE_VISION_MODELS = [
-  'google/gemma-4-31b-it:free',
-  'nvidia/nemotron-3.5-super-vl:free',
-  'openrouter/free',
-];
+// OpenRouter: free models only by default (the account has no credit), and
+// only ones served with zero data retention. The NVIDIA free endpoints run
+// under trial terms that forbid personal and health data, and openrouter/free
+// picks any free model at random, so neither is used. No free vision model
+// is served without data retention, so OpenRouter takes no photos.
+export const OPENROUTER_FREE_TEXT_MODELS = ['z-ai/glm-5.3:free'];
+export const OPENROUTER_FREE_VISION_MODELS: string[] = [];
 export const OPENROUTER_PAID_TEXT_MODELS = ['deepseek/deepseek-chat-v3-0324', 'google/gemini-2.5-flash-lite'];
 export const OPENROUTER_PAID_VISION_MODELS = ['google/gemini-2.5-flash-lite', 'google/gemini-2.5-flash'];
 
@@ -77,12 +83,22 @@ export function modelList(env: EnvGet, name: string, fallback: string[]): string
   return list.length > 0 ? list : fallback;
 }
 
+/** Gemini models that accept reasoning_effort 'minimal'. Others (3.8 Flash,
+ *  4 Hydrogen) reject it with an error, so they get 'low'. */
+export function geminiAcceptsMinimal(model: string): boolean {
+  return model.includes('flash-lite') || model.includes('helium') || model.startsWith('gemini-3.6-flash');
+}
+
 /** Keep reasoning short (latency) and out of the answer text. */
 export function extraBodyFor(provider: ProviderName, model: string): Record<string, unknown> {
   if (provider === 'gemini') {
-    // 2.5 models can turn thinking off; 3.x cannot, so ask for the least.
-    return { reasoning_effort: model.startsWith('gemini-2.5') ? 'none' : 'minimal' };
+    // 2.5 models can turn thinking off; newer ones cannot, so ask for the
+    // least each one accepts.
+    if (model.startsWith('gemini-2.5')) return { reasoning_effort: 'none' };
+    return { reasoning_effort: geminiAcceptsMinimal(model) ? 'minimal' : 'low' };
   }
+  // Only providers that keep no copy of the request.
+  if (provider === 'openrouter') return { provider: { data_collection: 'deny' } };
   if (provider === 'groq') {
     if (model.startsWith('openai/gpt-oss')) return { reasoning_effort: 'low', include_reasoning: false };
     if (model.startsWith('qwen/')) return { reasoning_effort: 'none' };
@@ -99,9 +115,16 @@ export function reasoningHeadroomFor(provider: ProviderName, model: string): num
   return 0;
 }
 
-/** gpt-5.x and o-series: fixed temperature, max_completion_tokens, reasoning. */
+/** gpt-5 and later, and o-series: fixed temperature, max_completion_tokens,
+ *  reasoning. */
 export function isOpenAiReasoningModel(model: string): boolean {
-  return /^(gpt-5|o\d)/.test(model);
+  return /^(gpt-([5-9]|\d{2,})|o\d)/.test(model);
+}
+
+/** Purposes that want a quick structured answer rather than a conversation:
+ *  their chain starts with the fastest models. */
+export function isFastPurpose(purpose: string | undefined): boolean {
+  return purpose === 'meal_estimate' || purpose === 'label_read';
 }
 
 /** The chain for a teen account: Groq, whose services agreement covers apps
@@ -125,8 +148,9 @@ export function buildTeenChain(env: EnvGet, imageRequest: boolean): ProviderAtte
   return out;
 }
 
-/** Ordered list of (provider, model) attempts, skipping providers with no key. */
-export function buildFallbackChain(env: EnvGet, imageRequest: boolean): ProviderAttempt[] {
+/** Ordered list of (provider, model) attempts, skipping providers with no key.
+ *  [fast] (see [isFastPurpose]) puts each provider's quickest model first. */
+export function buildFallbackChain(env: EnvGet, imageRequest: boolean, fast = false): ProviderAttempt[] {
   const out: ProviderAttempt[] = [];
   const add = (provider: ProviderName, endpoint: string, apiKey: string, models: string[], headers: Record<string, string> = {}) => {
     if (!apiKey) return;
@@ -137,13 +161,19 @@ export function buildFallbackChain(env: EnvGet, imageRequest: boolean): Provider
 
   const geminiKey = (env('GEMINI_API_KEY') ?? '').trim();
   add('gemini', GEMINI_URL, geminiKey, imageRequest
-    ? modelList(env, 'GEMINI_VISION_MODELS', GEMINI_VISION_MODELS)
-    : modelList(env, 'GEMINI_TEXT_MODELS', GEMINI_TEXT_MODELS));
+    ? (fast
+      ? modelList(env, 'GEMINI_FAST_VISION_MODELS', GEMINI_FAST_VISION_MODELS)
+      : modelList(env, 'GEMINI_VISION_MODELS', GEMINI_VISION_MODELS))
+    : (fast
+      ? modelList(env, 'GEMINI_FAST_TEXT_MODELS', GEMINI_FAST_TEXT_MODELS)
+      : modelList(env, 'GEMINI_TEXT_MODELS', GEMINI_TEXT_MODELS)));
 
   const groqKey = (env('GROQ_API_KEY') ?? '').trim();
   add('groq', GROQ_URL, groqKey, imageRequest
     ? modelList(env, 'GROQ_VISION_MODELS', GROQ_VISION_MODELS)
-    : modelList(env, 'GROQ_TEXT_MODELS', GROQ_TEXT_MODELS));
+    : (fast
+      ? modelList(env, 'GROQ_FAST_TEXT_MODELS', GROQ_FAST_TEXT_MODELS)
+      : modelList(env, 'GROQ_TEXT_MODELS', GROQ_TEXT_MODELS)));
 
   const orKey = (env('OPENROUTER_API_KEY') ?? '').trim();
   const allowPaid = (env('OPENROUTER_ALLOW_PAID') ?? '').trim().toLowerCase() === 'true';

@@ -38,6 +38,7 @@ import {
   validateRequest,
 } from '../shared/guardian.ts';
 import { BodyTooLargeError, readJsonLimited } from '../shared/body_limit.ts';
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -57,14 +58,14 @@ function json(body: unknown, status = 200): Response {
 }
 
 function admin() {
-  return createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
+  return createClient(Deno.env.get('SUPABASE_URL') ?? '', secretKey());
 }
 
 async function teenUser(req: Request): Promise<{ id: string }> {
   const auth = req.headers.get('Authorization') ?? '';
   const jwt = auth.replace(/^Bearer\s+/i, '').trim();
   if (!jwt) throw new GuardianError(401, 'unauthorized', 'Sign in again.');
-  const anon = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
+  const anon = createClient(Deno.env.get('SUPABASE_URL') ?? '', publishableKey(), {
     global: { headers: { Authorization: `Bearer ${jwt}` } },
   });
   const { data, error } = await anon.auth.getUser();

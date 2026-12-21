@@ -17,6 +17,7 @@ import { BodyTooLargeError, readJsonLimited } from "../shared/body_limit.ts";
 import { coachInputError, coachPortionHint } from "./limits.ts";
 import { cleanNumber, cleanUserText, fenceUserData, HISTORY_RULE, sanitizeCoachHistory, USER_DATA_RULES } from "./prompt_safety.ts";
 import { clientTargets, renderAppContext, sanitizeAppContext } from "./app_context.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -682,6 +683,10 @@ HOW TO ANSWER
    (from_their_log), then new ideas, then the ready-made combos. Respect diet_seen_in_log: never suggest
    meat or eggs to someone whose log has none, unless they ask. Give exact quantities, kcal and protein
    for each item, and what's left after. Never exceed the remaining calories by more than about 50 kcal.
+   NUMBERS: copy each food's kcal and protein exactly from food_options for that exact food. Foods with
+   similar names are different foods ("3 roti with chicken curry" is not "3 roti with chicken curry
+   with rice"): never give one the other's numbers. Prefer a ready-made combo, whose totals the app has
+   already added. When you add numbers yourself, write the sum out (518 + 270 = 788 kcal) and check it.
 5. Diet slipping (eating_trend worse this week, late-night share up, protein misses): say what changed
    and offer 2 to 3 specific swaps from foods they already eat.
 6. Format: short markdown. Bold the key numbers. Bullets for options. Under ~170 words unless they ask
@@ -782,7 +787,7 @@ Deno.serve(async (req: Request) => {
     // Passing jwt directly to getUser(jwt) triggers local HS256 check which fails on ES256 tokens.
     const supabaseAnon = createClient(
       SUPABASE_URL(),
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${jwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -795,7 +800,7 @@ Deno.serve(async (req: Request) => {
 
     const supabaseAdmin = createClient(
       SUPABASE_URL(),
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      secretKey()
     );
 
 

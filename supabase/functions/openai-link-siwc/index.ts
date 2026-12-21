@@ -29,6 +29,7 @@ import {
   SIWC_RESPONSES_URL,
   PLAN_PAUSE_MS,
 } from "../shared/siwc.ts";
+import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
 
 declare const Deno: any;
 
@@ -73,7 +74,7 @@ Deno.serve(async (req: Request) => {
     const jwt = authHeader.replace('Bearer ', '').trim();
     const supabaseAnon = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      publishableKey(),
       { global: { headers: { Authorization: `Bearer ${jwt}` } } },
     );
     const { data: { user }, error: userErr } = await supabaseAnon.auth.getUser();
@@ -142,7 +143,7 @@ Deno.serve(async (req: Request) => {
     // ── 5. Persist (server-side only) ───────────────────────────────────────
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+      secretKey(),
     );
     const now = new Date();
     const { error: upsertErr } = await supabaseAdmin
