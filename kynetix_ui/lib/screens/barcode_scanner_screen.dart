@@ -60,30 +60,74 @@ class BarcodeFlowOutcome {
   );
 }
 
+/// "Edit before logging" handed over in place: the editor replaced the
+/// scanner, and [saved] completes with what the editor returns.
+class _EditHandoff extends BarcodeFlowOutcome {
+  const _EditHandoff({
+    required super.action,
+    required super.product,
+    required super.grams,
+    required super.section,
+    required super.result,
+    required this.saved,
+  });
+
+  final Future<dynamic> saved;
+}
+
 /// Opens the scanner and runs the whole flow: scan or type a code, look it
 /// up, fall back to reading the label or typing it in, pick an amount, log.
 ///
 /// [section] defaults to the time-of-day section for [date]. Shows the
-/// success toast and fires the success haptic itself, so callers only need
-/// to refresh when the returned outcome carries an entry.
+/// success toast itself, so callers only need to refresh when the returned
+/// outcome carries an entry.
 Future<BarcodeFlowOutcome?> openBarcodeFlow(
   BuildContext context, {
   required DateTime date,
   MealSection? section,
   BarcodeFlowMode mode = BarcodeFlowMode.log,
-}) async {
+}) {
   final toaster = KToaster.of(context);
   final navigator = Navigator.of(context);
   final accessible = MediaQuery.maybeAccessibleNavigationOf(context) ?? false;
   final sec =
       section ?? DayDetailScreen.getSectionForTimeAndDate(DateTime.now(), date);
 
-  final outcome = await navigator.push<BarcodeFlowOutcome>(
+  return finishBarcodeFlow(
+    navigator.push<BarcodeFlowOutcome>(
+      barcodeScannerRoute(date: date, section: sec, mode: mode),
+    ),
+    date: date,
+    navigator: navigator,
+    toaster: toaster,
+    accessible: accessible,
+  );
+}
+
+/// The scanner as a route, for a caller that hands over to it in place (the
+/// meal camera replaces itself with it). Pass the route's `popped` future to
+/// [finishBarcodeFlow].
+PageRoute<BarcodeFlowOutcome> barcodeScannerRoute({
+  required DateTime date,
+  required MealSection section,
+  BarcodeFlowMode mode = BarcodeFlowMode.log,
+}) =>
     kFadeThroughRoute<BarcodeFlowOutcome>(
       builder: (_) =>
-          BarcodeScannerScreen(date: date, section: sec, mode: mode),
-    ),
-  );
+          BarcodeScannerScreen(date: date, section: section, mode: mode),
+    );
+
+/// Everything after the scanner closes: the success toast, and the editor's
+/// result for "Edit before logging". A log already buzzed once on its own
+/// tap (the sheet's or the editor's button), so nothing buzzes here.
+Future<BarcodeFlowOutcome?> finishBarcodeFlow(
+  Future<BarcodeFlowOutcome?> scanned, {
+  required DateTime date,
+  required NavigatorState navigator,
+  required KToaster toaster,
+  bool accessible = false,
+}) async {
+  final outcome = await scanned;
   if (outcome == null) return null;
 
   void toast(String message) {
@@ -96,7 +140,6 @@ Future<BarcodeFlowOutcome?> openBarcodeFlow(
 
   switch (outcome.action) {
     case BarcodeSheetAction.logged:
-      KHaptics.success();
       toast(
         BarcodeMealLogger.toastFor(
           outcome.product,
@@ -106,17 +149,18 @@ Future<BarcodeFlowOutcome?> openBarcodeFlow(
       );
       return outcome;
     case BarcodeSheetAction.edit:
-      final saved = await navigator.push<dynamic>(
-        kRiseRoute<dynamic>(
-          builder: (_) => AddMealScreen(
-            section: outcome.section,
-            date: date,
-            initialResult: outcome.result,
-          ),
-        ),
-      );
+      final saved = await (outcome is _EditHandoff
+          ? outcome.saved
+          : navigator.push<dynamic>(
+              kRiseRoute<dynamic>(
+                builder: (_) => AddMealScreen(
+                  section: outcome.section,
+                  date: date,
+                  initialResult: outcome.result,
+                ),
+              ),
+            ));
       if (saved is MealEntry) {
-        KHaptics.success();
         toast('Meal logged to ${saved.section.displayName}.');
         return outcome.withEntry(saved);
       }
@@ -281,6 +325,29 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
     if (!mounted) return;
     if (r == null) {
       await _resume();
+      return;
+    }
+    if (r.action == BarcodeSheetAction.edit) {
+      // Hand over in place: the editor rises over the scanner, which closes
+      // under it, so the page behind never shows between the two.
+      final editor = kRiseRoute<dynamic>(
+        builder: (_) => AddMealScreen(
+          section: r.section,
+          date: widget.date,
+          initialResult: r.result,
+        ),
+      );
+      unawaited(Navigator.of(context).pushReplacement<dynamic, BarcodeFlowOutcome>(
+        editor,
+        result: _EditHandoff(
+          action: r.action,
+          product: product,
+          grams: r.grams,
+          section: r.section,
+          result: r.result,
+          saved: editor.popped,
+        ),
+      ));
       return;
     }
     Navigator.of(context).pop(
@@ -831,13 +898,10 @@ class _CamButton extends StatelessWidget {
     final p = _Cam.p;
     final enabled = onTap != null;
     final fg = filled ? p.onInk : p.textPrimary;
+    // A way to another step (Settings, the code sheet), not a commit: no
+    // haptic of its own.
     return Pressable(
-      onTap: enabled
-          ? () {
-              KHaptics.commit();
-              onTap!();
-            }
-          : null,
+      onTap: onTap,
       semanticLabel: label,
       borderRadius: KRadius.pill,
       child: AnimatedOpacity(
