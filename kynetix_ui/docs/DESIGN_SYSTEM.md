@@ -102,7 +102,8 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 
 ## Components
 - **Surfaces:** `KPage(tone:)` (a pushed screen), tab roots on a transparent Scaffold, `KCard`, `KHeroSurface` (a flat lead card), `KGlass` (near-opaque chrome; real blur only with `frosted: true`, never over scrolling content or inside list items).
-- **Buttons:** `KButton` (an ink pill, 56dp, with loading and success states), `KButton(outlined: true)` (secondary), `KButton(color:)` for a semantic action.
+- **Buttons:** `KButton` (an ink pill, 56dp, with loading and success states), `KButton(outlined: true)` (secondary), `KButton(color:)` for a semantic action, `KButton(haptic: false)` when the flow fires its own haptic. `KTextAction(haptic: false)` for plain navigation.
+- **Size changes:** `KEaseSize` (never a bare `AnimatedSize`, which asserts at the zero duration reduced motion gives).
 - **Animated data:** `KRing`, `KDabbaRings`, `KAnimatedCount`, `KRollingNumber`.
 - **States:** `KShimmer*`, `KEmptyState`, `KErrorCard`, `KSuccessBanner`, `showKToast`.
 - **Small pieces:** `KChip`, `KSectionTitle` (sentence case), `KSheetHeader`, `KDragHandle`, `showKSheet`, `KSegmented`.
