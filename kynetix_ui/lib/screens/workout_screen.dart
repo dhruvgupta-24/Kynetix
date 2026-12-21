@@ -8,6 +8,7 @@ import '../models/workout_view_model.dart';
 import '../services/persistence_service.dart';
 import '../services/workout_service.dart';
 import '../services/recovery_service.dart';
+import '../ui/k_toast.dart';
 import 'workout_setup_screen.dart';
 import 'workout_session_screen.dart';
 import 'workout_history_screen.dart';
@@ -105,6 +106,35 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         }
       });
     }
+  }
+
+  // ── Paused workout: discard with Undo ─────────────────────────────────────
+  // One tap, no confirmation: the toast's Undo puts the same draft back with
+  // its original start time, so the clock keeps counting from when the
+  // workout really began.
+
+  Future<void> _discardDraft() async {
+    final draft = _svc.draftSession;
+    if (draft == null) return;
+    final startedAt = _svc.draftStartedAt;
+    final toaster = KToaster.of(context);
+    await _svc.clearDraftSession();
+    if (!mounted) return;
+    // The card leaves now, even if the service stays quiet about drafts.
+    setState(() {});
+    toaster.show(
+      'Workout discarded',
+      actionLabel: 'Undo',
+      onAction: () => _restoreDraft(draft, startedAt),
+    );
+  }
+
+  Future<void> _restoreDraft(WorkoutSession draft, DateTime? startedAt) async {
+    // A new workout started meanwhile: never overwrite it.
+    if (_svc.draftSession != null) return;
+    KHaptics.commit();
+    await _svc.saveDraftSession(draft, startedAt: startedAt);
+    if (mounted) setState(() {});
   }
 
   // ── Navigation Methods ────────────────────────────────────────────────────
@@ -235,7 +265,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
                 child: _DraftSessionCard(
                   session: draft,
                   onResume: () => _resumeWorkout(_svc.draftSession!),
-                  onDiscard: () => _svc.clearDraftSession(),
+                  onDiscard: _discardDraft,
                 ),
               ),
       ),
