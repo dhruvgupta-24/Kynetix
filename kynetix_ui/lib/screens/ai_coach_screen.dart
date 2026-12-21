@@ -64,7 +64,8 @@ class _ChatMessage {
 // • Kyno tail       — typing dots then the live streaming bubble share ONE
 //   entrance; token updates only rebuild the markdown, never the entrance.
 //   When the stream commits, the final message is pre-marked as entered.
-// • Thinking        — KOrbitLoader + a KLoadingLabel line in the Kyno tail.
+// • Thinking        — the tail's typing dots and one truthful line, nothing
+//   else (no face change, no header line, no antenna pulse).
 // • Plan status     — "Using ChatGPT plan" chip, or a calm fallback notice,
 //   swapped above the composer with AnimatedSwitcher + AnimatedSize.
 // • Send            — the 0.96 press and one KHaptics.commit() on a real send.
@@ -228,9 +229,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     }
   }
 
+  // While Kyno waits on the model, the tail's dots and one line are the only
+  // signal: the face and the header line stay as they were.
   KynoMood get _mood {
     if (_isStreaming) return KynoMood.talking;
-    if (_loading) return KynoMood.thinking;
     if (_isInputFocused && _hadText) return KynoMood.listening;
     if (_greeting && _messages.isEmpty) return KynoMood.celebrate;
     return KynoMood.idle;
@@ -713,7 +715,6 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
   String get _status {
     if (_isStreaming) return 'Answering…';
-    if (_loading) return 'Reading your logs…';
     if (!_isToday) return 'Looking at ${_prettyDate(_dateKey)}';
     return 'Your coach for food, training and recovery';
   }
@@ -1778,12 +1779,14 @@ class _KynoTail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // One truthful line while waiting: what Kyno is actually doing.
+    final waiting = lookingAtPhoto ? 'Looking at your photo…' : 'Reading your logs…';
     return Padding(
       padding: const EdgeInsets.only(right: KSpacing.xs, top: 8, bottom: KSpacing.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          KynoByline(thinking: !streaming),
+          const KynoByline(),
           const SizedBox(height: KSpacing.sm),
           GestureDetector(
               // Long-press copies the message text to clipboard
@@ -1812,7 +1815,7 @@ class _KynoTail extends StatelessWidget {
                             key: const ValueKey('typing'),
                             padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Semantics(
-                              label: 'Kyno is thinking',
+                              label: waiting,
                               liveRegion: true,
                               excludeSemantics: true,
                               child: Row(
@@ -1822,14 +1825,9 @@ class _KynoTail extends StatelessWidget {
                                   KTypingDots(color: KColor.textSecondary),
                                   const SizedBox(width: KSpacing.md),
                                   Flexible(
-                                    child: RepaintBoundary(
-                                      child: KLoadingLabel(
-                                        messages: lookingAtPhoto
-                                            ? const ['Looking at your photo…', 'Crunching your macros…', 'Checking your targets…']
-                                            : const ['Reading your meals…', 'Checking your targets…', 'Crunching your macros…'],
-                                        textAlign: TextAlign.start,
-                                        style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15),
-                                      ),
+                                    child: Text(
+                                      waiting,
+                                      style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15),
                                     ),
                                   ),
                                 ],
