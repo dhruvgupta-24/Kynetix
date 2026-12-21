@@ -241,7 +241,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   KynoMood get _mood {
     if (_isStreaming) return KynoMood.talking;
     if (_composerFocused.value && _hasDraft.value) return KynoMood.listening;
-    if (_greeting && _messages.isEmpty) return KynoMood.celebrate;
+    // Hello is a short wave; celebrate is kept for records.
+    if (_greeting && _messages.isEmpty) return KynoMood.wave;
     return KynoMood.idle;
   }
 

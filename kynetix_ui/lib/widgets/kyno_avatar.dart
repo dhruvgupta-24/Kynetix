@@ -27,6 +27,9 @@ enum KynoMood {
 
   /// A record or a streak: one arm up in a flex.
   celebrate,
+
+  /// Hello: a hand up, waving. A greeting, not a celebration.
+  wave,
 }
 
 /// Kyno's character: a small rounded robot with a visor, two light-up eyes,
@@ -34,8 +37,11 @@ enum KynoMood {
 /// theme (ink body, base visor, ember eyes) and costs a single painter.
 ///
 /// Motion layers:
-/// • ambient — breathing and antenna drift, only when ambient motion is on;
-/// • blink   — every few seconds at random;
+/// • ambient — breathing, antenna drift, talking and waving. Only when
+///   ambient motion is on, and only while Kyno is doing something (any mood
+///   but idle) or drawn large (80 and up): idle breathing at chat size moves
+///   a fraction of a pixel, so it isn't worth a repaint every frame;
+/// • blink   — every few seconds at random (and a glance now and then);
 /// • mood    — a 460 ms blend from the last pose to the new one.
 /// With reduced motion Kyno holds the mood's pose, still and readable.
 class KynoAvatar extends StatefulWidget {
@@ -77,6 +83,10 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
 
   bool get _motion => widget.ambient && KMotion.ambientAllowed(context);
 
+  /// The per-frame loop: only while Kyno is doing something, or big enough
+  /// for breathing to show.
+  bool get _loop => _motion && (widget.mood != KynoMood.idle || widget.size >= 80);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -84,12 +94,17 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
   }
 
   void _syncAmbient() {
-    if (_motion) {
+    if (_loop) {
       if (!_ambient.isAnimating) _ambient.repeat();
-      _scheduleBlink();
-      _scheduleGlance();
+    } else if (_ambient.isAnimating || _ambient.value != 0) {
+      _ambient
+        ..stop()
+        ..value = 0;
+    }
+    if (_motion) {
+      if (!(_blinkTimer?.isActive ?? false)) _scheduleBlink();
+      if (!(_glanceTimer?.isActive ?? false)) _scheduleGlance();
     } else {
-      _ambient.stop();
       _blinkTimer?.cancel();
       _glanceTimer?.cancel();
       _blink.value = 0;
@@ -127,7 +142,9 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(covariant KynoAvatar old) {
     super.didUpdateWidget(old);
-    if (old.ambient != widget.ambient) _syncAmbient();
+    if (old.ambient != widget.ambient || old.mood != widget.mood || old.size != widget.size) {
+      _syncAmbient();
+    }
     if (old.mood != widget.mood) {
       _from = _currentPose();
       _to = _Pose.of(widget.mood);
@@ -201,6 +218,7 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
         KynoMood.happy => 'pleased',
         KynoMood.concerned => 'concerned',
         KynoMood.celebrate => 'celebrating',
+        KynoMood.wave => 'waving',
       };
 }
 
@@ -216,6 +234,7 @@ class _Pose {
     this.armUp = 0,
     this.lean = 0,
     this.bounce = 0,
+    this.wave = 0,
   });
 
   final double eyeOpen; // 0 closed … 1 open
@@ -227,6 +246,7 @@ class _Pose {
   final double armUp; // 0 down … 1 flexed
   final double lean; // forward lean, 0..1
   final double bounce; // vertical bob amplitude, 0..1
+  final double wave; // raised hand swinging side to side, 0..1
 
   static _Pose of(KynoMood m) => switch (m) {
         KynoMood.idle => const _Pose(),
@@ -236,6 +256,7 @@ class _Pose {
         KynoMood.happy => const _Pose(happy: 1, bounce: 0.6, tilt: 0.06),
         KynoMood.concerned => const _Pose(brow: 1, eyeOpen: 0.8, tilt: -0.06, lookY: 0.2),
         KynoMood.celebrate => const _Pose(happy: 1, armUp: 1, bounce: 1, tilt: 0.08),
+        KynoMood.wave => const _Pose(happy: 0.7, armUp: 1, wave: 1, tilt: 0.05),
       };
 
   static double _l(double a, double b, double t) => a + (b - a) * t;
@@ -250,7 +271,25 @@ class _Pose {
         armUp: _l(a.armUp, b.armUp, t),
         lean: _l(a.lean, b.lean, t),
         bounce: _l(a.bounce, b.bounce, t),
+        wave: _l(a.wave, b.wave, t),
       );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Pose &&
+      other.eyeOpen == eyeOpen &&
+      other.happy == happy &&
+      other.lookX == lookX &&
+      other.lookY == lookY &&
+      other.tilt == tilt &&
+      other.brow == brow &&
+      other.armUp == armUp &&
+      other.lean == lean &&
+      other.bounce == bounce &&
+      other.wave == wave;
+
+  @override
+  int get hashCode => Object.hash(eyeOpen, happy, lookX, lookY, tilt, brow, armUp, lean, bounce, wave);
 }
 
 class _KynoPainter extends CustomPainter {
@@ -279,6 +318,22 @@ class _KynoPainter extends CustomPainter {
   final bool thinking;
   final Color body, visor, eye, accent, shade, mouth;
 
+  // Shared by every Kyno and reused every frame: painting is sequential and
+  // each draw call records the paint's values at that moment, so nothing is
+  // allocated per frame.
+  static final Paint _fill = Paint()..isAntiAlias = true;
+  static final Paint _stroke = Paint()
+    ..isAntiAlias = true
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+  static final Path _path = Path();
+
+  Paint _filled(Color c) => _fill..color = c;
+
+  Paint _stroked(Color c, double width) => _stroke
+    ..color = c
+    ..strokeWidth = width;
+
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
@@ -305,34 +360,32 @@ class _KynoPainter extends CustomPainter {
         bottomLeft: Radius.circular(bodyW * 0.22),
         bottomRight: Radius.circular(bodyW * 0.22),
       );
-      final bodyPaint = Paint()..color = body;
-      canvas.drawRRect(bodyRect, bodyPaint);
-      // Chest light: a small cyan pill.
+      canvas.drawRRect(bodyRect, _filled(body));
+      // Chest light: a small pill.
       final chest = RRect.fromRectAndRadius(
         Rect.fromCenter(center: Offset(cx, bodyTop + bodyH * 0.42), width: bodyW * 0.26, height: bodyH * 0.14),
         Radius.circular(bodyH),
       );
-      canvas.drawRRect(chest, Paint()..color = accent.withValues(alpha: 0.85));
+      canvas.drawRRect(chest, _filled(accent.withValues(alpha: 0.85)));
 
-      // Arms: stubs at the sides; the right one flexes up.
-      final armPaint = Paint()
-        ..color = body
-        ..strokeWidth = w * 0.11
-        ..strokeCap = StrokeCap.round;
+      // Arms: stubs at the sides; the right one flexes or waves up.
+      final arm = _stroked(body, w * 0.11);
       final shoulderY = bodyTop + bodyH * 0.22;
       final lx = cx - bodyW / 2 - w * 0.02;
       final rx = cx + bodyW / 2 + w * 0.02;
-      canvas.drawLine(Offset(lx, shoulderY), Offset(lx - w * 0.05, shoulderY + bodyH * 0.42), armPaint);
+      canvas.drawLine(Offset(lx, shoulderY), Offset(lx - w * 0.05, shoulderY + bodyH * 0.42), arm);
       final up = pose.armUp;
-      final wave = up > 0 ? math.sin(phase * tau * 3) * 0.08 * up : 0.0;
+      final wiggle = up > 0 ? math.sin(phase * tau * 3) * 0.08 * up * (1 - pose.wave) : 0.0;
+      // A wave swings the raised hand side to side, about twice a second.
+      final swing = math.sin(phase * tau * 8) * pose.wave * w * 0.07;
       final elbow = Offset(rx + w * 0.06 * (1 - up) + w * 0.09 * up, shoulderY + bodyH * 0.42 * (1 - up) - bodyH * 0.05 * up);
       final hand = Offset(
-        elbow.dx + w * 0.0 * (1 - up) - w * 0.02 * up,
-        elbow.dy + bodyH * 0.0 * (1 - up) - bodyH * (0.42 + wave) * up,
+        elbow.dx - w * 0.02 * up + swing,
+        elbow.dy - bodyH * (0.42 + wiggle) * up,
       );
-      canvas.drawLine(Offset(rx, shoulderY), elbow, armPaint);
+      canvas.drawLine(Offset(rx, shoulderY), elbow, arm);
       if (up > 0.02) {
-        canvas.drawLine(elbow, Offset.lerp(elbow, hand, up)!, armPaint);
+        canvas.drawLine(elbow, Offset.lerp(elbow, hand, up)!, arm);
       }
     }
 
@@ -347,19 +400,12 @@ class _KynoPainter extends CustomPainter {
     final antennaBase = Offset(cx, headTop + headH * 0.02);
     final sway = math.sin(phase * tau) * w * 0.02;
     final antennaTip = Offset(cx + sway + glance * w * 0.02, headTop - headH * 0.16);
-    canvas.drawLine(
-      antennaBase,
-      antennaTip,
-      Paint()
-        ..color = body
-        ..strokeWidth = math.max(1.2, w * 0.035)
-        ..strokeCap = StrokeCap.round,
-    );
+    canvas.drawLine(antennaBase, antennaTip, _stroked(body, math.max(1.2, w * 0.035)));
     final pulse = thinking ? (0.5 + 0.5 * math.sin(phase * tau * 4)) : 0.0;
     if (pulse > 0) {
-      canvas.drawCircle(antennaTip, w * (0.06 + 0.05 * pulse), Paint()..color = accent.withValues(alpha: 0.18 * pulse));
+      canvas.drawCircle(antennaTip, w * (0.06 + 0.05 * pulse), _filled(accent.withValues(alpha: 0.18 * pulse)));
     }
-    canvas.drawCircle(antennaTip, w * 0.05, Paint()..color = accent);
+    canvas.drawCircle(antennaTip, w * 0.05, _filled(accent));
 
     // Head shell: a soft squircle.
     final headRect = Rect.fromCenter(
@@ -368,7 +414,7 @@ class _KynoPainter extends CustomPainter {
       height: headH * (1 + breath * 0.008),
     );
     final head = RRect.fromRectAndRadius(headRect, Radius.circular(headW * 0.34));
-    canvas.drawRRect(head, Paint()..color = body);
+    canvas.drawRRect(head, _filled(body));
 
     // Visor
     final visorRect = Rect.fromCenter(
@@ -377,15 +423,9 @@ class _KynoPainter extends CustomPainter {
       height: headH * 0.52,
     );
     final visorR = RRect.fromRectAndRadius(visorRect, Radius.circular(visorRect.height * 0.46));
-    canvas.drawRRect(visorR, Paint()..color = visor);
+    canvas.drawRRect(visorR, _filled(visor));
     // A thin rim so the visor reads as glass on either body colour.
-    canvas.drawRRect(
-      visorR,
-      Paint()
-        ..color = shade.withValues(alpha: 0.14)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(0.8, w * 0.012),
-    );
+    canvas.drawRRect(visorR, _stroked(shade.withValues(alpha: 0.14), math.max(0.8, w * 0.012)));
 
     // Eyes
     final lookX = (pose.lookX + glance).clamp(-1.0, 1.0);
@@ -395,42 +435,28 @@ class _KynoPainter extends CustomPainter {
     final eyeW = visorRect.width * 0.16;
     final eyeHFull = visorRect.height * 0.46;
     final open = (pose.eyeOpen * (1 - blink)).clamp(0.06, 1.0);
-    final eyePaint = Paint()..color = eye;
     for (final side in const [-1.0, 1.0]) {
       final c = Offset(visorRect.center.dx + side * eyeGap + eyeDx, visorRect.center.dy + eyeDy);
       if (pose.happy > 0.5) {
         // "^ ^": an upward arc.
-        final arc = Path()
+        _path
+          ..reset()
           ..moveTo(c.dx - eyeW * 0.6, c.dy + eyeHFull * 0.12)
           ..quadraticBezierTo(c.dx, c.dy - eyeHFull * 0.5 * pose.happy, c.dx + eyeW * 0.6, c.dy + eyeHFull * 0.12);
-        canvas.drawPath(
-          arc,
-          Paint()
-            ..color = eye
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = eyeW * 0.42
-            ..strokeCap = StrokeCap.round,
-        );
+        canvas.drawPath(_path, _stroked(eye, eyeW * 0.42));
       } else {
         final r = RRect.fromRectAndRadius(
           Rect.fromCenter(center: c, width: eyeW, height: eyeHFull * open),
           Radius.circular(eyeW),
         );
-        canvas.drawRRect(r, eyePaint);
+        canvas.drawRRect(r, _filled(eye));
       }
       // Worried brows: short lines tilted toward the middle.
       if (pose.brow > 0.05) {
         final by = c.dy - eyeHFull * 0.62;
         final inner = Offset(c.dx - side * eyeW * 0.7, by + eyeHFull * 0.12 * pose.brow);
         final outer = Offset(c.dx + side * eyeW * 0.7, by - eyeHFull * 0.04 * pose.brow);
-        canvas.drawLine(
-          inner,
-          outer,
-          Paint()
-            ..color = eye.withValues(alpha: 0.9 * pose.brow)
-            ..strokeWidth = eyeW * 0.28
-            ..strokeCap = StrokeCap.round,
-        );
+        canvas.drawLine(inner, outer, _stroked(eye.withValues(alpha: 0.9 * pose.brow), eyeW * 0.28));
       }
     }
 
@@ -439,28 +465,39 @@ class _KynoPainter extends CustomPainter {
     final talk = talking ? (0.5 + 0.5 * math.sin(phase * tau * 9)).abs() : 0.0;
     final smile = pose.happy * headH * 0.04;
     final mouthW = headW * (0.16 + 0.04 * pose.happy);
-    final mouthPaint = Paint()
-      ..color = mouth
-      ..strokeWidth = math.max(1.2, headH * 0.045)
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
     if (talk > 0.15) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromCenter(center: Offset(cx, mouthY), width: mouthW, height: headH * 0.1 * talk),
           Radius.circular(headH),
         ),
-        Paint()..color = mouth,
+        _filled(mouth),
       );
     } else {
-      final m = Path()
+      _path
+        ..reset()
         ..moveTo(cx - mouthW / 2, mouthY)
         ..quadraticBezierTo(cx, mouthY + smile - pose.brow * headH * 0.03, cx + mouthW / 2, mouthY);
-      canvas.drawPath(m, mouthPaint);
+      canvas.drawPath(_path, _stroked(mouth, math.max(1.2, headH * 0.045)));
     }
     canvas.restore();
   }
 
+  /// Repaints only when something visible changed: a parent rebuild with
+  /// the same pose, phase and colours draws nothing new.
   @override
-  bool shouldRepaint(covariant _KynoPainter old) => true;
+  bool shouldRepaint(covariant _KynoPainter old) =>
+      old.pose != pose ||
+      old.phase != phase ||
+      old.blink != blink ||
+      old.glance != glance ||
+      old.showBody != showBody ||
+      old.talking != talking ||
+      old.thinking != thinking ||
+      old.body != body ||
+      old.visor != visor ||
+      old.eye != eye ||
+      old.accent != accent ||
+      old.shade != shade ||
+      old.mouth != mouth;
 }

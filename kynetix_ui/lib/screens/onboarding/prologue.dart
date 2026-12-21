@@ -213,7 +213,7 @@ class _BeatContent extends StatelessWidget {
           1 => const _LiftDemo(),
           _ => const Padding(
               padding: EdgeInsets.only(bottom: KSpacing.lg),
-              child: KynoAvatar(size: 120, mood: KynoMood.celebrate),
+              child: KynoAvatar(size: 120, mood: KynoMood.wave),
             ),
         },
         const SizedBox(height: KSpacing.xl),

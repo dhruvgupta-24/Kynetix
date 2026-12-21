@@ -274,9 +274,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
             'Recomp. Slow and steady, and it needs consistent training.',
           _ => 'Maintenance. Same weight, better body. Good place to start.',
         };
+        // 0 to 1 training days is a starting point, not a worry: Kyno
+        // listens rather than frowns.
         final mood = (_goal == kBulk || _goal == kLeanBulk)
             ? KynoMood.celebrate
-            : (days <= 1 ? KynoMood.concerned : KynoMood.happy);
+            : (days <= 1 ? KynoMood.listening : KynoMood.happy);
         return (goalLine, mood);
       case 3:
         return _portionAnchor == null
