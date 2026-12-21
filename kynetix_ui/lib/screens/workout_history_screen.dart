@@ -140,7 +140,9 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
     return NestedScrollView(
       headerSliverBuilder: (context, inner) => [
         SliverAppBar(
-          backgroundColor: KColor.bg.withValues(alpha: 0.86),
+          // Opaque: at 86% the cards scrolling under the title and the
+          // Analytics / Sessions switch showed through and muddied both.
+          backgroundColor: KColor.bg,
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
           pinned: true,
