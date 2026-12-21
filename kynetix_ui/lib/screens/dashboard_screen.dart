@@ -598,26 +598,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   /// A finished challenge gets its moment once: checked after a build that
-  /// may have finished one.
+  /// may have finished one, and played only once the dashboard is in view
+  /// (a meal logged in the editor finishes it while the editor is on top).
   String _celebrationCheckedFor = '';
+  NutritionMomentum? _pendingCelebration;
   void _maybeCelebrate(NutritionMomentum m) {
     final key = m.challenges.map((c) => '${c.id}:${c.done}').join('|');
     if (key == _celebrationCheckedFor) return;
     _celebrationCheckedFor = key;
     if (m.doneCount == 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final toaster = KToaster.of(context);
-      final fresh = await ChallengeCelebrations.instance.takeNewlyDone(m.challenges);
-      if (fresh.isEmpty || !mounted) return;
-      KHaptics.milestone();
-      final all = m.doneCount == m.challenges.length;
-      toaster.show(
-        all
-            ? 'All three done this week. That is how habits get built.'
-            : 'Challenge done: ${fresh.first.title.toLowerCase()}.',
-        kind: KToastKind.success,
-      );
-    });
+    _pendingCelebration = m;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushCelebration());
+  }
+
+  Future<void> _flushCelebration() async {
+    final m = _pendingCelebration;
+    if (m == null || !_onScreen) return;
+    _pendingCelebration = null;
+    final toaster = KToaster.of(context);
+    final fresh = await ChallengeCelebrations.instance.takeNewlyDone(m.challenges);
+    if (fresh.isEmpty || !mounted) return;
+    KHaptics.milestone();
+    final all = m.doneCount == m.challenges.length;
+    toaster.show(
+      all
+          ? 'All three done this week. That is how habits get built.'
+          : 'Challenge done: ${fresh.first.title.toLowerCase()}.',
+      kind: KToastKind.success,
+    );
+  }
+
+  /// Whether this route is on top (no editor, day screen or sheet over it).
+  bool _routeCurrent = true;
+
+  /// The dashboard is what the user is looking at: its route is on top and
+  /// Nutrition is the open tab.
+  bool get _onScreen => mounted && _routeCurrent && AppShell.currentTab.value == 0;
+
+  /// Moments that waited for the dashboard to come back into view.
+  void _onBackOnScreen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushCelebration());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Depends on the route's isCurrent only, so this runs again when a
+    // pushed screen or a sheet on top goes away.
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current == _routeCurrent) return;
+    _routeCurrent = current;
+    if (current) _onBackOnScreen();
   }
 
   /// The badge closest to earned among the nutrition ones.
@@ -974,7 +1005,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _onTabChange() {
-    if (AppShell.currentTab.value == 0) _refresh();
+    if (AppShell.currentTab.value != 0) return;
+    _refresh();
+    _onBackOnScreen();
   }
 
   Widget _section(int slot, List<Object?> deps, Widget Function() build) {
