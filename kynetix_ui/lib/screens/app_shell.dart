@@ -1235,7 +1235,8 @@ class _NavItem extends StatelessWidget {
     final base = Color.lerp(KColor.textSecondary, KColor.onInk, openness)!;
     final color = base.withValues(alpha: base.a * fade);
     final Widget glyph = switch (data.kind) {
-      _NavKind.kyno => KynoMark(size: 22, outlined: true, alive: true, selected: selected, color: color),
+      // On screen all day: Kyno hops when its tab opens, and otherwise rests.
+      _NavKind.kyno => KynoMark(size: 22, outlined: true, alive: true, idle: false, selected: selected, color: color),
       // A photo can't take a colour, so the avatar alone keeps an Opacity
       // (32 px, and only while the island shrinks). It wears today's rings;
       // const, so the dock's per-frame rebuilds skip it entirely.
