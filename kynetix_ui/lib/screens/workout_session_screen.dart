@@ -1968,55 +1968,69 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _saveRecoveryState();
   }
 
-  Future<void> _removeExerciseFromSession(int index) async {
+  /// "Remove from today" in the exercise menu. A soft delete: the exercise
+  /// and everything logged for it leave at once, and the toast's Undo puts
+  /// it back whole at its own place (no confirmation dialog in the way).
+  void _removeExerciseFromSession(int index) {
     if (index < 0 || index >= _sessionExercises.length) return;
     final ex = _sessionExercises[index];
-    final hasSets = (_sets[ex.id] ?? []).isNotEmpty;
-
-    if (hasSets) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (_) => AlertDialog(
-          backgroundColor: KColor.surface,
-          shape: _dialogShape(),
-          actionsOverflowDirection: VerticalDirection.down,
-          title: Text('Remove exercise?', style: _WsText.dialogTitle),
-          content: Text(
-            'You\'ve logged sets for ${ex.name}. Removing it drops those sets from today.',
-            style: _WsText.dialogBody,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text('Cancel', style: _WsText.button.copyWith(color: KColor.textSecondary)),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text('Remove exercise', style: _WsText.button.copyWith(color: KColor.danger)),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
+    final id = ex.id;
+    final sets = _sets[id];
+    final weight = _weightSelections[id];
+    final reps = _repsSelections[id];
+    final rpe = _rpeSelections[id];
+    final setType = _setTypeSelections[id];
+    final wasSelected = _selectedIndex == index;
 
     setState(() {
       _sessionExercises.removeAt(index);
-      _sets.remove(ex.id);
-      _weightSelections.remove(ex.id);
-      _repsSelections.remove(ex.id);
-      _rpeSelections.remove(ex.id);
-      _setTypeSelections.remove(ex.id);
+      _sets.remove(id);
+      _weightSelections.remove(id);
+      _repsSelections.remove(id);
+      _rpeSelections.remove(id);
+      _setTypeSelections.remove(id);
+      if (_selectedIndex > index) _selectedIndex--;
       _selectedIndex = _sessionExercises.isEmpty ? 0 : _selectedIndex.clamp(0, _sessionExercises.length - 1);
-    });    _updateLiveScore();
+    });
+    KHaptics.commit();
+    _updateLiveScore();
+    _jumpToSelectedAfterFrame();
+    _saveRecoveryState();
 
+    showKToast(
+      context,
+      '${ex.name} removed',
+      actionLabel: 'Undo',
+      onAction: () {
+        if (!mounted || _sessionExercises.any((e) => e.id == id)) return;
+        final at = index.clamp(0, _sessionExercises.length);
+        setState(() {
+          _sessionExercises.insert(at, ex);
+          _sets[id] = sets ?? [];
+          if (weight != null) _weightSelections[id] = weight;
+          if (reps != null) _repsSelections[id] = reps;
+          _rpeSelections[id] = rpe;
+          _setTypeSelections[id] = setType ?? SetType.normal;
+          if (wasSelected) {
+            _selectedIndex = at;
+          } else if (_selectedIndex >= at) {
+            _selectedIndex++;
+          }
+        });
+        KHaptics.commit();
+        _updateLiveScore();
+        _jumpToSelectedAfterFrame();
+        _saveRecoveryState();
+      },
+    ).ignore();
+  }
 
+  void _jumpToSelectedAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_pageController.hasClients && _sessionExercises.isNotEmpty) {
+      if (mounted && _pageController.hasClients && _sessionExercises.isNotEmpty) {
         _pageController.jumpToPage(_selectedIndex);
       }
     });
-    _saveRecoveryState();
   }
 
   void _openHistory(Exercise ex) {
@@ -2185,6 +2199,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               onReplacePermanently: () => _replaceExercisePermanently(ex, replacementEx!),
                               onRemovePermanently: () => _removeExercisePermanently(ex),
                               onApplyReorder: () => _applyReorderPermanently(reorderOrder!),
+                              // Looked up at tap time: the list may have moved.
+                              onRemoveFromSession: () =>
+                                  _removeExerciseFromSession(_sessionExercises.indexWhere((e) => e.id == ex.id)),
                               warmUpPlan: _warmUpPlans[ex.id],
                               onAddWarmUps: () => _addWarmUpSets(ex),
                               onLogAllWarmUps: () => _logAllWarmUps(ex),
@@ -2238,7 +2255,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     onNext: () => _navigateToExercise(_selectedIndex + 1),
                     onLogSet: _logSet,
                     onAddExercise: _addExerciseToSession,
-                    onRemoveExercise: () => _removeExerciseFromSession(_selectedIndex),
                     onSelectExercise: (index) => _navigateToExercise(index),
                   ),
                       ),
@@ -2818,6 +2834,9 @@ class _ExerciseWorkoutPage extends StatefulWidget {
   final VoidCallback onRemovePermanently;
   final VoidCallback onApplyReorder;
 
+  /// Takes this exercise out of today's session (with Undo).
+  final VoidCallback onRemoveFromSession;
+
   // Warm-up ramp, rest length and last-session ghost values.
   final List<WarmUpStep>? warmUpPlan;
   final VoidCallback onAddWarmUps;
@@ -2882,6 +2901,7 @@ class _ExerciseWorkoutPage extends StatefulWidget {
     required this.onReplacePermanently,
     required this.onRemovePermanently,
     required this.onApplyReorder,
+    required this.onRemoveFromSession,
     this.warmUpPlan,
     required this.onAddWarmUps,
     required this.onLogAllWarmUps,
@@ -3114,6 +3134,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         onAddWarmUps: widget.onAddWarmUps,
         restSeconds: widget.restSeconds,
         onEditRest: widget.onEditRest,
+        loggedSets: widget.sets.length,
+        onRemove: widget.onRemoveFromSession,
       ),
     );
   }
@@ -4717,7 +4739,6 @@ class _BottomDockWidget extends StatelessWidget {
   final VoidCallback onNext;
   final VoidCallback onLogSet;
   final VoidCallback onAddExercise;
-  final VoidCallback onRemoveExercise;
   final ValueChanged<int> onSelectExercise;
 
   /// The rest's phase and the bar for it. Only the rest slot listens, so a
@@ -4741,7 +4762,6 @@ class _BottomDockWidget extends StatelessWidget {
     required this.onNext,
     required this.onLogSet,
     required this.onAddExercise,
-    required this.onRemoveExercise,
     required this.onSelectExercise,
   });
 
@@ -4905,7 +4925,7 @@ class _BottomDockWidget extends StatelessWidget {
           ),
           const SizedBox(height: 2),
 
-          // 3. Command Center Action Row: Add Exercise, Log Set, Delete Exercise
+          // 3. Command Center Action Row: Add Exercise, Log Set
           Row(
             children: [
               // Add Exercise Button (Thumb size)
@@ -4928,15 +4948,8 @@ class _BottomDockWidget extends StatelessWidget {
                   onPressed: canLog ? onLogSet : null,
                 ),
               ),
-              const SizedBox(width: 8),
-
-              // Delete/Remove Exercise Button
-              _DockIconButton(
-                icon: Icons.delete_outline_rounded,
-                color: KColor.danger,
-                tooltip: 'Remove exercise from session',
-                onPressed: onRemoveExercise,
-              ),
+              // Removing an exercise lives in its menu ("Remove from today",
+              // with Undo), never beside the button the thumb hits most.
             ],
           ),
         ],
@@ -5421,7 +5434,7 @@ class _RiseBy extends AnimatedWidget {
   }
 }
 
-/// Square secondary dock action (add / remove exercise), 56dp thumb target.
+/// Square secondary dock action (add exercise), 56dp thumb target.
 class _DockIconButton extends StatelessWidget {
   final IconData icon;
   final Color color;
@@ -5676,6 +5689,10 @@ class _ExerciseActionsSheet extends StatelessWidget {
   final int restSeconds;
   final VoidCallback onEditRest;
 
+  /// Sets logged for it today (they go with it; Undo brings them back).
+  final int loggedSets;
+  final VoidCallback onRemove;
+
   const _ExerciseActionsSheet({
     required this.exercise,
     required this.isSkipped,
@@ -5691,6 +5708,8 @@ class _ExerciseActionsSheet extends StatelessWidget {
     required this.onAddWarmUps,
     required this.restSeconds,
     required this.onEditRest,
+    required this.loggedSets,
+    required this.onRemove,
   });
 
   @override
@@ -5781,6 +5800,22 @@ class _ExerciseActionsSheet extends StatelessWidget {
               onTap: () {
                 Navigator.of(context).pop();
                 onAddAfter();
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: KColor.danger),
+              title: Text('Remove from today', style: _ActionText.title),
+              subtitle: Text(
+                switch (loggedSets) {
+                  0 => 'Take it out of this session',
+                  1 => 'Its logged set goes too. You can undo.',
+                  _ => 'Its $loggedSets logged sets go too. You can undo.',
+                },
+                style: _ActionText.subtitle,
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                onRemove();
               },
             ),
             const SizedBox(height: 8),

@@ -599,4 +599,29 @@ void main() {
       expect(find.ancestor(of: kg, matching: find.byType(FittedBox)), findsNothing);
     });
   });
+
+  group('Removing an exercise', () {
+    testWidgets('lives in the exercise menu, not beside Log set, and Undo brings it back whole', (tester) async {
+      await pumpSession(tester, const [
+        Exercise(id: 'rm_press', name: 'Incline Press', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 4),
+        Exercise(id: 'rm_fly', name: 'Cable Fly', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 4),
+      ], name: 'Soft remove');
+      expect(find.byIcon(Icons.delete_outline_rounded), findsNothing, reason: 'no destructive button beside the thumb');
+
+      await tester.tap(find.text('Log set 1'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Exercise actions').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove from today'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exercise 1 of 1'), findsOneWidget);
+      expect(find.text('Incline Press'), findsNothing);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exercise 1 of 2'), findsOneWidget, reason: 'back at its own place');
+      expect(find.text('Log set 2'), findsOneWidget, reason: 'with the set it had');
+    });
+  });
 }
