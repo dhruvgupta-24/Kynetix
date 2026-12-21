@@ -2483,7 +2483,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         icon: Icons.logout_rounded,
         iconColor: KColor.danger,
         content: Text(
-          'Offline data on this device gets cleared, and you\'ll need to sign in again.',
+          'You\'ll need to sign in again. Everything you\'ve logged stays in your account.',
           style: _dialogBody,
         ),
         actions: [

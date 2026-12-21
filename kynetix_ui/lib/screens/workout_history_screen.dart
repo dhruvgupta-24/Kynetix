@@ -4536,6 +4536,22 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
     return '${days[d.weekday]}, ${months[d.month]} ${d.day}, ${d.year}';
   }
 
+  // Delete with Undo, no confirmation: the page closes, the workout leaves
+  // history (and the cloud), and Undo saves this exact session again.
+  Future<void> _deleteSession() async {
+    final session = _currentSession;
+    final svc = widget.service;
+    final toaster = KToaster.of(context);
+    KHaptics.commit();
+    Navigator.of(context).pop();
+    await svc.deleteSession(session.id);
+    toaster.show(
+      'Workout deleted',
+      actionLabel: 'Undo',
+      onAction: () => svc.saveSession(session).ignore(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final duration = _currentSession.durationMinutes;
@@ -4576,6 +4592,12 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
               ),
             ),
             onPressed: _openEditSessionScreen,
+          ),
+          IconButton(
+            tooltip: 'Delete workout',
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: Icon(Icons.delete_outline_rounded, color: KColor.textSecondary, size: 20),
+            onPressed: _deleteSession,
           ),
           const SizedBox(width: 4),
         ],

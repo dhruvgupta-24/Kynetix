@@ -148,4 +148,33 @@ void main() {
     expect(find.text('Changes saved.'), findsOneWidget);
     await _closeToasts(tester);
   });
+
+  group('Deleting a workout', () {
+    testWidgets('one tap deletes it and closes the page; Undo brings back the same session', (tester) async {
+      final svc = WorkoutService.instance;
+      await svc.saveSession(_session());
+      tester.view.physicalSize = const Size(800, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold(body: Text('History list'))));
+      nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => SessionDetailPage(session: _session(), service: svc)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Delete workout'));
+      await tester.pumpAndSettle();
+      expect(find.text('History list'), findsOneWidget, reason: 'the page closes');
+      expect(svc.sessions.map((s) => s.id), isNot(contains('ws_edit_1')));
+      expect(svc.isSessionDeleted('ws_edit_1'), isTrue, reason: 'a tombstone keeps sync from bringing it back');
+      expect(find.text('Workout deleted'), findsOneWidget);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(svc.isSessionDeleted('ws_edit_1'), isFalse);
+      final back = svc.sessions.singleWhere((s) => s.id == 'ws_edit_1');
+      expect(back.entries.single.sets.map((x) => '${x.weight}x${x.reps}'), ['60.0x10', '70.0x8', '80.0x6']);
+      expect(back.durationMinutes, 50);
+      await _closeToasts(tester);
+    });
+  });
 }
