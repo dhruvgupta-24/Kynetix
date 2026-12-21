@@ -970,29 +970,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // screen, a sheet reporting an update) bump [_epoch], which invalidates
   // every section, so in-place log edits are always picked up.
 
-  // ── Per-day entrance ───────────────────────────────────────────────────
+  // ── Entrance ────────────────────────────────────────────────────────────
   //
-  // The meals block and the bento tiles rise 8 px and fade in, 50 ms apart,
-  // the first time the dashboard shows a given day this session. Rebuilds,
-  // tab returns and coming back from a pushed screen don't replay it; for a
-  // new day the same KReveal elements replay in place (no remount).
-  static final Set<String> _enteredDays = {};
-  bool _firstEntranceDone = false;
-  String _revealDay = '';
-  bool _revealPlay = false;
-  Duration _revealLead = Duration.zero;
-
-  Widget _dayReveal(int index, Widget child) => KReveal(
-        index: index,
-        maxIndex: 5,
-        rise: 8,
-        stagger: const Duration(milliseconds: 50),
-        duration: KMotion.standard,
-        delay: _revealLead,
-        enabled: _revealPlay,
-        replayKey: _revealDay,
-        child: child,
-      );
+  // One entrance, on first mount: every section rises 12 px and fades in,
+  // 40 ms apart (capped at the sixth), on KMotion.standard with the strong
+  // ease-out, so the page has settled ~480 ms in. The 720 ms ring sweep is
+  // the one long motion. Picking a day pushes the day screen at once, so a
+  // per-day replay could only ever play under that push; there is none.
+  static const Duration _entranceStagger = Duration(milliseconds: 40);
 
   int _epoch = 0;
   int _logTick = 0;
@@ -1051,32 +1036,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ];
     final selectedKey = dateKey(_selectedDate);
     final hour = TimeOfDay.now().hour;
-    _revealDay = selectedKey;
-    _revealPlay = !_enteredDays.contains(selectedKey);
-    // On the very first show, wait for the sections above to start.
-    _revealLead = _firstEntranceDone ? Duration.zero : KMotion.stagger * 4;
 
-    // (section, reveals its own items) in screen order.
-    final sections = <(Widget, bool)>[
-      (_section(0, [...common, _logTick, selectedKey, _profile, hour < 12 ? 0 : hour < 17 ? 1 : 2],
-          _buildHeader), false),
-      (_section(1, [
+    // In screen order.
+    final sections = <Widget>[
+      _section(0, [...common, _logTick, selectedKey, _profile, hour < 12 ? 0 : hour < 17 ? 1 : 2],
+          _buildHeader),
+      _section(1, [
         ...common, _logTick, _focusedMonth, selectedKey, _calendarExpanded,
         _weekAnchor, _profile, _syncResult,
-      ], _buildCalendar), false),
-      (_section(2, [...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult],
-          _buildFuelHero), false),
-      (_section(12, [...common, _logTick, selectedKey, _profile, _syncResult, _carryTick],
-          _buildCarryForwardCard), false),
-      (_section(13, [...common, _logTick, selectedKey], _buildMeals), true),
-      (_section(14, [...common, _logTick, _profile], _buildThisWeek), false),
-      (_section(3, [
+      ], _buildCalendar),
+      _section(2, [...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult],
+          _buildFuelHero),
+      _section(12, [...common, _logTick, selectedKey, _profile, _syncResult, _carryTick],
+          _buildCarryForwardCard),
+      _section(13, [...common, _logTick, selectedKey], _buildMeals),
+      _section(14, [...common, _logTick, _profile], _buildThisWeek),
+      _section(3, [
         ...common, _logTick, _workoutTick, _bodyTick, selectedKey, _profile, _syncResult,
         _hcAvailable, _syncing, _weightHistory,
-      ], _buildBento), true),
+      ], _buildBento),
     ];
-    _enteredDays.add(selectedKey);
-    _firstEntranceDone = true;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -1090,18 +1069,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
               slivers: [
                 // One orchestrated entrance on first mount. Keys keep each
                 // section's element (and KReveal state) stable across rebuilds.
-                // Meals and bento run their own per-day entrance instead.
                 for (var i = 0; i < sections.length; i++)
                   SliverToBoxAdapter(
                     key: ValueKey('dash-section-$i'),
-                    child: sections[i].$2
-                        ? sections[i].$1
-                        : KReveal(
-                            index: i,
-                            // The greeting is measured so the top bar knows
-                            // when it has scrolled away.
-                            child: i == 0 ? KeyedSubtree(key: _headerKey, child: sections[i].$1) : sections[i].$1,
-                          ),
+                    child: KReveal(
+                      index: i,
+                      maxIndex: 5,
+                      rise: 12,
+                      duration: KMotion.standard,
+                      stagger: _entranceStagger,
+                      curve: KMotion.easeOut,
+                      // The greeting is measured so the top bar knows when it
+                      // has scrolled away.
+                      child: i == 0 ? KeyedSubtree(key: _headerKey, child: sections[i]) : sections[i],
+                    ),
                   ),
                 SliverToBoxAdapter(child: SizedBox(height: scrollBottom)),
               ],
@@ -1433,7 +1414,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       for (final s in MealSection.values)
         if (log.entriesFor(s).isNotEmpty) (s, log.entriesFor(s)),
     ];
-    return _dayReveal(0, Padding(
+    return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.xl, KSpacing.p, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1496,7 +1477,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ),
-    ));
+    );
   }
 
   // ── Bento ───────────────────────────────────────────────────────────────────
@@ -1526,21 +1507,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             KEqualHeightRow(
               gap: KSpacing.md,
               minHeight: _BentoTile.minHeight,
-              children: [
-                _dayReveal(1 + r, tiles[r]),
-                _dayReveal(2 + r, tiles[r + 1]),
-              ],
+              children: [tiles[r], tiles[r + 1]],
             ),
           ],
           if (weights.length >= 2) ...[
             const SizedBox(height: KSpacing.md),
-            _dayReveal(
-              1 + tiles.length,
-              _WeightTrendCard(
-                key: const ValueKey('weight-trend'),
-                healthReadings: _weightHistory ?? const [],
-                onLogWeight: _logWeight,
-              ),
+            _WeightTrendCard(
+              key: const ValueKey('weight-trend'),
+              healthReadings: _weightHistory ?? const [],
+              onLogWeight: _logWeight,
             ),
           ],
         ],
