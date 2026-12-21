@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'package:animations/animations.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PredictiveBackEvent;
+import 'package:flutter/services.dart' show PredictiveBackEvent, SwipeEdge;
 
 import '../config/app_theme.dart';
 
@@ -22,12 +22,19 @@ import '../config/app_theme.dart';
 // push interrupted by back keeps the curve it started with, so it reverses
 // from where it is without a jump.
 //
-// Android predictive back: the back swipe scrubs the same transition (the
-// top screen slides back toward the trailing edge and fades, the screen
-// underneath returns) and commits or cancels with the gesture. The system
-// only sends those events when the manifest's <application> sets
-// android:enableOnBackInvokedCallback="true"; without it back still pops,
-// just without the preview.
+// Back gestures:
+// * A finger dragged from the leading edge (28 dp strip) scrubs this same
+//   transition 1:1 and commits past 35% or on a fling.
+// * Android 14+ system back swipe (predictive back) shows Android's preview
+//   instead: the page shrinks toward 90%, moves up to width / 20 - 8 with
+//   the finger, rounds its corners to 28 and the page below shows fully
+//   opaque. Releasing commits from wherever the finger let go (the page
+//   keeps receding and fades out); cancelling eases it back. The engine
+//   only forwards the gesture's progress when the manifest's <application>
+//   sets android:enableOnBackInvokedCallback="true" and the activity
+//   forwards it (MainActivity's PredictiveBackFlutterFragment does, since
+//   FlutterFragment alone only reports the final back press). Without it,
+//   back still pops, just without the preview.
 //
 // iOS and macOS keep the native Cupertino slide and its edge swipe-back.
 
@@ -148,6 +155,11 @@ class _KSharedAxisTransitionState extends State<KSharedAxisTransition> {
   void initState() {
     super.initState();
     _bind();
+    _backPreview.addListener(_onPreview);
+  }
+
+  void _onPreview() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -161,6 +173,7 @@ class _KSharedAxisTransitionState extends State<KSharedAxisTransition> {
 
   @override
   void dispose() {
+    _backPreview.removeListener(_onPreview);
     _unbind();
     super.dispose();
   }
@@ -197,28 +210,40 @@ class _KSharedAxisTransitionState extends State<KSharedAxisTransition> {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final dir = rtl ? -1.0 : 1.0;
     final linear = w.linear;
+    // A system back swipe is previewing: the page it drives draws Android's
+    // preview instead of its slide and fade, and every page below it stays
+    // fully opaque and still.
+    final preview = _backPreview.value;
+    final previewing = preview != null;
+    final top = previewing && identical(preview.route.animation, w.animation);
 
     // Inner: this screen's content as the one being covered (it fades into
     // its own page colour). Outer: the whole screen, colour included, as the
-    // one coming in. The tree shape never changes, so switching between
-    // curved and linear never remounts the page; only opacity and
+    // one coming in. The tree shape never changes (curved, linear or
+    // preview), so the page is never remounted; only opacity and
     // translation change per frame over the page's cached layer (routes
     // wrap pages in a RepaintBoundary).
     return _ShiftX(
-      t: linear ? w.animation : _inSlide,
+      t: top ? kAlwaysCompleteAnimation : (linear ? w.animation : _inSlide),
       from: w.shift * dir,
       to: 0,
       child: FadeTransition(
-        opacity: linear ? w.animation : _inOpacity,
-        child: ColoredBox(
-          color: KColor.bg,
-          child: _ShiftX(
-            t: linear ? w.secondaryAnimation : _outSlide,
-            from: 0,
-            to: -w.shift / 2 * dir,
-            child: FadeTransition(
-              opacity: linear ? _secondaryInverse : _outOpacityInverse,
-              child: w.child,
+        opacity: top ? kAlwaysCompleteAnimation : (linear ? w.animation : _inOpacity),
+        child: _BackPreviewBox(
+          animation: w.animation,
+          preview: top ? preview : null,
+          child: ColoredBox(
+            color: KColor.bg,
+            child: _ShiftX(
+              t: previewing ? kAlwaysDismissedAnimation : (linear ? w.secondaryAnimation : _outSlide),
+              from: 0,
+              to: -w.shift / 2 * dir,
+              child: FadeTransition(
+                opacity: previewing
+                    ? kAlwaysCompleteAnimation
+                    : (linear ? _secondaryInverse : _outOpacityInverse),
+                child: w.child,
+              ),
             ),
           ),
         ),
@@ -245,6 +270,75 @@ class _ShiftX extends AnimatedWidget {
   }
 }
 
+/// A system back swipe (Android predictive back) previewing [route]: which
+/// way the finger travels ([direction] +1 from the left edge, -1 from the
+/// right) and, once released, the route's animation value at the commit.
+@immutable
+class _BackPreview {
+  const _BackPreview(this.route, this.direction, {this.committedAt});
+  final PageRoute<dynamic> route;
+  final double direction;
+  final double? committedAt;
+
+  _BackPreview commit(double at) => _BackPreview(route, direction, committedAt: at);
+}
+
+/// The live preview, if any. One navigator gesture runs at a time.
+final ValueNotifier<_BackPreview?> _backPreview = ValueNotifier<_BackPreview?>(null);
+
+/// Android's predictive back preview for the page a system back swipe
+/// drives (motion spec: developer.android.com/design/ui/mobile/guides/
+/// patterns/predictive-back): it shrinks toward 90%, moves up to
+/// width / 20 - 8 with the finger and rounds its corners to 28 (KRadius.xl)
+/// as the gesture grows. After a commit it keeps receding from where the
+/// finger let go and fades out. With no [preview] it is a plain pass-through
+/// (identity transform, no clip, no opacity layer).
+class _BackPreviewBox extends AnimatedWidget {
+  const _BackPreviewBox({required Animation<double> animation, required this.preview, required this.child})
+    : super(listenable: animation);
+
+  final _BackPreview? preview;
+  final Widget child;
+
+  static const double minScale = 0.90;
+
+  /// Corners reach their full radius over the first third of the gesture,
+  /// so the page reads as a lifted card almost at once.
+  static const double cornerRamp = 0.35;
+
+  @override
+  Widget build(BuildContext context) {
+    final pv = preview;
+    var scale = 1.0;
+    var dx = 0.0;
+    var radius = 0.0;
+    var opacity = 1.0;
+    if (pv != null) {
+      final value = (listenable as Animation<double>).value.clamp(0.0, 1.0);
+      final p = 1 - value;
+      scale = 1 - (1 - minScale) * p;
+      dx = pv.direction * (MediaQuery.sizeOf(context).width / 20 - 8) * p;
+      radius = KRadius.xl.topLeft.x * (p / cornerRamp).clamp(0.0, 1.0);
+      final at = pv.committedAt;
+      if (at != null && at > 0) {
+        opacity = 1 - KMotion.easeOut.transform((1 - value / at).clamp(0.0, 1.0));
+      }
+    }
+    return Opacity(
+      opacity: opacity,
+      child: Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.diagonal3Values(scale, scale, 1)..setTranslationRaw(dx, 0, 0),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          clipBehavior: radius > 0 ? Clip.antiAlias : Clip.none,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 /// Detects edge swipe back gestures and feeds them into [route] so that dragging
 /// follows the user's thumb 1:1, scrubs the page transition smoothly, and either
 /// commits or cancels on release. Also handles Android predictive back system events.
@@ -266,6 +360,10 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
   double _dragFraction = 0.0;
   VoidCallback? _pendingCommitCleanup;
   late HorizontalDragGestureRecognizer _recognizer;
+
+  /// Waits for a system gesture's settle (commit or cancel) to finish, then
+  /// ends the preview.
+  AnimationStatusListener? _previewSettle;
 
   static const double _kBackGestureWidth = 28.0;
 
@@ -299,13 +397,53 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
       _pendingCommitCleanup = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => cleanup());
     }
+    _stopWatchingSettle();
+    // The tree is locked during dispose; end this route's preview after it.
+    if (identical(_backPreview.value?.route, widget.route)) {
+      final route = widget.route;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (identical(_backPreview.value?.route, route)) _backPreview.value = null;
+      });
+    }
     super.dispose();
+  }
+
+  void _stopWatchingSettle() {
+    final listener = _previewSettle;
+    if (listener == null) return;
+    _previewSettle = null;
+    widget.route.animation?.removeStatusListener(listener);
+  }
+
+  /// Ends the preview once the route has settled (back open after a
+  /// cancel, or gone after a commit).
+  void _endPreviewWhenSettled() {
+    _stopWatchingSettle();
+    final route = widget.route;
+    final anim = route.animation;
+    void end() {
+      if (identical(_backPreview.value?.route, route)) _backPreview.value = null;
+    }
+
+    if (anim == null || !anim.isAnimating) {
+      end();
+      return;
+    }
+    late final AnimationStatusListener listener;
+    listener = (AnimationStatus status) {
+      if (status.isAnimating) return;
+      anim.removeStatusListener(listener);
+      if (identical(_previewSettle, listener)) _previewSettle = null;
+      end();
+    };
+    _previewSettle = listener;
+    anim.addStatusListener(listener);
   }
 
   // Touch drag gesture handlers (in-app edge swipe)
 
   void _handlePointerDown(PointerDownEvent event) {
-    if (_systemActive || _touchActive || _pendingCommitCleanup != null) return;
+    if (_systemActive || _touchActive || _pendingCommitCleanup != null || _previewSettle != null) return;
     if (widget.route.isCurrent && widget.route.popGestureEnabled) {
       _recognizer.addPointer(event);
     }
@@ -407,6 +545,8 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
       return false;
     }
     _systemActive = true;
+    _stopWatchingSettle();
+    _backPreview.value = _BackPreview(route, backEvent.swipeEdge == SwipeEdge.right ? -1.0 : 1.0);
     route.handleStartBackGesture(progress: 1 - backEvent.progress);
     return true;
   }
@@ -423,14 +563,26 @@ class _KBackGestureDetectorState extends State<_KBackGestureDetector>
   void handleCancelBackGesture() {
     if (!_systemActive) return;
     _systemActive = false;
+    // Eases back open (and ends the user gesture once there).
     widget.route.handleCancelBackGesture();
+    _endPreviewWhenSettled();
   }
 
   @override
   void handleCommitBackGesture() {
     if (!_systemActive) return;
     _systemActive = false;
-    widget.route.handleCommitBackGesture();
+    // Not route.handleCommitBackGesture(): in Flutter 3.41 it restarts the
+    // reverse from the upper bound (routes.dart, _handleDragEnd), which
+    // snaps the page back to fully shown and replays the whole pop. Pop
+    // from wherever the finger let go instead, as the edge swipe does.
+    final at = widget.route.animation?.value ?? 1.0;
+    final preview = _backPreview.value;
+    if (preview != null && identical(preview.route, widget.route)) {
+      _backPreview.value = preview.commit(at);
+    }
+    _commitTouchBackGesture();
+    _endPreviewWhenSettled();
   }
 
   @override
