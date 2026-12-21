@@ -22,8 +22,9 @@ import '../widgets/muscle_body_map.dart';
 //
 // Lives in the Train world. Chrome is monochrome (ink selected states,
 // hairlines); data is drawn in ink (series lines, the heatmap, the latest
-// bar). PRs wear the ember accent and always carry a trophy glyph and a
-// label, never colour alone.
+// bar). PRs carry a trophy glyph and a label in ink, never colour alone;
+// ember is kept for what needs attention (a session still running) and the
+// single PR moment on a session's own page.
 //
 // Tabs:
 //   1. Analytics — Bento stats grid, contribution heatmap, achievements,
@@ -366,7 +367,8 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// Accent PR marker. Always icon + label.
+/// PR marker. Always the trophy glyph and the label, in ink: a session list
+/// full of PRs must not read as a list full of alerts.
 class _PrBadge extends StatelessWidget {
   const _PrBadge(this.label);
   final String label;
@@ -374,7 +376,7 @@ class _PrBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Badge(
     label: label,
-    color: KColor.ember,
+    color: KColor.ink,
     icon: Icons.emoji_events_rounded,
   );
 }
@@ -2192,126 +2194,129 @@ class _AchievementsList extends StatelessWidget {
   final List<AchievementInfo> achievements;
   const _AchievementsList({required this.achievements});
 
+  // No fixed strip height: the cards grow with the text (at 2x a fixed
+  // 132 px strip cut the description and overflowed), wrap instead of
+  // ellipsizing, and all take the tallest card's height.
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 132,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        itemCount: achievements.length,
-        itemBuilder: (context, i) {
-          final item = achievements[i];
-          final progressRatio = item.targetProgress > 0
-              ? (item.currentProgress / item.targetProgress).clamp(0.0, 1.0)
-              : 0.0;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in achievements) _card(item),
+          ],
+        ),
+      ),
+    );
+  }
 
-          return Padding(
-            padding: const EdgeInsets.only(right: KSpacing.sm),
-            child: Semantics(
-              container: true,
-              label:
-                  '${item.title}, ${item.achieved ? 'unlocked' : 'locked'}. ${item.description}. ${item.progressLabel}',
-              excludeSemantics: true,
-              child: Container(
-                width: 172,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  gradient: KShade.raised(item.achieved ? KColor.cardHigh : KColor.card),
-                  borderRadius: KRadius.md,
-                  border: Border.all(
-                    color: item.achieved
-                        ? KColor.ink.withValues(alpha: 0.30)
-                        : _hairline,
-                  ),
-                  boxShadow: KShadow.card,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _card(AchievementInfo item) {
+    final progressRatio = item.targetProgress > 0
+        ? (item.currentProgress / item.targetProgress).clamp(0.0, 1.0)
+        : 0.0;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: KSpacing.sm),
+      child: Semantics(
+        container: true,
+        label:
+            '${item.title}, ${item.achieved ? 'unlocked' : 'locked'}. ${item.description}. ${item.progressLabel}',
+        excludeSemantics: true,
+        child: Container(
+          width: 172,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            gradient: KShade.raised(item.achieved ? KColor.cardHigh : KColor.card),
+            borderRadius: KRadius.md,
+            border: Border.all(
+              color: item.achieved
+                  ? KColor.ink.withValues(alpha: 0.30)
+                  : _hairline,
+            ),
+            boxShadow: KShadow.card,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 30,
+                child: Stack(
+                  clipBehavior: Clip.none,
                   children: [
-                    SizedBox(
-                      width: 30,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          // Locked badges fade via the glyph colour (no
-                          // Opacity layer per list row).
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: KIcon(
-                              _achievementIcon(item.title),
-                              size: KIcons.lg,
-                              color: item.achieved ? KColor.ink : KColor.textMuted.withValues(alpha: KColor.textMuted.a * 0.3),
-                            ),
-                          ),
-                          if (!item.achieved)
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Icon(
-                                Icons.lock_rounded,
-                                size: 12,
-                                color: KColor.textMuted,
-                              ),
-                            ),
-                        ],
+                    // Locked badges fade via the glyph colour (no
+                    // Opacity layer per list row).
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: KIcon(
+                        _achievementIcon(item.title),
+                        size: KIcons.lg,
+                        color: item.achieved ? KColor.ink : KColor.textMuted.withValues(alpha: KColor.textMuted.a * 0.3),
                       ),
                     ),
-                    const SizedBox(width: KSpacing.sm),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _sentenceCase(item.title),
-                            style: KText.caption.copyWith(
-                              fontSize: 12.5,
-                              color: item.achieved
-                                  ? KColor.textPrimary
-                                  : KColor.textSecondary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            item.description,
-                            style: KText.caption.copyWith(
-                              fontSize: 11,
-                              color: KColor.textSecondary,
-                              height: 1.3,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const Spacer(),
-                          if (!item.achieved && item.targetProgress > 0) ...[
-                            KBar(
-                              progress: progressRatio,
-                              colors: KGradient.primary,
-                              height: 4,
-                            ),
-                            const SizedBox(height: 4),
-                          ],
-                          Text(
-                            item.progressLabel,
-                            maxLines: 1,
-                            style: _num(
-                              11,
-                              color: item.achieved
-                                  ? KColor.textPrimary
-                                  : KColor.textMuted,
-                            ),
-                          ),
-                        ],
+                    if (!item.achieved)
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Icon(
+                          Icons.lock_rounded,
+                          size: 12,
+                          color: KColor.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: KSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _sentenceCase(item.title),
+                      style: KText.caption.copyWith(
+                        fontSize: 12.5,
+                        color: item.achieved
+                            ? KColor.textPrimary
+                            : KColor.textSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      item.description,
+                      style: KText.caption.copyWith(
+                        fontSize: 11,
+                        color: KColor.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: KSpacing.sm),
+                    const Spacer(),
+                    if (!item.achieved && item.targetProgress > 0) ...[
+                      KBar(
+                        progress: progressRatio,
+                        colors: KGradient.primary,
+                        height: 4,
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+                    Text(
+                      item.progressLabel,
+                      style: _num(
+                        11,
+                        color: item.achieved
+                            ? KColor.textPrimary
+                            : KColor.textMuted,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-          );
-        },
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -3344,7 +3349,7 @@ class _CalendarStripState extends State<_CalendarStrip> {
                 children: List.generate(7, (col) {
                   final cell = row * 7 + col;
                   if (cell < startOffset || cell >= startOffset + daysInMonth) {
-                    return const Expanded(child: SizedBox(height: 40));
+                    return const Expanded(child: SizedBox(height: 48));
                   }
                   final day = cell - startOffset + 1;
                   final date = DateTime(
@@ -3358,6 +3363,12 @@ class _CalendarStripState extends State<_CalendarStrip> {
                       widget.selectedDate != null &&
                       _dateKey(date) == _dateKey(widget.selectedDate!);
 
+                  final VoidCallback? pick = trained
+                      ? () {
+                          KHaptics.select();
+                          widget.onDateSelected(date);
+                        }
+                      : null;
                   return Expanded(
                     child: Semantics(
                       button: trained,
@@ -3365,65 +3376,69 @@ class _CalendarStripState extends State<_CalendarStrip> {
                       label:
                           '$day ${_monthName(_displayMonth.month)}'
                           '${trained ? ', workout logged' : ''}${isToday ? ', today' : ''}',
+                      // excludeSemantics drops the detector's tap, so a
+                      // screen reader gets it back here.
+                      onTap: pick,
                       excludeSemantics: true,
+                      // The whole 48 dp cell takes the tap; the visible day
+                      // sits inside it.
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: trained
-                            ? () {
-                                KHaptics.select();
-                                widget.onDateSelected(date);
-                              }
-                            : null,
-                        child: AnimatedContainer(
-                          duration: KMotion.of(context, KMotion.quick),
-                          curve: KMotion.emphasizedCurve,
-                          margin: const EdgeInsets.all(2),
-                          height: 36,
-                          // Selected = ink; trained = an ink tint + dot;
-                          // today = a hairline ring.
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? KColor.ink
-                                : trained
-                                ? KColor.ink.withValues(
-                                    alpha: KColor.isDark ? 0.10 : 0.07,
-                                  )
-                                : Colors.transparent,
-                            borderRadius: KRadius.sm,
-                            border: isToday && !isSelected
-                                ? Border.all(
-                                    color: KColor.fg.withValues(alpha: 0.45),
-                                  )
-                                : null,
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                '$day',
-                                style: _num(
-                                  12,
-                                  color: isSelected
-                                      ? KColor.onInk
-                                      : trained
-                                      ? KColor.textPrimary
-                                      : KColor.textMuted,
-                                  weight: trained
-                                      ? FontWeight.w700
-                                      : FontWeight.w400,
-                                ),
-                              ),
-                              if (trained && !isSelected)
-                                Container(
-                                  margin: const EdgeInsets.only(top: 2),
-                                  width: 4,
-                                  height: 4,
-                                  decoration: BoxDecoration(
-                                    color: KColor.ink,
-                                    shape: BoxShape.circle,
+                        onTap: pick,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          alignment: Alignment.center,
+                          child: AnimatedContainer(
+                            duration: KMotion.of(context, KMotion.quick),
+                            curve: KMotion.easeOut,
+                            margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+                            constraints: const BoxConstraints(minHeight: 40),
+                            // Selected = ink; trained = an ink tint + dot;
+                            // today = a hairline ring.
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? KColor.ink
+                                  : trained
+                                  ? KColor.ink.withValues(
+                                      alpha: KColor.isDark ? 0.10 : 0.07,
+                                    )
+                                  : Colors.transparent,
+                              borderRadius: KRadius.sm,
+                              border: isToday && !isSelected
+                                  ? Border.all(
+                                      color: KColor.fg.withValues(alpha: 0.45),
+                                    )
+                                  : null,
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '$day',
+                                  style: _num(
+                                    12,
+                                    color: isSelected
+                                        ? KColor.onInk
+                                        : trained
+                                        ? KColor.textPrimary
+                                        : KColor.textMuted,
+                                    weight: trained
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
                                   ),
                                 ),
-                            ],
+                                if (trained && !isSelected)
+                                  Container(
+                                    margin: const EdgeInsets.only(top: 2),
+                                    width: 4,
+                                    height: 4,
+                                    decoration: BoxDecoration(
+                                      color: KColor.ink,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -3836,23 +3851,14 @@ class _SessionTile extends StatelessWidget {
             top: isFirst ? 22 : 0,
             bottom: isLast ? null : 0,
             height: isLast ? 22 : null,
+            // One flat hairline of ink; no fade along the rail.
             child: Container(
               width: 1.5,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    KColor.ink.withValues(
-                      alpha: KColor.isDark ? 0.40 : 0.32,
-                    ),
-                    KColor.ink.withValues(alpha: KColor.isDark ? 0.14 : 0.12),
-                  ],
-                ),
-              ),
+              color: KColor.ink.withValues(alpha: KColor.isDark ? 0.24 : 0.2),
             ),
           ),
-        // Node
+        // Node: a PR is told by the trophy glyph and the "PR" badge, in ink.
+        // Ember stays for what needs attention (a session still running).
         Positioned(
           left: hasPr ? 0 : 3.5,
           top: hasPr ? 13 : 17.5,
@@ -3862,14 +3868,14 @@ class _SessionTile extends StatelessWidget {
                     width: 18,
                     height: 18,
                     decoration: BoxDecoration(
-                      color: KColor.ember,
+                      color: KColor.ink,
                       shape: BoxShape.circle,
                       border: Border.all(color: KColor.bg, width: 2),
                     ),
                     child: Icon(
                       Icons.emoji_events_rounded,
                       size: 11,
-                      color: KColor.onAccent,
+                      color: KColor.onInk,
                     ),
                   )
                 : Container(
@@ -3903,11 +3909,7 @@ class _SessionTile extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               borderRadius: KRadius.lg,
               boxShadow: const [],
-              border: Border.all(
-                color: hasPr
-                    ? KColor.ember.withValues(alpha: 0.38)
-                    : _hairline,
-              ),
+              border: Border.all(color: _hairline),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -4015,6 +4017,9 @@ class _SessionTile extends StatelessWidget {
     return count;
   }
 
+  /// The app's one PR rule (WorkoutService.beatsPreviousBest): a lift only
+  /// counts when it beats an earlier best, so a first-ever lift sets the
+  /// baseline and is not a PR.
   int _computePrs() {
     int count = 0;
     for (final entry in session.entries) {
@@ -4022,10 +4027,7 @@ class _SessionTile extends StatelessWidget {
           entry.topProgressionSet ?? entry.topWorkingSet ?? entry.topSet;
       if (top == null) continue;
       final prev = service.bestSetBefore(entry.exercise.id, session.date);
-      if (prev == null ||
-          top.estimatedOneRepMax > prev.estimatedOneRepMax + 0.01) {
-        count++;
-      }
+      if (WorkoutService.beatsPreviousBest(top, prev)) count++;
     }
     return count;
   }
