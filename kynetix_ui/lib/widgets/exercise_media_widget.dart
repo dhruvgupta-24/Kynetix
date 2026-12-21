@@ -99,9 +99,44 @@ class ExerciseMediaWidget extends StatefulWidget {
 
   @override
   State<ExerciseMediaWidget> createState() => _ExerciseMediaWidgetState();
+
+  /// Decode width for the card: the slot it is drawn in, at the screen's
+  /// pixel density, so a 46 dp thumbnail decodes at 46 dp and not at the
+  /// source's size. Without a fixed width the slot's height stands in. Only
+  /// the zoom view decodes at the screen's width.
+  @visibleForTesting
+  static int decodeWidthFor({
+    double? width,
+    required double height,
+    required double devicePixelRatio,
+  }) {
+    final slot = (width != null && width.isFinite && width > 0) ? width : height;
+    return (slot * devicePixelRatio).round().clamp(1, 1440);
+  }
+
+  /// The demo to load for resolved media. A still slot ([preferAnimation]
+  /// off) takes the still or nothing (its fallback shows), never a GIF whose
+  /// every frame would be decoded for one picture.
+  @visibleForTesting
+  static String? demoUrlFor({
+    String? image,
+    String? gif,
+    required bool preferAnimation,
+  }) {
+    final hasGif = gif != null && gif.isNotEmpty;
+    final hasImage = image != null && image.isNotEmpty;
+    if (preferAnimation && hasGif) return '${ExerciseMediaService.cdnBaseVideos}/$gif';
+    if (hasImage) return '${ExerciseMediaService.cdnBaseImages}/$image';
+    return null;
+  }
 }
 
 class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
+  /// On Graphite the white photo plate is dimmed to 86% so it doesn't glare
+  /// against the dark page (applied as the image's own colour filter, so
+  /// there is no extra layer per photo).
+  static const Color _photoDim = Color.from(alpha: 1, red: 0.86, green: 0.86, blue: 0.86);
+
   Timer? _loopCountdownTimer;
   Timer? _watchdogTimer;
   Timer? _loadTimeoutTimer;
@@ -119,8 +154,6 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
   bool _firstFrameRendered = false;
   String? _resolvedUrl;
   ExerciseDefinition? _resolvedDefinition;
-
-  int _currentLoop = 1;
 
   @override
   void initState() {
@@ -231,7 +264,6 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
     _watchdogTimer = null;
     _loopsCompleted = false;
     _firstFrameRendered = false;
-    _currentLoop = 1;
   }
 
   /// True when a demo url is set and has not failed.
@@ -265,15 +297,11 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
       name: widget.exerciseName,
     );
 
-    if (widget.preferAnimation && resolved.gif != null && resolved.gif!.isNotEmpty) {
-      _resolvedUrl = '${ExerciseMediaService.cdnBaseVideos}/${resolved.gif}';
-    } else if (resolved.image != null && resolved.image!.isNotEmpty) {
-      _resolvedUrl = '${ExerciseMediaService.cdnBaseImages}/${resolved.image}';
-    } else if (resolved.gif != null && resolved.gif!.isNotEmpty) {
-      _resolvedUrl = '${ExerciseMediaService.cdnBaseVideos}/${resolved.gif}';
-    } else {
-      _resolvedUrl = null;
-    }
+    _resolvedUrl = ExerciseMediaWidget.demoUrlFor(
+      image: resolved.image,
+      gif: resolved.gif,
+      preferAnimation: widget.preferAnimation,
+    );
   }
 
   void _checkInitialTrigger() {
@@ -333,14 +361,6 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
 
     final loopMs = widget.singleLoopDuration?.inMilliseconds ??
         (ExerciseMediaWidget.disableNetworkForTesting ? 20 : 3000);
-    
-    if (!ExerciseMediaWidget.disableNetworkForTesting && widget.targetLoops > 1) {
-      Timer(Duration(milliseconds: loopMs), () {
-        if (mounted && !_loopsCompleted) {
-          setState(() => _currentLoop = 2);
-        }
-      });
-    }
 
     final durationMs = widget.targetLoops * loopMs;
     _loopCountdownTimer?.cancel();
@@ -363,30 +383,31 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
     if (isTest) {
       mediaContent = _buildAnatomicalFallback();
     } else if (_hasLiveMedia) {
+      final dim = KColor.isDark;
       final image = Image.network(
         _resolvedUrl!,
         fit: widget.fit,
-        // Never decode demo media wider than the screen (they are often
-        // large GIFs; every frame is decoded at this size).
-        cacheWidth: _decodeWidth(context),
+        // Decoded for the slot it fills (every GIF frame is decoded at this
+        // size), not at the source's size or the screen's width.
+        cacheWidth: ExerciseMediaWidget.decodeWidthFor(
+          width: widget.width,
+          height: widget.height,
+          devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+        ),
         gaplessPlayback: true,
+        color: dim ? _photoDim : null,
+        colorBlendMode: dim ? BlendMode.modulate : null,
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
           if (frame != null && !_firstFrameRendered) {
             _onFirstFrameDecoded();
           }
-          if (frame != null && frame >= 12 && _currentLoop == 1) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _currentLoop == 1) {
-                setState(() => _currentLoop = 2);
-              }
-            });
-          }
-          return child;
+          // From the cache (a row scrolled back, a sheet opened again) it
+          // shows at once; only a picture arriving from the network fades.
+          if (wasSynchronouslyLoaded) return child;
+          return _MediaFadeIn(shown: frame != null, child: child);
         },
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) return _MediaFadeIn(child: child);
-          return _buildLoadingPlaceholder();
-        },
+        loadingBuilder: (context, child, loadingProgress) =>
+            loadingProgress == null ? child : _buildLoadingPlaceholder(),
         errorBuilder: (context, error, stackTrace) {
           final failedUrl = _resolvedUrl!;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -401,20 +422,10 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
       );
       // Demo images are drawn on white. Give them a white matte that fills the
       // frame, so the picture reads as one plate rather than a white box
-      // inside a cream one. On Carbon the plate is dimmed a touch so it
-      // doesn't glare against true black.
+      // inside a cream one. On Graphite the plate and the photo are dimmed
+      // together (the matte's colour and the image's own filter).
       showsPhoto = true;
-      mediaContent = KColor.isDark
-          ? ColorFiltered(
-              colorFilter: const ColorFilter.matrix(<double>[
-                0.86, 0, 0, 0, 0,
-                0, 0.86, 0, 0, 0,
-                0, 0, 0.86, 0, 0,
-                0, 0, 0, 1, 0,
-              ]),
-              child: ColoredBox(color: Colors.white, child: image),
-            )
-          : ColoredBox(color: Colors.white, child: image);
+      mediaContent = ColoredBox(color: dim ? _photoDim : Colors.white, child: image);
     } else {
       mediaContent = _buildAnatomicalFallback();
     }
@@ -573,20 +584,6 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
 
     return Stack(
       children: [
-        // Quiet light pool behind the silhouette (neutral, not a hue).
-        Positioned.fill(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                radius: 0.75,
-                colors: [
-                  KColor.fg.withValues(alpha: KColor.isDark ? 0.05 : 0.035),
-                  KColor.fg.withValues(alpha: 0.0),
-                ],
-              ),
-            ),
-          ),
-        ),
         Center(
           child: Padding(
             padding: const EdgeInsets.all(KSpacing.sm),
@@ -722,24 +719,62 @@ class _ExerciseMediaWidgetState extends State<ExerciseMediaWidget> {
   }
 }
 
-/// Fades decoded media in once on mount instead of popping it onto the card.
-class _MediaFadeIn extends StatelessWidget {
-  const _MediaFadeIn({required this.child});
+/// Fades a picture in once its first frame has arrived from the network,
+/// instead of popping it onto the card. Opacity only (a FadeTransition on the
+/// compositor); a cached picture never comes through here. Instant under
+/// reduced motion.
+class _MediaFadeIn extends StatefulWidget {
+  const _MediaFadeIn({required this.shown, required this.child});
+
+  /// True once the first frame is decoded.
+  final bool shown;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: KMotion.of(context, KMotion.quick),
-      curve: KMotion.decelerate,
-      builder: (context, v, child) => Opacity(opacity: v, child: child),
-      child: child,
-    );
-  }
+  State<_MediaFadeIn> createState() => _MediaFadeInState();
 }
 
-/// Decode width for exercise media: the screen's physical width.
+class _MediaFadeInState extends State<_MediaFadeIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this);
+  late final Animation<double> _opacity =
+      _ctrl.drive(CurveTween(curve: KMotion.easeOut));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ctrl.duration = KMotion.of(context, KMotion.quick);
+    _show();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MediaFadeIn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _show();
+  }
+
+  void _show() {
+    if (!widget.shown || _ctrl.value == 1 || _ctrl.isAnimating) return;
+    if (_ctrl.duration == Duration.zero) {
+      _ctrl.value = 1;
+    } else {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FadeTransition(opacity: _opacity, child: widget.child);
+}
+
+/// Decode width for the zoom view only: the screen's physical width. Cards
+/// decode for their own slot ([ExerciseMediaWidget.decodeWidthFor]).
 int _decodeWidth(BuildContext context) =>
     (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context))
         .round()
