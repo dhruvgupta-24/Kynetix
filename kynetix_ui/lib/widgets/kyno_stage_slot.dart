@@ -528,7 +528,7 @@ class _SlotPill extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       borderRadius: KRadius.pill,
-      scale: 0.94,
+      scale: 0.97,
       semanticLabel: semanticLabel,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48, minWidth: 48),

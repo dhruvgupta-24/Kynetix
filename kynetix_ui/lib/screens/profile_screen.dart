@@ -2131,7 +2131,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required bool selected,
     required VoidCallback onTap,
   }) {
-    final d = KMotion.of(context, KMotion.standard);
+    // The app's one selection motion: quick, easeOut, a check that fades in
+    // from 0.85 (never from 0).
+    final d = KMotion.of(context, KMotion.quick);
     void choose() {
       KHaptics.select();
       onTap();
@@ -2153,7 +2155,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           borderRadius: KRadius.sm,
           child: AnimatedContainer(
             duration: d,
-            curve: KMotion.emphasizedCurve,
+            curve: KMotion.easeOut,
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(
               vertical: KSpacing.sm,
@@ -2169,21 +2171,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedSwitcher(
+                // The width eases with the check, so the label never jumps.
+                AnimatedSize(
                   duration: d,
-                  transitionBuilder: (c, a) =>
-                      ScaleTransition(scale: a, child: c),
-                  child: selected
-                      ? Padding(
-                          key: ValueKey('on'),
-                          padding: EdgeInsets.only(right: 4),
-                          child: Icon(
-                            Icons.check_rounded,
-                            size: 14,
-                            color: KColor.onInk,
-                          ),
-                        )
-                      : const SizedBox.shrink(key: ValueKey('off')),
+                  curve: KMotion.easeOut,
+                  child: AnimatedSwitcher(
+                    duration: d,
+                    switchInCurve: KMotion.easeOut,
+                    switchOutCurve: KMotion.easeOut,
+                    transitionBuilder: _checkTransition,
+                    child: selected
+                        ? Padding(
+                            key: const ValueKey('on'),
+                            padding: const EdgeInsetsDirectional.only(end: 4),
+                            child: Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: KColor.onInk,
+                            ),
+                          )
+                        : const SizedBox.shrink(key: ValueKey('off')),
+                  ),
                 ),
                 Flexible(
                   child: Text(
@@ -3031,7 +3039,7 @@ class _PillAction extends StatelessWidget {
       excludeSemantics: true,
       child: Pressable(
         onTap: act,
-        scale: 0.94,
+        scale: 0.97,
         borderRadius: KRadius.pill,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
@@ -3091,7 +3099,7 @@ class _ChoicePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final d = KMotion.of(context, KMotion.standard);
+    final d = KMotion.of(context, KMotion.quick);
     void choose() {
       KHaptics.select();
       onTap();
@@ -3107,11 +3115,11 @@ class _ChoicePill extends StatelessWidget {
       excludeSemantics: true,
       child: Pressable(
         onTap: choose,
-        scale: 0.94,
+        scale: 0.97,
         borderRadius: KRadius.pill,
         child: AnimatedContainer(
           duration: d,
-          curve: KMotion.emphasizedCurve,
+          curve: KMotion.easeOut,
           constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           decoration: BoxDecoration(
@@ -3126,10 +3134,23 @@ class _ChoicePill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (selected) ...[
-                Icon(Icons.check_rounded, size: 13, color: KColor.onInk),
-                const SizedBox(width: 4),
-              ],
+              AnimatedSize(
+                duration: d,
+                curve: KMotion.easeOut,
+                child: AnimatedSwitcher(
+                  duration: d,
+                  switchInCurve: KMotion.easeOut,
+                  switchOutCurve: KMotion.easeOut,
+                  transitionBuilder: _checkTransition,
+                  child: selected
+                      ? Padding(
+                          key: const ValueKey('on'),
+                          padding: const EdgeInsetsDirectional.only(end: 4),
+                          child: Icon(Icons.check_rounded, size: 13, color: KColor.onInk),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('off')),
+                ),
+              ),
               Flexible(
                 child: Text(
                   label,
@@ -3151,6 +3172,15 @@ class _ChoicePill extends StatelessWidget {
     );
   }
 }
+
+/// The selection check: fades in while it grows from 0.85 to full size.
+Widget _checkTransition(Widget child, Animation<double> animation) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.85, end: 1).animate(animation),
+        child: child,
+      ),
+    );
 
 // ─── Hero stat tile (animated count) ──────────────────────────────────────────
 

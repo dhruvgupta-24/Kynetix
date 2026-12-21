@@ -1576,7 +1576,9 @@ class _GenderSelector extends StatelessWidget {
 
 // ── Option card ───────────────────────────────────────────────────────────────
 // A plain choice. Moment: select. Press squashes (Pressable) and the commit
-// fires one selection haptic. Selected is ink, like every selected state in
+// fires one selection haptic. The app's one selection motion: outline and
+// fill change over quick with easeOut, and the check fades in from 0.85
+// scale (no overshoot). Selected is ink, like every selected state in
 // the app: a 1.5dp ink outline, full-strength type and a filled check, so it
 // never depends on colour alone. No icon tiles, no gradients, no shadow.
 
@@ -1601,17 +1603,19 @@ class _OptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dur = KMotion.of(context, KMotion.standard);
+    final dur = KMotion.of(context, KMotion.quick);
     final dark = KColor.isDark;
 
-    final check = AnimatedScale(
+    final check = AnimatedSwitcher(
       duration: dur,
-      curve: selected ? KMotion.overshoot : KMotion.accelerate,
-      scale: selected ? 1 : 0.85,
+      switchInCurve: KMotion.easeOut,
+      switchOutCurve: KMotion.easeOut,
+      transitionBuilder: _checkTransition,
       child: Icon(
         selected
             ? Icons.check_circle_rounded
             : Icons.radio_button_unchecked_rounded,
+        key: ValueKey(selected),
         size: 22,
         color: selected ? KColor.ink : KColor.textDisabled,
       ),
@@ -1683,7 +1687,7 @@ class _OptionCard extends StatelessWidget {
           onTap: choose,
           child: AnimatedContainer(
             duration: dur,
-            curve: KMotion.emphasizedCurve,
+            curve: KMotion.easeOut,
             constraints: BoxConstraints(minHeight: vertical ? 56 : 64),
             padding: EdgeInsets.symmetric(
               horizontal: KSpacing.lg,
@@ -1710,6 +1714,15 @@ class _OptionCard extends StatelessWidget {
     );
   }
 }
+
+/// The selection check: fades in while it grows from 0.85 to full size.
+Widget _checkTransition(Widget child, Animation<double> animation) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.85, end: 1).animate(animation),
+        child: child,
+      ),
+    );
 
 // ─── Step 4: Eating Style (PortionAnchor) ────────────────────────────────────
 
