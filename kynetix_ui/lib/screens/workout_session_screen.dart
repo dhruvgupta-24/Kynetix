@@ -2250,7 +2250,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     restPhase: _restPhase,
                     restBar: _buildRestTimerBar,
                     exercises: _sessionExercises,
-                    originalSplitExerciseCount: widget.splitDay.exercises.length,
                     sets: _sets,
                     logEpochs: _logEpochs,
                     skippedExercises: _skippedExercises,
@@ -4764,7 +4763,6 @@ class _SetTypeSelectorState extends State<_SetTypeSelector> {
 
 class _BottomDockWidget extends StatelessWidget {
   final List<Exercise> exercises;
-  final int originalSplitExerciseCount;
   final Map<String, List<SetEntry>> sets;
   final Map<String, int> logEpochs;
   final Map<String, bool> skippedExercises;
@@ -4787,7 +4785,6 @@ class _BottomDockWidget extends StatelessWidget {
     required this.restPhase,
     required this.restBar,
     required this.exercises,
-    required this.originalSplitExerciseCount,
     required this.sets,
     required this.logEpochs,
     required this.skippedExercises,
@@ -4804,34 +4801,6 @@ class _BottomDockWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currentWorkoutCount = exercises.length;
-    final completedCount = exercises.where((e) {
-      final wsets = (sets[e.id] ?? []).where((s) => s.isMainWorkingSet).length;
-      final isSkip = skippedExercises[e.id] ?? false;
-      return isSkip || (wsets >= e.targetSets);
-    }).length;
-    final activeIndex = selectedIndex;
-    final displayedNumber = selectedIndex + 1;
-    final displayedTotal = exercises.length;
-
-    // Debug-only trace: compiled out of profile/release so the dock build stays
-    // cheap on the hot path (it rebuilds on every set log and page change).
-    assert(() {
-      debugPrint('=== WORKOUT SESSION STATE TRACE ===');
-      debugPrint('  - originalSplitExerciseCount: $originalSplitExerciseCount (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, field: widget.splitDay.exercises.length, line: 1402)');
-      debugPrint('  - currentWorkoutExerciseCount: $currentWorkoutCount (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, getter: _activeSessionExercises.length, line: 115)');
-      debugPrint('  - completedExerciseCount: $completedCount (file: lib/screens/workout_session_screen.dart, class: _BottomDockWidget, method: build, line: 3538)');
-      debugPrint('  - activeExerciseIndex: $activeIndex (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, field: _selectedIndex, line: 95)');
-      debugPrint('  - displayedExerciseNumber: $displayedNumber (file: lib/screens/workout_session_screen.dart, class: _BottomDockWidget, method: build, line: 3766)');
-      debugPrint('  - displayedTotalExercises: $displayedTotal (file: lib/screens/workout_session_screen.dart, class: _BottomDockWidget, method: build, line: 3766)');
-      debugPrint('  - skippedExercises: ${skippedExercises.entries.where((e) => e.value).map((e) => e.key).toList()} (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, field: _skippedExercises, line: 85)');
-      debugPrint('  - replacedExercises: ${substitutedExercises.entries.where((e) => e.value).map((e) => e.key).toList()} (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, field: _substitutedExercises, line: 86)');
-      debugPrint('  - temporaryExercises: ${temporaryAdditions?.entries.where((e) => e.value).map((e) => e.key).toList() ?? []} (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, field: _temporaryAdditions, line: 87)');
-      debugPrint('  - removedExercises: ${originalSplitExerciseCount - currentWorkoutCount} (file: lib/screens/workout_session_screen.dart, class: _WorkoutSessionScreenState, method: _removeExerciseFromSession, line: 1198)');
-      debugPrint('====================================');
-      return true;
-    }());
-
     if (exercises.isEmpty) {
       return _DockShell(
         child: SizedBox(

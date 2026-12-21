@@ -130,8 +130,10 @@ void main() {
     // Verify exercise is present
     expect(find.text('Flat Bench Press'), findsAtLeastNWidgets(1));
 
-    // 2. Remove Exercise
-    await tester.tap(find.byIcon(Icons.delete_outline_rounded));
+    // 2. Remove Exercise (from the exercise menu; the dock's trash icon is gone)
+    await tester.tap(find.byTooltip('Exercise actions').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove from today'));
     await tester.pumpAndSettle();
 
     // Verify we are back to empty state since no sets were logged (removed immediately)

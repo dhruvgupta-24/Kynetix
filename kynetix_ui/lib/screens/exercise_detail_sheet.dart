@@ -111,23 +111,14 @@ class _ExerciseDetailSheetState extends State<ExerciseDetailSheet> {
     ExerciseDetailSheet.debugBestsComputes++;
     _source = _signature();
     final definition = widget.definition;
+    // Recent sessions for "last time"; bests over the whole history (the
+    // default history window is only the last 10 sessions).
     final history = _svc.historyFor(definition.id);
-
-    double maxWeight = 0.0;
-    int maxReps = 0;
-    double bestE1rm = 0.0;
-    bool hasLogs = false;
-
-    for (final h in history) {
-      for (final s in h.entry.sets) {
-        if (!s.isMainWorkingSet) continue;
-        hasLogs = true;
-        if (s.weight > maxWeight) maxWeight = s.weight;
-        if (s.reps > maxReps) maxReps = s.reps;
-        final e1rm = s.estimatedOneRepMax;
-        if (e1rm > bestE1rm) bestE1rm = e1rm;
-      }
-    }
+    final all = _svc.exerciseBests(definition.id);
+    final maxWeight = all.maxWeight;
+    final maxReps = all.maxReps;
+    final bestE1rm = all.bestE1rm;
+    final hasLogs = all.hasLogs;
 
     final lastSession = history.isNotEmpty ? history.first : null;
 
