@@ -229,8 +229,11 @@ class _BarPainter extends CustomPainter {
 // Figure / ground: the scene behind softly blurs (sigma 0 to 6) and dims
 // (KColor.scrim: 60% dark, 45% light, the same as dialogs) as the sheet
 // rises, both driven by the route's own animation, so dragging the sheet
-// down un-blurs the page with the finger. Reduced motion: no animation, and
-// a static light blur.
+// down un-blurs the page with the finger. Once the sheet has settled the
+// live blur is swapped for the plain dim: a BackdropFilter re-blurs the
+// whole screen on every frame anything animates inside the sheet (a
+// spinner, a list scroll). The blur comes back the moment a drag or the
+// exit moves the sheet. Reduced motion: no animation, plain dim.
 // Every sheet draws its own handle (KDragHandle / KSheetHeader), so none is
 // added here.
 
@@ -291,27 +294,16 @@ class _KSheetRoute<T> extends ModalBottomSheetRoute<T> {
 
   final bool reducedMotion;
 
-  /// Blur at rest, in logical px.
+  /// Blur at full height, in logical px.
   static const _sigma = 6.0;
-
-  /// Static blur under reduced motion: present, but lighter.
-  static const _reducedSigma = 3.0;
 
   @override
   Widget buildModalBarrier() {
     // The stock barrier (tap to dismiss, semantics, animated dim) on top of
-    // a blur of whatever is behind the route.
+    // a blur of whatever is behind the route, while the sheet moves.
     final barrier = super.buildModalBarrier();
     final anim = animation;
-    if (reducedMotion || anim == null) {
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          const _SheetBlur(sigma: _reducedSigma),
-          barrier,
-        ],
-      );
-    }
+    if (reducedMotion || anim == null) return barrier;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -320,8 +312,10 @@ class _KSheetRoute<T> extends ModalBottomSheetRoute<T> {
           builder: (context, _) => _SheetBlur(
             // The route animation is the sheet's position, so the blur
             // tracks a drag too. Easing in late keeps the first frames of
-            // the rise cheap.
-            sigma: _sigma * Curves.easeOut.transform(anim.value.clamp(0.0, 1.0)),
+            // the rise cheap. At rest (completed) there is no filter.
+            sigma: anim.status == AnimationStatus.completed
+                ? 0
+                : _sigma * Curves.easeOut.transform(anim.value.clamp(0.0, 1.0)),
           ),
         ),
         barrier,

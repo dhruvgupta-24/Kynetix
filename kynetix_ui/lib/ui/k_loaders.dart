@@ -627,6 +627,10 @@ class _SpinnerPainter extends CustomPainter {
 // ─── KLoadingLabel ────────────────────────────────────────────────────────────
 // Crossfades through loader lines, one every 2.8s. Static (first line) when
 // motion is off. Screen readers get the first line only, so it isn't chatty.
+//
+// Cost: the fade is a FadeTransition driven by the loop, so through the
+// 2.8 s dwell (opacity steady at 1) nothing rebuilds or repaints; the text
+// itself rebuilds only when the line changes.
 
 class KLoadingLabel extends StatefulWidget {
   const KLoadingLabel({
@@ -653,6 +657,20 @@ class _KLoadingLabelState extends State<KLoadingLabel>
   @override
   double get rest => 0.0;
 
+  int _index = 0;
+  late Animation<double> _fade = loop.drive(_LineFade(_n));
+
+  @override
+  void initState() {
+    super.initState();
+    loop.addListener(_onTick);
+  }
+
+  void _onTick() {
+    final i = (loop.value * _n).floor() % _n;
+    if (i != _index) setState(() => _index = i);
+  }
+
   @override
   void syncLoop() {
     if (widget.messages.length < 2) {
@@ -667,6 +685,8 @@ class _KLoadingLabelState extends State<KLoadingLabel>
   void didUpdateWidget(covariant KLoadingLabel old) {
     super.didUpdateWidget(old);
     if (!listEquals(old.messages, widget.messages)) {
+      _fade = loop.drive(_LineFade(_n));
+      _index = 0;
       loop.value = rest;
       syncLoop();
     }
@@ -678,40 +698,38 @@ class _KLoadingLabelState extends State<KLoadingLabel>
     if (messages.isEmpty) return const SizedBox.shrink();
     final style =
         widget.style ?? KText.bodyMedium.copyWith(color: KColor.textSecondary);
-
-    Widget line(String text) =>
-        Text(text, style: style, textAlign: widget.textAlign);
+    final i = running ? _index.clamp(0, messages.length - 1) : 0;
 
     return Semantics(
       container: true,
       label: messages.first,
       child: ExcludeSemantics(
-        // Own layer: the line's per-frame fade never repaints the panel.
+        // Own layer: the line's fade never repaints the panel.
         child: RepaintBoundary(
-          child: AnimatedBuilder(
-            animation: loop,
-            builder: (context, _) {
-              if (!running) return line(messages.first);
-              final phase = loop.value * messages.length;
-              final i = phase.floor() % messages.length;
-              final u = phase - phase.floor();
-              const edge = 0.11; // ~300ms fade each side of a 2.8s dwell
-              final o = u < edge
-                  ? u / edge
-                  : (u > 1 - edge ? (1 - u) / edge : 1.0);
-              final eased = Curves.easeOut.transform(o.clamp(0.0, 1.0));
-              return Opacity(
-                opacity: eased,
-                child: Transform.translate(
-                  offset: Offset(0, (1 - eased) * (u < 0.5 ? 4 : -4)),
-                  child: line(messages[i]),
-                ),
-              );
-            },
+          child: FadeTransition(
+            opacity: running ? _fade : kAlwaysCompleteAnimation,
+            child: Text(messages[i], style: style, textAlign: widget.textAlign),
           ),
         ),
       ),
     );
+  }
+}
+
+/// A line's opacity through the loop: up over the first ~300 ms of its
+/// 2.8 s slot, steady, down over the last ~300 ms.
+class _LineFade extends Animatable<double> {
+  const _LineFade(this.n);
+  final int n;
+
+  static const _edge = 0.11; // ~300 ms each side of a 2.8 s dwell
+
+  @override
+  double transform(double t) {
+    final phase = t * n;
+    final u = phase - phase.floor();
+    final o = u < _edge ? u / _edge : (u > 1 - _edge ? (1 - u) / _edge : 1.0);
+    return Curves.easeOut.transform(o.clamp(0.0, 1.0));
   }
 }
 

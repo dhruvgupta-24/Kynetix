@@ -476,8 +476,10 @@ class AppShellState extends State<AppShell> {
     // Runs after a short delay from the resume dialog: the shell may be gone
     // (e.g. signed out) by then.
     if (!mounted) return;
+    // A session closes with an X, so it rises like the other full-screen
+    // layers instead of pushing in sideways.
     await Navigator.of(context).push(
-      MaterialPageRoute(
+      kRiseRoute<void>(
         builder: (_) => WorkoutSessionScreen(
           splitDay: splitDay,
           date: draft.date,
