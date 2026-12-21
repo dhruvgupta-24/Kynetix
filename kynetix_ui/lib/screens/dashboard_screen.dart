@@ -795,9 +795,26 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           date:          date,
           health:        _syncResult,
           weightContext: _weightContext,
+          onDayChanged:  _adoptDay,
         ),
       ),
     );
+  }
+
+  /// The day screen settled on another day: select it here too, while the
+  /// day screen still covers the dashboard, so the rings' Hero tags match
+  /// and a back swipe flies them home to that day.
+  void _adoptDay(DateTime d) {
+    if (!mounted || DateUtils.isSameDay(d, _selectedDate)) return;
+    setState(() {
+      _selectedDate = d;
+      _weekAnchor = null;
+      _focusedMonth = DateTime(d.year, d.month, 1);
+    });
+    final page = _monthIndex(d);
+    if (_calendarPageController.hasClients && _calendarPageController.page?.round() != page) {
+      _calendarPageController.jumpToPage(page);
+    }
   }
 
   /// Scan a packaged product and log it to the selected day.
@@ -1843,8 +1860,15 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
 
   // ── Fuel hero (today's progress) ─────────────────────────────────────────────
 
+  /// The rings sweep up from empty once, when the dashboard first shows.
+  /// Another day's rings arrive drawn: a picked day is covered by the day
+  /// screen at once, and one adopted from it is reached by a Hero flight.
+  bool _ringsShown = false;
+
   Widget _buildFuelHero() {
     final isToday = dateKey(_selectedDate) == dateKey(DateTime.now());
+    final sweepIn = !_ringsShown;
+    _ringsShown = true;
     return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, 0),
       // The rings fly into the day screen. Only from the visible tab: the
@@ -1853,6 +1877,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
         valueListenable: AppShell.currentTab,
         builder: (context, tab, child) => HeroMode(enabled: tab == 0, child: child!),
         child: FuelLabel(
+          // Keyed by day: a new day's rings mount drawn instead of easing
+          // over from the last day's (offstage, under the day screen).
+          key: ValueKey(dateKey(_selectedDate)),
+          sweepIn: sweepIn,
           heroTag: FuelLabel.heroTagFor(_selectedDate),
           title: isToday
               ? 'Today\'s fuel'

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, ValueListenable;
 import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../ui/k_toast.dart';
@@ -35,11 +35,16 @@ class DayDetailScreen extends StatefulWidget {
   final HealthSyncResult? health; // passed from dashboard for engine
   final WeightContext?    weightContext; // compact weight summary for Kyno
 
+  /// Told the day the screen settles on after a swipe or an arrow tap, so
+  /// the dashboard can select it before the rings fly home.
+  final ValueChanged<DateTime>? onDayChanged;
+
   const DayDetailScreen({
     super.key,
     required this.date,
     this.health,
     this.weightContext,
+    this.onDayChanged,
   });
 
   static MealSection getSectionForTimeAndDate(DateTime now, DateTime targetDate) {
@@ -63,9 +68,16 @@ class DayDetailScreen extends StatefulWidget {
 }
 
 class _DayDetailScreenState extends State<DayDetailScreen> {
-  late DateTime _currentDate;
+  // The day on screen. Only the title, the arrows and Ask Kyno read it, so
+  // a swipe rebuilds those, not the scaffold and every page.
+  late final ValueNotifier<DateTime> _date = ValueNotifier<DateTime>(widget.date);
+  late DateTime _reported = widget.date;
   late final PageController _dayPageController;
   late final int _initialPageIndex;
+
+  // The bar's surface and hairline: 0 while the day's list is at its top,
+  // 1 once it has scrolled 24 px under the bar (the dashboard's top bar).
+  final ValueNotifier<double> _barShade = ValueNotifier<double>(0);
 
   static final DateTime _todayMidnight = () {
     final now = DateTime.now();
@@ -94,7 +106,6 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _currentDate = widget.date;
     _initialPageIndex = _dateToPageIndex(widget.date);
     _dayPageController = PageController(initialPage: _initialPageIndex);
   }
@@ -102,36 +113,30 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
   @override
   void dispose() {
     _dayPageController.dispose();
+    _date.dispose();
+    _barShade.dispose();
     super.dispose();
   }
 
-  String get _dateLabel {
-    final d = _currentDate;
+  static String _dateLabel(DateTime d) {
     final wd = _weekdays[d.weekday - 1];
     return '$wd, ${d.day} ${_months[d.month - 1]} ${d.year}';
   }
 
   /// Secondary header line: how far this day is from today.
-  String get _relativeLabel {
+  static String _relativeLabel(DateTime day) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final d = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
+    final d = DateTime(day.year, day.month, day.day);
     final diff = d.difference(today).inDays;
     if (diff == -1) return 'Yesterday';
     if (diff == 1) return 'Tomorrow';
     return diff < 0 ? '${-diff} days ago' : 'In $diff days';
   }
 
-  bool get _isToday {
+  static bool _isToday(DateTime d) {
     final now = DateTime.now();
-    return _currentDate.year == now.year &&
-        _currentDate.month == now.month &&
-        _currentDate.day == now.day;
-  }
-
-  String get _dateKey {
-    final d = _currentDate;
-    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    return d.year == now.year && d.month == now.month && d.day == now.day;
   }
 
   /// Animated page step that collapses to a jump under reduced motion
@@ -157,84 +162,108 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
   }
 
   void _navigateToNextDay() {
-    if (_isToday) return;
+    if (_isToday(_date.value)) return;
     _stepPage(1);
+  }
+
+  /// Ask Kyno about the day on screen. The target is read here, on the tap,
+  /// rather than on every build.
+  void _openKyno() {
+    final day = _date.value;
+    final profile = currentUserProfile;
+    final target = profile != null
+        ? NutritionTargetEngine().effectiveTargetForDate(day, profile: profile, health: widget.health)
+        : null;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AiCoachScreen(
+          dateKey:                dateKey(day),
+          isGymDay:               target?.isTrainingDay,
+          workoutType:            target?.isTrainingDay == true ? target?.label : null,
+          targetCaloriesOverride: target?.calories,
+          weightContext:          widget.weightContext,
+        ),
+      ),
+    );
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.metrics.axis == Axis.vertical) {
+      final v = (n.metrics.pixels / 24).clamp(0.0, 1.0);
+      // Two decimals is finer than the eye can tell and keeps sub-pixel
+      // scroll jitter from repainting the bar.
+      _barShade.value = (v * 100).roundToDouble() / 100;
+    } else if (n is ScrollEndNotification && n.depth == 0) {
+      // Settled on a day (a swipe or an arrow): tell the dashboard, so its
+      // selected day and the rings' Hero tag match before the pop.
+      final day = _date.value;
+      if (!DateUtils.isSameDay(day, _reported)) {
+        _reported = day;
+        widget.onDayChanged?.call(day);
+      }
+    }
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final profile = currentUserProfile;
-
-    final target = profile != null
-        ? NutritionTargetEngine().effectiveTargetForDate(
-            _currentDate,
-            profile: profile,
-            health: widget.health,
-          )
-        : null;
-
     return KPage(
       tone: KTone.fuel,
       intensity: 0.85,
-      floatingActionButton: KAskKyno(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => AiCoachScreen(
-              dateKey:                _dateKey,
-              isGymDay:               target?.isTrainingDay,
-              workoutType:            target?.isTrainingDay == true ? target?.label : null,
-              targetCaloriesOverride: target?.calories,
-              weightContext:          widget.weightContext,
-            ),
-          ),
-        ),
-      ),
+      floatingActionButton: KAskKyno(onTap: _openKyno),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        flexibleSpace: _BarShade(shade: _barShade),
         leading: IconButton(
           icon: Icon(KIcons.back, color: KColor.textPrimary),
           tooltip: 'Back',
           onPressed: () => Navigator.of(context).pop(),
         ),
         titleSpacing: 0,
-        title: AnimatedSwitcher(
-          duration: KMotion.of(context, KMotion.quick),
-          switchInCurve: KMotion.decelerate,
-          switchOutCurve: KMotion.accelerate,
-          layoutBuilder: (current, previous) => Stack(
-            alignment: AlignmentDirectional.centerStart,
-            children: [...previous, ?current],
-          ),
-          // Cross-fades only between today and a past day (one line or two);
-          // from one past day to the next the letters morph in place.
-          child: Semantics(
-            key: ValueKey(_isToday),
-            header: true,
-            liveRegion: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                KTextMorph(
-                  _isToday ? 'Today' : _dateLabel,
-                  order: _dateToPageIndex(_currentDate),
-                  style: KText.h2.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                ),
-                if (!_isToday)
-                  KTextMorph(
-                    _relativeLabel,
-                    order: _dateToPageIndex(_currentDate),
-                    style: KText.caption.copyWith(
-                      color: KColor.textMuted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+        title: ValueListenableBuilder<DateTime>(
+          valueListenable: _date,
+          builder: (context, day, _) {
+            final today = _isToday(day);
+            return AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.quick),
+              switchInCurve: KMotion.decelerate,
+              switchOutCurve: KMotion.accelerate,
+              layoutBuilder: (current, previous) => Stack(
+                alignment: AlignmentDirectional.centerStart,
+                children: [...previous, ?current],
+              ),
+              // Cross-fades only between today and a past day (one line or
+              // two); from one past day to the next the letters morph in place.
+              child: Semantics(
+                key: ValueKey(today),
+                header: true,
+                liveRegion: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    KTextMorph(
+                      today ? 'Today' : _dateLabel(day),
+                      order: _dateToPageIndex(day),
+                      style: KText.h2.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
                     ),
-                  ),
-              ],
-            ),
-          ),
+                    if (!today)
+                      KTextMorph(
+                        _relativeLabel(day),
+                        order: _dateToPageIndex(day),
+                        style: KText.caption.copyWith(
+                          color: KColor.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
         actions: [
           // A balanced pair: "next" stays in place on today, just disabled,
@@ -245,34 +274,77 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
             tooltip: 'Previous day',
             onPressed: _navigateToPrevDay,
           ),
-          IconButton(
-            icon: const Icon(KIcons.next),
-            color: KColor.textPrimary,
-            disabledColor: KColor.textDisabled,
-            tooltip: _isToday ? 'Next day (you\'re on today)' : 'Next day',
-            onPressed: _isToday ? null : _navigateToNextDay,
+          ValueListenableBuilder<DateTime>(
+            valueListenable: _date,
+            builder: (context, day, _) {
+              final today = _isToday(day);
+              return IconButton(
+                icon: const Icon(KIcons.next),
+                color: KColor.textPrimary,
+                disabledColor: KColor.textDisabled,
+                tooltip: today ? 'Next day (you\'re on today)' : 'Next day',
+                onPressed: today ? null : _navigateToNextDay,
+              );
+            },
           ),
           const SizedBox(width: KSpacing.xs),
         ],
       ),
-      body: PageView.builder(
-        controller: _dayPageController,
-        itemCount: _todayPageIndex + 1,
-        onPageChanged: (index) {
-          kHapticSelect();
-          setState(() {
-            _currentDate = _pageIndexToDate(index);
-          });
-        },
-        itemBuilder: (context, index) {
-          final date = _pageIndexToDate(index);
-          return _DayDetailContent(
-            date: date,
-            health: widget.health,
-            weightContext: widget.weightContext,
-          );
-        },
+      body: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: PageView.builder(
+          controller: _dayPageController,
+          itemCount: _todayPageIndex + 1,
+          onPageChanged: (index) {
+            kHapticSelect();
+            _date.value = _pageIndexToDate(index);
+            // The new day's list starts at its top.
+            _barShade.value = 0;
+          },
+          itemBuilder: (context, index) {
+            final date = _pageIndexToDate(index);
+            return _DayDetailContent(
+              date: date,
+              health: widget.health,
+              weightContext: widget.weightContext,
+            );
+          },
+        ),
       ),
+    );
+  }
+}
+
+/// The day screen's bar background: the surface, a hairline and a soft
+/// shade under its edge fade in as the day's list scrolls beneath it, so
+/// content slides under a shelf instead of being cut at an invisible line.
+/// Alphas scale directly (no Opacity layer) as the list scrolls.
+class _BarShade extends StatelessWidget {
+  const _BarShade({required this.shade});
+  final ValueListenable<double> shade;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: shade,
+      builder: (context, v, _) {
+        if (v <= 0) return const SizedBox.expand();
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: KColor.surface.withValues(alpha: v),
+            border: Border(bottom: BorderSide(color: KColor.hairline.withValues(alpha: KColor.hairline.a * v), width: 0.5)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: (KColor.isDark ? 0.55 : 0.07) * v),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+                spreadRadius: -6,
+              ),
+            ],
+          ),
+          child: const SizedBox.expand(),
+        );
+      },
     );
   }
 }
@@ -297,17 +369,64 @@ class _DayDetailContent extends StatefulWidget {
 class _DayDetailContentState extends State<_DayDetailContent> {
   late DayLog _log;
 
+  // What the page shows about the day, worked out when the log changes, not
+  // on every build: the target, the verdict, Kyno's notes and fiber.
+  DayTarget? _target;
+  DayOutcomeResult? _dayStatus;
+  List<CoachInsight> _insights = const [];
+  double _targetFiber = 30.0;
+
+  void _derive() {
+    final target = NutritionTargetEngine().effectiveTargetForDate(
+      widget.date,
+      health: widget.health,
+    );
+    _target = target;
+    _dayStatus = DayStatusEngine.classify(_log, target);
+    _targetFiber = (14.0 * target.calories / 1000).clamp(20.0, 60.0);
+    // Coach notes look ahead ("aim for 104 g today", "per meal from here"),
+    // so they belong to today only; a finished day has nothing left to plan.
+    final isToday = dateKey(widget.date) == dateKey(DateTime.now());
+    _insights = isToday
+        ? CoachService.instance.insightsForDay(
+            _log,
+            target,
+            profile: currentUserProfile,
+            todayWorkout: WorkoutService.instance.sessionFor(widget.date),
+          )
+        : const <CoachInsight>[];
+  }
+
   @override
   void initState() {
     super.initState();
     _log = logFor(widget.date);
+    _derive();
+    // Meals, targets and the training pick change elsewhere too (the editor,
+    // an Undo on a toast, the target refresh below).
+    PersistenceService.dayLogNotifier.addListener(_onLogsChanged);
+  }
+
+  @override
+  void dispose() {
+    PersistenceService.dayLogNotifier.removeListener(_onLogsChanged);
+    super.dispose();
+  }
+
+  void _onLogsChanged() {
+    if (!mounted) return;
+    setState(() {
+      _log = logFor(widget.date);
+      _derive();
+    });
   }
 
   @override
   void didUpdateWidget(covariant _DayDetailContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.date != widget.date) {
+    if (oldWidget.date != widget.date || oldWidget.health != widget.health) {
       _log = logFor(widget.date);
+      _derive();
     }
   }
 
@@ -329,6 +448,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     if (!mounted) return;
     setState(() {
       _log = logFor(widget.date);
+      _derive();
     });
   }
 
@@ -533,7 +653,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
   }
 
   Future<void> _editDailyTarget() async {
-    final t = _dayTarget;
+    final t = _target;
     if (t == null) return;
     final currentOverride = _log.gymDay?.targetCaloriesOverride;
 
@@ -673,38 +793,11 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     );
   }
 
-  DayTarget? get _dayTarget =>
-      NutritionTargetEngine().effectiveTargetForDate(
-        widget.date,
-        health: widget.health,
-      );
-
-  double get _targetFiber {
-    final target = _dayTarget;
-    if (target == null) return 30.0;
-    return (14.0 * target.calories / 1000).clamp(20.0, 60.0);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final target = _dayTarget;
-    final dayStatus = target != null
-        ? DayStatusEngine.classify(_log, target)
-        : null;
-
-    final profile = currentUserProfile;
-    final todayWorkout = WorkoutService.instance.sessionFor(widget.date);
-    // Coach notes look ahead ("aim for 104 g today", "per meal from here"),
-    // so they belong to today only; a finished day has nothing left to plan.
-    final isToday = dateKey(widget.date) == dateKey(DateTime.now());
-    final insights = target != null && isToday
-        ? CoachService.instance.insightsForDay(
-            _log,
-            target,
-            profile: profile,
-            todayWorkout: todayWorkout,
-          )
-        : const <CoachInsight>[];
+    final target = _target;
+    final dayStatus = _dayStatus;
+    final insights = _insights;
 
     // Keyed blocks so conditional sections never steal another block's state.
     // No entrance of their own: the route's slide is the screen's one
