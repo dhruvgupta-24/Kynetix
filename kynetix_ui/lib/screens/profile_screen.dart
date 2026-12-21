@@ -717,21 +717,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sections = <Widget>[
-      _buildProfileCard(),
-      _buildAppearanceCard(),
-      _buildBodyCard(),
-      _buildGoalCard(),
-      _buildNutritionTargetsCard(),
-      _buildLiftingMetricsCard(),
-      _buildHealthCard(),
-      if (TeenMode.isMinor(_profile)) _buildTeenCard(),
-      _buildAiCard(),
+    // Builders, not widgets: the list builds a section only when it scrolls
+    // into view, so the push doesn't pay for all thirteen.
+    final sections = <Widget Function()>[
+      _buildProfileCard,
+      _buildAppearanceCard,
+      _buildBodyCard,
+      _buildGoalCard,
+      _buildNutritionTargetsCard,
+      _buildLiftingMetricsCard,
+      _buildHealthCard,
+      if (TeenMode.isMinor(_profile)) _buildTeenCard,
+      _buildAiCard,
       // Food library and Insights live on the Profile tab, one tap from here.
-      _buildFeedbackCard(),
-      _buildAboutCard(),
-      _buildPrivacyCard(),
-      _buildAccountCard(),
+      _buildFeedbackCard,
+      _buildAboutCard,
+      _buildPrivacyCard,
+      _buildAccountCard,
     ];
 
     return KPage(
@@ -748,33 +750,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         title: Text('Settings', style: KText.h2),
       ),
-      // Built eagerly (not lazily) so the one-shot entrance plays once on
-      // mount and never replays while scrolling.
-      // Rows carry their own 16dp inset, so the page itself runs nearly
+      // The page push is the entrance: sections don't stagger in on top of
+      // it. Rows carry their own 16dp inset, so the page itself runs nearly
       // edge to edge: sections read as one editorial list, not a card stack.
-      body: SingleChildScrollView(
+      body: ListView.builder(
         padding: EdgeInsets.fromLTRB(
           KSpacing.xs,
           KSpacing.xs,
           KSpacing.xs,
           MediaQuery.paddingOf(context).bottom + KSpacing.xxxl,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < sections.length; i++)
-              Padding(
-                padding: EdgeInsets.only(
-                  top: i == 0
-                      ? 0
-                      : (i == sections.length - 1
-                            ? KSpacing.xxxl + KSpacing.sm
-                            : KSpacing.xxxl),
-                ),
-                child: KReveal(index: i, child: sections[i]),
-              ),
+        itemCount: sections.length + 1,
+        itemBuilder: (context, i) {
+          if (i == sections.length) {
             // The sign-off: the mark, quiet, and the line under it.
-            Padding(
+            return Padding(
               padding: const EdgeInsets.only(top: KSpacing.xxxl + KSpacing.lg),
               child: Column(
                 children: [
@@ -783,9 +773,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Text('Real food. Real lifts.', style: KText.caption.copyWith(color: KColor.textMuted)),
                 ],
               ),
+            );
+          }
+          return Padding(
+            padding: EdgeInsets.only(
+              top: i == 0
+                  ? 0
+                  : (i == sections.length - 1
+                        ? KSpacing.xxxl + KSpacing.sm
+                        : KSpacing.xxxl),
             ),
-          ],
-        ),
+            child: sections[i](),
+          );
+        },
       ),
     );
   }
@@ -1623,6 +1623,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             highlightColor: Colors.transparent,
           ),
           child: ExpansionTile(
+            // Settings builds sections lazily; the key keeps open/closed
+            // when this one scrolls out of view and back.
+            key: const PageStorageKey<String>('settings-ai-details'),
             tilePadding: const EdgeInsets.symmetric(horizontal: KSpacing.lg),
             childrenPadding: const EdgeInsets.only(bottom: KSpacing.sm),
             expansionAnimationStyle: AnimationStyle(
@@ -2128,24 +2131,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required bool selected,
     required VoidCallback onTap,
   }) {
-    final d = KMotion.of(context, KMotion.standard);
+    // The app's one selection motion: quick, easeOut, a check that fades in
+    // from 0.85 (never from 0).
+    final d = KMotion.of(context, KMotion.quick);
+    void choose() {
+      KHaptics.select();
+      onTap();
+    }
+
     return Expanded(
+      // excludeSemantics drops the Pressable's tap, so the node carries it.
       child: Semantics(
+        container: true,
         button: true,
         selected: selected,
         inMutuallyExclusiveGroup: true,
         label: label,
+        onTap: choose,
         excludeSemantics: true,
         child: Pressable(
-          onTap: () {
-            KHaptics.select();
-            onTap();
-          },
+          onTap: choose,
           scale: 0.97,
           borderRadius: KRadius.sm,
           child: AnimatedContainer(
             duration: d,
-            curve: KMotion.emphasizedCurve,
+            curve: KMotion.easeOut,
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(
               vertical: KSpacing.sm,
@@ -2161,21 +2171,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedSwitcher(
+                // The width eases with the check, so the label never jumps.
+                AnimatedSize(
                   duration: d,
-                  transitionBuilder: (c, a) =>
-                      ScaleTransition(scale: a, child: c),
-                  child: selected
-                      ? Padding(
-                          key: ValueKey('on'),
-                          padding: EdgeInsets.only(right: 4),
-                          child: Icon(
-                            Icons.check_rounded,
-                            size: 14,
-                            color: KColor.onInk,
-                          ),
-                        )
-                      : const SizedBox.shrink(key: ValueKey('off')),
+                  curve: KMotion.easeOut,
+                  child: AnimatedSwitcher(
+                    duration: d,
+                    switchInCurve: KMotion.easeOut,
+                    switchOutCurve: KMotion.easeOut,
+                    transitionBuilder: _checkTransition,
+                    child: selected
+                        ? Padding(
+                            key: const ValueKey('on'),
+                            padding: const EdgeInsetsDirectional.only(end: 4),
+                            child: Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: KColor.onInk,
+                            ),
+                          )
+                        : const SizedBox.shrink(key: ValueKey('off')),
+                  ),
                 ),
                 Flexible(
                   child: Text(
@@ -3007,19 +3023,23 @@ class _PillAction extends StatelessWidget {
     final d = KMotion.of(context, KMotion.quick);
     final tone = color;
     final fg = tone ?? KColor.onInk;
+    final VoidCallback? act = onTap == null
+        ? null
+        : () {
+            KHaptics.commit();
+            onTap!();
+          };
+    // excludeSemantics drops the Pressable's tap, so the node carries it.
     return Semantics(
+      container: true,
       button: true,
       enabled: onTap != null,
       label: busy ? '$label, working' : label,
+      onTap: act,
       excludeSemantics: true,
       child: Pressable(
-        onTap: onTap == null
-            ? null
-            : () {
-                KHaptics.commit();
-                onTap!();
-              },
-        scale: 0.94,
+        onTap: act,
+        scale: 0.97,
         borderRadius: KRadius.pill,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
@@ -3079,22 +3099,27 @@ class _ChoicePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final d = KMotion.of(context, KMotion.standard);
+    final d = KMotion.of(context, KMotion.quick);
+    void choose() {
+      KHaptics.select();
+      onTap();
+    }
+
+    // excludeSemantics drops the Pressable's tap, so the node carries it.
     return Semantics(
+      container: true,
       button: true,
       selected: selected,
       label: label,
+      onTap: choose,
       excludeSemantics: true,
       child: Pressable(
-        onTap: () {
-          KHaptics.select();
-          onTap();
-        },
-        scale: 0.94,
+        onTap: choose,
+        scale: 0.97,
         borderRadius: KRadius.pill,
         child: AnimatedContainer(
           duration: d,
-          curve: KMotion.emphasizedCurve,
+          curve: KMotion.easeOut,
           constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           decoration: BoxDecoration(
@@ -3109,10 +3134,23 @@ class _ChoicePill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (selected) ...[
-                Icon(Icons.check_rounded, size: 13, color: KColor.onInk),
-                const SizedBox(width: 4),
-              ],
+              AnimatedSize(
+                duration: d,
+                curve: KMotion.easeOut,
+                child: AnimatedSwitcher(
+                  duration: d,
+                  switchInCurve: KMotion.easeOut,
+                  switchOutCurve: KMotion.easeOut,
+                  transitionBuilder: _checkTransition,
+                  child: selected
+                      ? Padding(
+                          key: const ValueKey('on'),
+                          padding: const EdgeInsetsDirectional.only(end: 4),
+                          child: Icon(Icons.check_rounded, size: 13, color: KColor.onInk),
+                        )
+                      : const SizedBox.shrink(key: ValueKey('off')),
+                ),
+              ),
               Flexible(
                 child: Text(
                   label,
@@ -3134,6 +3172,15 @@ class _ChoicePill extends StatelessWidget {
     );
   }
 }
+
+/// The selection check: fades in while it grows from 0.85 to full size.
+Widget _checkTransition(Widget child, Animation<double> animation) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.85, end: 1).animate(animation),
+        child: child,
+      ),
+    );
 
 // ─── Hero stat tile (animated count) ──────────────────────────────────────────
 
@@ -3169,31 +3216,32 @@ class _StatTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Rolls up from 0 when the screen opens, then rolls only the
-          // digits that change after an edit.
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                KRollingNumber(
-                  _fmt(value.isFinite ? value : 0),
-                  style: KText.numMedium.copyWith(fontSize: 19),
-                  fromZero: true,
-                  alignment: Alignment.center,
-                ),
-                Text(
-                  ' $unit',
+          // Settled when the screen opens; after an edit only the digits
+          // that change roll. The unit wraps under the number rather than
+          // the pair shrinking to fit.
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.end,
+            spacing: 3,
+            children: [
+              KRollingNumber(
+                _fmt(value.isFinite ? value : 0),
+                style: KText.numMedium.copyWith(fontSize: 19),
+                alignment: Alignment.center,
+              ),
+              Padding(
+                // Sits on the number's baseline.
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  unit,
                   style: KText.caption.copyWith(
                     color: KColor.textMuted,
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           Row(
@@ -3314,19 +3362,24 @@ class _SheetOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void choose() {
+      KHaptics.select();
+      onTap();
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: 3),
+      // excludeSemantics drops the Pressable's tap, so the node carries it.
       child: Semantics(
+        container: true,
         button: true,
         selected: selected,
         inMutuallyExclusiveGroup: true,
         label: label,
+        onTap: choose,
         excludeSemantics: true,
         child: Pressable(
-          onTap: () {
-            KHaptics.select();
-            onTap();
-          },
+          onTap: choose,
           scale: 0.98,
           borderRadius: KRadius.md,
           child: Container(

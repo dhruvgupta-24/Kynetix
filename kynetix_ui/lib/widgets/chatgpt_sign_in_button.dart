@@ -57,49 +57,46 @@ class ContinueWithChatGptButton extends StatelessWidget {
     // The logo stays monochrome: it takes the on-ink colour, like the label.
     final logo = KColor.onInk;
     final enabled = onTap != null && !loading;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: 'Continue with ChatGPT',
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: enabled ? () { KHaptics.commit(); onTap!(); } : null,
-        borderRadius: KRadius.pill,
-        child: AnimatedOpacity(
-          duration: KMotion.of(context, KMotion.quick),
-          opacity: enabled ? 1 : 0.5,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 56),
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-            decoration: BoxDecoration(
-              gradient: KShade.convex(KColor.ink),
-              borderRadius: KRadius.pill,
-              boxShadow: KShadow.lifted,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                loading
-                    ? KSpinner(size: 18, color: KColor.onInk)
-                    : ChatGptLogo(size: 20, color: logo),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    'Continue with ChatGPT',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: KText.family,
-                      color: KColor.onInk,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
-                    ),
+    // Pressable speaks as the button and keeps its tap action for
+    // TalkBack (disabled while loading or without a handler).
+    return Pressable(
+      onTap: enabled ? () { KHaptics.commit(); onTap!(); } : null,
+      borderRadius: KRadius.pill,
+      semanticLabel: 'Continue with ChatGPT',
+      child: AnimatedOpacity(
+        duration: KMotion.of(context, KMotion.quick),
+        opacity: enabled ? 1 : 0.5,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+          decoration: BoxDecoration(
+            gradient: KShade.convex(KColor.ink),
+            borderRadius: KRadius.pill,
+            boxShadow: KShadow.lifted,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              loading
+                  ? KSpinner(size: 18, color: KColor.onInk)
+                  : ChatGptLogo(size: 20, color: logo),
+              const SizedBox(width: 10),
+              // Wraps at large text sizes instead of cutting the label off.
+              Flexible(
+                child: Text(
+                  'Continue with ChatGPT',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: KText.family,
+                    color: KColor.onInk,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

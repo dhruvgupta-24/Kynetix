@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:image_picker/image_picker.dart';
@@ -64,11 +65,16 @@ class _ChatMessage {
 // • Kyno tail       — typing dots then the live streaming bubble share ONE
 //   entrance; token updates only rebuild the markdown, never the entrance.
 //   When the stream commits, the final message is pre-marked as entered.
-// • Thinking        — KOrbitLoader + a KLoadingLabel line in the Kyno tail.
+// • Thinking        — the tail's typing dots and one truthful line, nothing
+//   else (no face change, no header line, no antenna pulse).
 // • Plan status     — "Using ChatGPT plan" chip, or a calm fallback notice,
 //   swapped above the composer with AnimatedSwitcher + AnimatedSize.
-// • Send            — squash on press, pop + KHaptics.commit() on a real send.
-// • Empty state     — one orchestrated stagger (orb, title, chips).
+// • Send            — the 0.96 press and one KHaptics.commit() on a real send.
+// • Empty state     — one orchestrated stagger (orb, title, chips); the first
+//   message cross-fades it into the thread.
+// • Reading         — scrolled up while a reply arrives: the thread holds
+//   still and "Jump to latest" appears above the composer. A finished
+//   reply's food card and options row reveal once; the scroll to it eases.
 
 class AiCoachScreen extends StatefulWidget {
   final String  dateKey;    // YYYY-MM-DD
@@ -82,6 +88,15 @@ class AiCoachScreen extends StatefulWidget {
   /// is always the current day.
   final bool embedded;
 
+  /// Test seam: a thread to open with when this one is empty
+  /// (`fromUser` true for the person, false for Kyno).
+  @visibleForTesting
+  final List<({bool fromUser, String text})> debugThread;
+
+  /// Test seam: photos already attached to the composer.
+  @visibleForTesting
+  final List<Uint8List> debugPhotos;
+
   const AiCoachScreen({
     super.key,
     required this.dateKey,
@@ -90,6 +105,8 @@ class AiCoachScreen extends StatefulWidget {
     this.targetCaloriesOverride,
     this.weightContext,
     this.embedded = false,
+    this.debugThread = const [],
+    this.debugPhotos = const [],
   });
 
   /// The Kyno tab.
@@ -104,8 +121,19 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     with WidgetsBindingObserver {
   final _controller    = TextEditingController();
   final _scrollCtrl    = ScrollController();
+  // The empty state has its own, so it can cross-fade with the thread.
+  final _emptyScrollCtrl = ScrollController();
   final _imagePicker   = ImagePicker();
   final _inputFocusNode = FocusNode();
+
+  // Composer focus and "has a draft" drive only the composer border and
+  // Kyno's listening face, so they rebuild just those, not the screen.
+  final ValueNotifier<bool> _composerFocused = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _hasDraft = ValueNotifier<bool>(false);
+  late final Listenable _moodInputs = Listenable.merge([_composerFocused, _hasDraft]);
+
+  /// "Jump to latest": content arrived while the reader was scrolled up.
+  final ValueNotifier<bool> _showJump = ValueNotifier<bool>(false);
 
   // Per account, so a second account on the phone never sees the first one's
   // chat. Static so the chat survives tab switches and navigation.
@@ -123,10 +151,12 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   bool        _isStreaming  = false;
   final ValueNotifier<String> _streamingTextNotifier = ValueNotifier<String>('');
   final List<Uint8List> _pendingImages = [];
-  bool        _isInputFocused = false;
 
   // Messages whose entrance already played (or that pre-date this screen).
   final Set<_ChatMessage> _entered = Set<_ChatMessage>.identity();
+  // Replies that just finished streaming: their food card and options row
+  // reveal once instead of popping in.
+  final Set<_ChatMessage> _revealExtras = Set<_ChatMessage>.identity();
   // One entrance per Kyno reply "tail" (typing → streaming).
   int _tailSeq = 0;
   final Set<int> _enteredTails = {};
@@ -149,16 +179,19 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   @override
   void initState() {
     super.initState();
+    if (_messages.isEmpty && widget.debugThread.isNotEmpty) {
+      _messages.addAll([
+        for (final m in widget.debugThread)
+          _ChatMessage(role: m.fromUser ? _Role.user : _Role.assistant, text: m.text),
+      ]);
+    }
+    _pendingImages.addAll(widget.debugPhotos);
     _entered.addAll(_messages);
     WidgetsBinding.instance.addObserver(this);
     _planNotice = AiCoachService.instance.planFallbackReason.value;
     AiCoachService.instance.planFallbackReason.addListener(_onPlanReason);
     _loadPlanStatus();
-    _inputFocusNode.addListener(() {
-      setState(() {
-        _isInputFocused = _inputFocusNode.hasFocus;
-      });
-    });
+    _inputFocusNode.addListener(() => _composerFocused.value = _inputFocusNode.hasFocus);
     _controller.addListener(_onTyping);
     AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_invalidateBrief);
@@ -167,14 +200,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     });
   }
 
-  bool _hadText = false;
-  void _onTyping() {
-    final has = _controller.text.trim().isNotEmpty;
-    if (has != _hadText) {
-      _hadText = has;
-      setState(() {});
-    }
-  }
+  void _onTyping() => _hasDraft.value = _controller.text.trim().isNotEmpty;
 
   void _invalidateBrief() {
     if (!mounted) return;
@@ -210,11 +236,13 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     }
   }
 
+  // While Kyno waits on the model, the tail's dots and one line are the only
+  // signal: the face and the header line stay as they were.
   KynoMood get _mood {
     if (_isStreaming) return KynoMood.talking;
-    if (_loading) return KynoMood.thinking;
-    if (_isInputFocused && _hadText) return KynoMood.listening;
-    if (_greeting && _messages.isEmpty) return KynoMood.celebrate;
+    if (_composerFocused.value && _hasDraft.value) return KynoMood.listening;
+    // Hello is a short wave; celebrate is kept for records.
+    if (_greeting && _messages.isEmpty) return KynoMood.wave;
     return KynoMood.idle;
   }
 
@@ -284,20 +312,57 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _scrollCtrl.dispose();
+    _emptyScrollCtrl.dispose();
     _inputFocusNode.dispose();
     _streamingTextNotifier.dispose();
+    _composerFocused.dispose();
+    _hasDraft.dispose();
+    _showJump.dispose();
     super.dispose();
   }
 
+  /// Re-tapping the Kyno tab goes to the latest message first; once there,
+  /// another tap goes to the start of the chat.
   void _onTabReselected() {
-    if (AppShell.tabReselected.value == 2 && mounted) {
-      AppShell.scrollControllerToTop(context, _scrollCtrl);
+    if (AppShell.tabReselected.value != 2 || !mounted) return;
+    if (_messages.isEmpty && !_isStreaming) {
+      AppShell.scrollControllerToTop(context, _emptyScrollCtrl);
+      return;
+    }
+    final c = _scrollCtrl;
+    if (!c.hasClients || c.positions.length != 1) return;
+    final atLatest = c.position.maxScrollExtent - c.offset < 48;
+    if (atLatest) {
+      AppShell.scrollControllerToTop(context, c);
+    } else {
+      KHaptics.select();
+      _jumpToLatest();
+    }
+  }
+
+  /// The reader asked for the newest message: ease down and follow again.
+  void _jumpToLatest() {
+    _showJump.value = false;
+    _scrollToBottom();
+  }
+
+  /// New content at the end of the thread (a token, a finished reply). A
+  /// reader at the end is carried along; one who scrolled up keeps their
+  /// place and gets "Jump to latest" instead. [ease]: one eased scroll (a
+  /// reply landed) rather than holding the end with jumps (tokens).
+  void _onContent({bool ease = false}) {
+    if (_pinned && !_userDragging) {
+      _scrollToBottom(follow: !ease);
+    } else {
+      _showJump.value = true;
     }
   }
 
   /// Coalesces scroll requests: streaming calls this once per token, so a
   /// frame runs at most one scroll, after layout (when the new extent is known).
+  /// An eased request wins over jumps queued in the same frame.
   bool _scrollQueued = false;
+  bool _queuedEase = false;
 
   /// True while the reader is at the end of the thread. A drag away from the
   /// end clears it (Kyno stops pulling them down mid-read); coming back to
@@ -311,15 +376,21 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   /// when pinned: the growth itself is the motion. Otherwise one eased
   /// scroll to the end (a new message).
   void _scrollToBottom({bool follow = false}) {
+    if (!follow) _queuedEase = true;
     if (_scrollQueued) return;
     _scrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollQueued = false;
-      if (!mounted || !_scrollCtrl.hasClients) return;
+      final ease = _queuedEase;
+      _queuedEase = false;
+      if (!mounted || !_scrollCtrl.hasClients || _scrollCtrl.positions.length != 1) return;
       final pos = _scrollCtrl.position;
       final target = pos.maxScrollExtent;
-      if ((target - pos.pixels).abs() < 0.5) return;
-      if (follow) {
+      if ((target - pos.pixels).abs() < 0.5) {
+        if (ease) _pinned = true;
+        return;
+      }
+      if (!ease) {
         // An eased scroll in flight lands first, then catches up (below).
         if (!_pinned || _easing || _userDragging) return;
         _scrollCtrl.jumpTo(target);
@@ -332,7 +403,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         return;
       }
       _easing = true;
-      _scrollCtrl.animateTo(target, duration: d, curve: Curves.easeOutCubic).whenComplete(() {
+      _scrollCtrl.animateTo(target, duration: d, curve: KMotion.easeOut).whenComplete(() {
         _easing = false;
         if (mounted) _scrollToBottom(follow: true);
       });
@@ -348,10 +419,19 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       _pinned = false;
     } else if (n is ScrollEndNotification && _userDragging) {
       _userDragging = false;
-      final m = n.metrics;
-      _pinned = m.maxScrollExtent - m.pixels < 48;
+      _settleAt(n.metrics);
+    } else if (n is UserScrollNotification && n.direction == ScrollDirection.idle) {
+      // A fling settled after the finger lifted.
+      _settleAt(n.metrics);
     }
     return false;
+  }
+
+  /// The reader stopped scrolling here: back at the end means back with
+  /// the thread (following again, no "Jump to latest").
+  void _settleAt(ScrollMetrics m) {
+    _pinned = m.maxScrollExtent - m.pixels < 48;
+    if (_pinned) _showJump.value = false;
   }
 
   /// The coach backend accepts at most this many photos per message.
@@ -483,6 +563,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       _greeting = false;
     });
     _controller.clear();
+    // Sending brings the reader back to the end of the thread.
+    _showJump.value = false;
     _scrollToBottom();
 
     // Fresh brief for every question: it reads the log as it is right now.
@@ -537,7 +619,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           firstChunk   = false;
         }
         _streamingTextNotifier.value += token;
-        _scrollToBottom(follow: true);
+        _onContent();
       }
 
       // Stream completed — commit to history
@@ -553,13 +635,15 @@ class _AiCoachScreenState extends State<AiCoachScreen>
             fuel: wantsFood && plan != null && !plan.isEmpty ? plan : null,
           );
           // The live bubble already entered; the committed copy must not
-          // replay the entrance.
+          // replay the entrance. Its food card and options row are new, so
+          // they reveal once.
           _entered.add(committed);
+          _revealExtras.add(committed);
           _messages.add(committed);
         }
         _streamingTextNotifier.value = '';
       });
-      _scrollToBottom(follow: true);
+      _onContent(ease: true);
 
     } catch (e) {
       if (!mounted) return;
@@ -576,7 +660,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           _messages.add(local);
           _streamingTextNotifier.value = '';
         });
-        _scrollToBottom();
+        _onContent(ease: true);
         return;
       }
       // Keep the question (and photos) so the user can retry without retyping.
@@ -597,7 +681,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         ));
         _streamingTextNotifier.value = '';
       });
-      _scrollToBottom();
+      _onContent(ease: true);
     }
   }
 
@@ -645,9 +729,11 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
   void _newChat() {
     KHaptics.select();
+    _showJump.value = false;
     setState(() {
       _messages.clear();
       _entered.clear();
+      _revealExtras.clear();
       _greeting = true;
     });
     _greetTimer?.cancel();
@@ -666,13 +752,36 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     // On the tab: depend on TickerMode so coming back to Kyno rebuilds it
     // (the shell keeps the same widget instance), refreshing today's numbers.
     if (widget.embedded) TickerMode.valuesOf(context);
+    final empty = _messages.isEmpty && !_isStreaming;
     final body = Column(
       children: [
         if (widget.embedded) _buildTabHeader(),
         Expanded(
-          child: (_messages.isEmpty && !_isStreaming)
-              ? _buildEmptyState()
-              : _buildMessageList(),
+          child: Stack(
+            children: [
+              // The first message cross-fades the empty state into the
+              // thread (and New chat back); each has its own scroll view.
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: KMotion.of(context, KMotion.standard),
+                  switchInCurve: KMotion.easeOut,
+                  switchOutCurve: KMotion.accelerate,
+                  layoutBuilder: (current, previous) => Stack(
+                    fit: StackFit.expand,
+                    children: [...previous, ?current],
+                  ),
+                  child: empty
+                      ? KeyedSubtree(key: const ValueKey('kyno_empty'), child: _buildEmptyState())
+                      : KeyedSubtree(key: const ValueKey('kyno_thread'), child: _buildMessageList()),
+                ),
+              ),
+              PositionedDirectional(
+                end: KSpacing.lg,
+                bottom: KSpacing.sm,
+                child: _JumpToLatest(visible: _showJump, onTap: _jumpToLatest),
+              ),
+            ],
+          ),
         ),
         if (_pendingImages.isNotEmpty) _buildImagePreview(),
         _buildInputBar(),
@@ -695,7 +804,6 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
   String get _status {
     if (_isStreaming) return 'Answering…';
-    if (_loading) return 'Reading your logs…';
     if (!_isToday) return 'Looking at ${_prettyDate(_dateKey)}';
     return 'Your coach for food, training and recovery';
   }
@@ -712,7 +820,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.sm, KSpacing.sm, KSpacing.xs),
       child: Row(
         children: [
-          KynoAvatar(size: 46, mood: _mood),
+          ListenableBuilder(
+            listenable: _moodInputs,
+            builder: (context, _) => KynoAvatar(size: 46, mood: _mood),
+          ),
           const SizedBox(width: KSpacing.md),
           Expanded(
             child: Column(
@@ -822,7 +933,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       ),
       title: Row(
         children: [
-          KynoAvatar(size: 38, mood: _mood),
+          ListenableBuilder(
+            listenable: _moodInputs,
+            builder: (context, _) => KynoAvatar(size: 38, mood: _mood),
+          ),
           const SizedBox(width: KSpacing.md),
           Expanded(
             child: Column(
@@ -908,17 +1022,28 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   }
 
   Widget _emptyList(int i, KynoBrief? brief, String? first, String hello, List<KynoCoachingInsight> insights) {
+    // One entrance, capped: steps 45 ms apart, no more than five, each a
+    // 12 px rise over standard, so the cascade lands well inside half a second.
+    Widget reveal(Widget child, {double rise = 12}) => KReveal(
+          index: i++,
+          maxIndex: 5,
+          stagger: const Duration(milliseconds: 45),
+          rise: rise,
+          duration: KMotion.standard,
+          curve: KMotion.easeOut,
+          child: child,
+        );
+
     return ListView(
-      controller: _scrollCtrl,
+      controller: _emptyScrollCtrl,
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, KSpacing.xxl),
       children: [
         if (!widget.embedded) ...[
-          KReveal(index: i++, child: Center(child: KynoAvatar(size: 104, mood: _mood))),
+          reveal(Center(child: KynoAvatar(size: 104, mood: _mood))),
           const SizedBox(height: KSpacing.lg),
         ],
-        KReveal(
-          index: i++,
-          child: Semantics(
+        reveal(
+          Semantics(
             header: true,
             child: Text(
               first == null ? '$hello.' : '$hello, $first.',
@@ -927,9 +1052,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           ),
         ),
         const SizedBox(height: KSpacing.sm),
-        KReveal(
-          index: i++,
-          child: Text(
+        reveal(
+          Text(
             _isToday
                 ? "I've read your last two weeks: meals, lifts, steps and weight. Ask me anything, "
                     "or start with one of these."
@@ -939,17 +1063,16 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         ),
         if (brief != null) ...[
           const SizedBox(height: KSpacing.xl),
-          KReveal(index: i++, child: _TodayBand(brief: brief)),
+          reveal(_TodayBand(brief: brief)),
         ],
         if (_isToday) ...[
           const SizedBox(height: KSpacing.lg),
-          KReveal(index: i++, child: _buildFocusModes()),
+          reveal(_buildFocusModes()),
         ],
         if (insights.isNotEmpty) ...[
           const SizedBox(height: KSpacing.lg),
-          KReveal(
-            index: i++,
-            child: _CheckInCard(
+          reveal(
+            _CheckInCard(
               insight: insights.first,
               onAsk: () => _send('Tell me more about this: ${insights.first.title}'),
               onDismiss: () => setState(() {
@@ -959,9 +1082,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           ),
         ],
         const SizedBox(height: KSpacing.xl),
-        KReveal(
-          index: i++,
-          child: Semantics(
+        reveal(
+          Semantics(
             header: true,
             child: Text(
               'Try asking',
@@ -971,17 +1093,12 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         ),
         const SizedBox(height: KSpacing.xs),
         for (final s in _suggestions(brief))
-          KReveal(
-            index: i++,
-            rise: 8,
-            child: _QuickChip(label: s, onTap: () => _send(s)),
-          ),
+          reveal(_QuickChip(label: s, onTap: () => _send(s)), rise: 8),
         Container(height: 1, color: _hairline()),
         const SizedBox(height: KSpacing.xl),
         // Image upload hint: a quiet note, not a card.
-        KReveal(
-          index: i++,
-          child: Row(
+        reveal(
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
@@ -1046,6 +1163,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
               imagesBytes: msg.imagesBytes,
               onLog: _logSuggestion,
               prompt: msg.role == _Role.assistant ? _promptBefore(i) : null,
+              // True only on the first build after the reply finished.
+              revealExtras: _revealExtras.remove(msg),
             ),
           );
         },
@@ -1072,6 +1191,13 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         itemCount: _pendingImages.length,
         itemBuilder: (context, index) {
           final bytes = _pendingImages[index];
+          void remove() {
+            KHaptics.select();
+            setState(() {
+              _pendingImages.removeAt(index);
+            });
+          }
+
           return Padding(
             padding: const EdgeInsets.only(right: KSpacing.sm),
             child: Stack(
@@ -1094,35 +1220,40 @@ class _AiCoachScreenState extends State<AiCoachScreen>
                     ),
                   ),
                 ),
+                // The 48dp target sits inside the photo (taps outside a
+                // parent's bounds never land); only the disc is drawn
+                // hanging off the corner.
                 Positioned(
-                  top: -14,
-                  right: -14,
+                  top: 0,
+                  right: 0,
                   child: Semantics(
+                    container: true,
                     button: true,
                     label: 'Remove photo ${index + 1}',
+                    // excludeSemantics drops the detector's tap: re-expose it.
+                    onTap: remove,
                     excludeSemantics: true,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        KHaptics.select();
-                        setState(() {
-                          _pendingImages.removeAt(index);
-                        });
-                      },
+                      onTap: remove,
                       child: SizedBox.square(
                         dimension: 48,
-                        child: Center(
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: KShade.convex(KColor.ink),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: KColor.bg, width: 1.5),
-                            ),
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              Icons.close_rounded,
-                              color: KColor.onInk,
-                              size: 13,
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: Transform.translate(
+                            offset: const Offset(2, -2),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: KShade.convex(KColor.ink),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: KColor.bg, width: 1.5),
+                              ),
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close_rounded,
+                                color: KColor.onInk,
+                                size: 13,
+                              ),
                             ),
                           ),
                         ),
@@ -1189,18 +1320,23 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildPlanStrip(),
-          AnimatedContainer(
-            duration: KMotion.of(context, KMotion.quick),
-            curve: KMotion.emphasizedCurve,
-            decoration: BoxDecoration(
-              borderRadius: KRadius.xl,
-              border: Border.all(
-                color: _isInputFocused
-                    ? KColor.fg.withValues(alpha: KColor.isDark ? 0.32 : 0.38)
-                    : Colors.transparent,
-                width: 1.2,
+          // Focus only redraws the border, not the screen.
+          ValueListenableBuilder<bool>(
+            valueListenable: _composerFocused,
+            builder: (context, focused, glass) => AnimatedContainer(
+              duration: KMotion.of(context, KMotion.quick),
+              curve: KMotion.easeOut,
+              decoration: BoxDecoration(
+                borderRadius: KRadius.xl,
+                border: Border.all(
+                  color: focused
+                      ? KColor.fg.withValues(alpha: KColor.isDark ? 0.32 : 0.38)
+                      : Colors.transparent,
+                  width: 1.2,
+                ),
+                boxShadow: KShadow.card,
               ),
-              boxShadow: KShadow.card,
+              child: glass,
             ),
             child: KGlass(
               borderRadius: KRadius.xl,
@@ -1282,9 +1418,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
 const _kDisclaimer = 'Kyno can be wrong. Not medical advice.';
 
-// ─── _Entrance — rise + fade a row in, decided once at mount ─────────────────
-// A short 8 px rise and fade (220 ms, ease-out): quick enough to feel like
-// the message just landed. Reduced motion: it is simply there.
+// ─── _Entrance: a row arrives from its speaker, decided once at mount ────────
+// The person's bubble slides 12 px in from its own side with a 6 px rise and
+// a hair of scale (quick); Kyno's reply rises 6 px (standard). Both ease out.
+// Reduced motion: it is simply there.
 
 class _Entrance extends StatefulWidget {
   final Widget child;
@@ -1309,11 +1446,65 @@ class _EntranceState extends State<_Entrance> {
   @override
   Widget build(BuildContext context) {
     if (!_animate) return widget.child;
+    if (widget.fromUser) {
+      // The bubble sits on the trailing side, so it comes in from there.
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      return KReveal(
+        slideX: rtl ? -12 : 12,
+        rise: 6,
+        fromScale: 0.98,
+        duration: KMotion.quick,
+        curve: KMotion.easeOut,
+        child: widget.child,
+      );
+    }
     return KReveal(
-      rise: 8,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
+      rise: 6,
+      duration: KMotion.standard,
+      curve: KMotion.easeOut,
       child: widget.child,
+    );
+  }
+}
+
+// ─── Jump to latest ───────────────────────────────────────────────────────────
+// A 48dp ink button above the composer, shown when Kyno's reply keeps coming
+// while the reader is scrolled up. It fades in with an 8 px rise (quick),
+// leaves at once, and a tap eases the thread to its newest line.
+
+class _JumpToLatest extends StatelessWidget {
+  const _JumpToLatest({required this.visible, required this.onTap});
+  final ValueListenable<bool> visible;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: visible,
+      builder: (context, show, _) {
+        if (!show) return const SizedBox.shrink();
+        return KReveal(
+          rise: 8,
+          duration: KMotion.quick,
+          curve: KMotion.easeOut,
+          child: Pressable(
+            onTap: onTap,
+            haptic: true,
+            borderRadius: KRadius.pill,
+            semanticLabel: 'Jump to latest',
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: KShade.convex(KColor.ink),
+                boxShadow: KShadow.float,
+              ),
+              child: Icon(Icons.arrow_downward_rounded, size: 20, color: KColor.onInk),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1510,10 +1701,14 @@ class _ReasonRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       inMutuallyExclusiveGroup: true,
       checked: selected,
       button: true,
+      enabled: onTap != null,
       label: label,
+      // excludeSemantics drops the InkWell's tap: the node carries it.
+      onTap: onTap,
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
@@ -1614,12 +1809,17 @@ class _ChatBubble extends StatelessWidget {
   /// The user's question this reply answers, sent along with a report.
   final String? prompt;
 
+  /// The reply just finished streaming: its food card and options row
+  /// reveal once (6 px rise) instead of popping in. Read at mount only.
+  final bool revealExtras;
+
   const _ChatBubble({
     this.message,
     required this.role,
     this.imagesBytes,
     this.onLog,
     this.prompt,
+    this.revealExtras = false,
   });
 
   @override
@@ -1693,24 +1893,37 @@ class _ChatBubble extends StatelessWidget {
             onLongPress: () => _showReplyActions(context, text: text, prompt: prompt),
             child: _MarkdownText(text),
           ),
-          if (message?.fuel != null && onLog != null)
-            _FuelPlanCard(plan: message!.fuel!, onLog: onLog!),
-          // The same actions, findable without knowing about long-press.
-          if (text.isNotEmpty)
-            Transform.translate(
-              // Line the dots up with the text, not the 48 dp target's edge.
-              offset: const Offset(-15, 0),
-              child: IconButton(
-                tooltip: 'Reply options',
-                visualDensity: VisualDensity.compact,
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: EdgeInsets.zero,
-                ),
-                onPressed: () => _showReplyActions(context, text: text, prompt: prompt),
-                icon: Icon(Icons.more_horiz_rounded, size: 18, color: KColor.textMuted),
-              ),
+          // Always wrapped (enabled or not) so the tree keeps its shape and a
+          // rebuild never cuts the reveal short.
+          KReveal(
+            enabled: revealExtras,
+            rise: 6,
+            duration: KMotion.standard,
+            curve: KMotion.easeOut,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (message?.fuel != null && onLog != null)
+                  _FuelPlanCard(plan: message!.fuel!, onLog: onLog!),
+                // The same actions, findable without knowing about long-press.
+                if (text.isNotEmpty)
+                  Transform.translate(
+                    // Line the dots up with the text, not the 48 dp target's edge.
+                    offset: const Offset(-15, 0),
+                    child: IconButton(
+                      tooltip: 'Reply options',
+                      visualDensity: VisualDensity.compact,
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () => _showReplyActions(context, text: text, prompt: prompt),
+                      icon: Icon(Icons.more_horiz_rounded, size: 18, color: KColor.textMuted),
+                    ),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -1731,12 +1944,16 @@ class _KynoTail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // One truthful line while waiting: what Kyno is actually doing.
+    final waiting = lookingAtPhoto ? 'Looking at your photo…' : 'Reading your logs…';
     return Padding(
-      padding: const EdgeInsets.only(right: KSpacing.xs, top: 8, bottom: KSpacing.xl),
+      // The bottom holds room for the options row the finished reply gets
+      // (4 + 48 dp), so the gap below doesn't jump when the reply lands.
+      padding: const EdgeInsets.only(right: KSpacing.xs, top: 8, bottom: KSpacing.xs + 48),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          KynoByline(thinking: !streaming),
+          const KynoByline(),
           const SizedBox(height: KSpacing.sm),
           GestureDetector(
               // Long-press copies the message text to clipboard
@@ -1765,7 +1982,7 @@ class _KynoTail extends StatelessWidget {
                             key: const ValueKey('typing'),
                             padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Semantics(
-                              label: 'Kyno is thinking',
+                              label: waiting,
                               liveRegion: true,
                               excludeSemantics: true,
                               child: Row(
@@ -1775,14 +1992,9 @@ class _KynoTail extends StatelessWidget {
                                   KTypingDots(color: KColor.textSecondary),
                                   const SizedBox(width: KSpacing.md),
                                   Flexible(
-                                    child: RepaintBoundary(
-                                      child: KLoadingLabel(
-                                        messages: lookingAtPhoto
-                                            ? const ['Looking at your photo…', 'Crunching your macros…', 'Checking your targets…']
-                                            : const ['Reading your meals…', 'Checking your targets…', 'Crunching your macros…'],
-                                        textAlign: TextAlign.start,
-                                        style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15),
-                                      ),
+                                    child: Text(
+                                      waiting,
+                                      style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15),
                                     ),
                                   ),
                                 ],
@@ -1803,8 +2015,22 @@ class _KynoTail extends StatelessWidget {
 // Geist throughout, comfortable list rhythm, quiet monochrome bullets, inline
 // code on a neutral fg-tinted pill with tabular figures. Every colour is read
 // from the active palette, so it reads on Carbon and on Paper alike.
+//
+// The sheet is built once per theme and shared: every bubble gets the same
+// instance, so a rebuild never builds or deep-compares ~50 styles per reply.
 
-MarkdownStyleSheet get _kMarkdownSheet => () {
+MarkdownStyleSheet? _markdownSheetCache;
+Object? _markdownSheetKey;
+
+MarkdownStyleSheet _markdownSheet() {
+  final key = (KColor.isDark, KColor.textPrimary, KColor.card, KColor.fg);
+  final cached = _markdownSheetCache;
+  if (cached != null && key == _markdownSheetKey) return cached;
+  _markdownSheetKey = key;
+  return _markdownSheetCache = _buildMarkdownSheet();
+}
+
+MarkdownStyleSheet _buildMarkdownSheet() {
   final p = KText.body.copyWith(fontSize: 15, height: 1.58);
   final codeFill = Color.alphaBlend(
     KColor.fg.withValues(alpha: KColor.isDark ? 0.09 : 0.06),
@@ -1863,7 +2089,7 @@ MarkdownStyleSheet get _kMarkdownSheet => () {
       border: Border(top: BorderSide(color: _hairline())),
     ),
   );
-}();
+}
 
 Widget _noImage(Uri uri, String? title, String? alt) => const SizedBox.shrink();
 
@@ -1875,7 +2101,7 @@ class _MarkdownText extends StatelessWidget {
   Widget build(BuildContext context) {
     return MarkdownBody(
       data: noEmDash(text),
-      styleSheet: _kMarkdownSheet,
+      styleSheet: _markdownSheet(),
       // Never fetch images from model output: a planted instruction (e.g. in
       // a crowd-sourced product name) could put the user's data in an image
       // URL and leak it with zero taps. Links stay inert too (no onTapLink).
@@ -1970,7 +2196,7 @@ class _IconBtn extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       borderRadius: KRadius.pill,
-      scale: 0.90,
+      scale: 0.96,
       semanticLabel: semanticLabel,
       child: Container(
         width: 48, height: 48,
@@ -1985,9 +2211,10 @@ class _IconBtn extends StatelessWidget {
 }
 
 // ─── Send button ──────────────────────────────────────────────────────────────
-// Squash on press (Pressable), then a pop + one commit haptic on a real send.
+// The app-wide press (0.96 squash, spring release) and one commit haptic on a
+// real send. No pop: sending is routine, not a celebration.
 
-class _SendBtn extends StatefulWidget {
+class _SendBtn extends StatelessWidget {
   final bool         loading;
   final ValueListenable<TextEditingValue> text;
   final bool         hasImages;
@@ -2001,97 +2228,65 @@ class _SendBtn extends StatefulWidget {
     required this.onTap,
   });
 
-  @override
-  State<_SendBtn> createState() => _SendBtnState();
-}
-
-class _SendBtnState extends State<_SendBtn> with SingleTickerProviderStateMixin {
-  late final AnimationController _pop =
-      AnimationController(vsync: this, duration: KMotion.standard);
-  late final Animation<double> _scale = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(begin: 1.0, end: 1.16).chain(CurveTween(curve: KMotion.decelerate)),
-      weight: 35,
-    ),
-    TweenSequenceItem(
-      tween: Tween(begin: 1.16, end: 1.0).chain(CurveTween(curve: KMotion.spring)),
-      weight: 65,
-    ),
-  ]).animate(_pop);
-
-  @override
-  void dispose() {
-    _pop.dispose();
-    super.dispose();
-  }
-
   void _handleTap() {
-    if (widget.canSend()) {
-      KHaptics.commit();
-      final d = KMotion.of(context, KMotion.standard);
-      if (d != Duration.zero) {
-        _pop
-          ..duration = d
-          ..forward(from: 0);
-      }
-    }
-    widget.onTap();
+    if (canSend()) KHaptics.commit();
+    onTap();
   }
 
   @override
   Widget build(BuildContext context) {
     return Pressable(
-      onTap: widget.loading ? null : _handleTap,
+      onTap: loading ? null : _handleTap,
       borderRadius: KRadius.pill,
-      scale: 0.86,
-      semanticLabel: widget.loading ? 'Kyno is replying' : 'Send message',
-      child: ScaleTransition(
-        scale: _scale,
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: widget.text,
-          builder: (context, value, _) {
-            final ready = !widget.loading &&
-                (value.text.trim().isNotEmpty || widget.hasImages);
-            // Disabled to enabled as one morph: fill, arrow colour and a
-            // small settle of the arrow move on the same eased value.
-            // Keystrokes that keep the same state don't restart it.
-            final idleArrow = KColor.textMuted.withValues(alpha: widget.loading ? 0.5 : 1);
-            return TweenAnimationBuilder<double>(
-              tween: Tween(end: ready ? 1.0 : 0.0),
-              duration: KMotion.of(context, const Duration(milliseconds: 220)),
-              curve: Curves.easeOutCubic,
-              builder: (context, t, _) => DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  // Convex and lifted only as it turns ready; idle stays flat.
-                  gradient: KShade.convex(Color.lerp(KColor.cardHigh, KColor.ink, t)!, strength: t),
-                  boxShadow: BoxShadow.lerpList(const [], KShadow.lifted, t),
-                ),
-                child: SizedBox.square(
-                  dimension: 48,
-                  child: Center(
-                    child: Transform.scale(
-                      scale: 0.88 + 0.12 * t,
-                      child: Icon(
-                        Icons.arrow_upward_rounded,
-                        color: Color.lerp(idleArrow, KColor.onInk, t),
-                        size: 20,
-                      ),
+      scale: 0.96,
+      semanticLabel: loading ? 'Kyno is replying' : 'Send message',
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: text,
+        builder: (context, value, _) {
+          final ready = !loading &&
+              (value.text.trim().isNotEmpty || hasImages);
+          // Disabled to enabled as one morph: fill, arrow colour and a
+          // small settle of the arrow move on the same eased value.
+          // Keystrokes that keep the same state don't restart it.
+          final idleArrow = KColor.textMuted.withValues(alpha: loading ? 0.5 : 1);
+          return TweenAnimationBuilder<double>(
+            tween: Tween(end: ready ? 1.0 : 0.0),
+            duration: KMotion.of(context, KMotion.quick),
+            curve: KMotion.easeOut,
+            builder: (context, t, _) => DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                // Convex and lifted only as it turns ready; idle stays flat.
+                gradient: KShade.convex(Color.lerp(KColor.cardHigh, KColor.ink, t)!, strength: t),
+                boxShadow: BoxShadow.lerpList(const [], KShadow.lifted, t),
+              ),
+              child: SizedBox.square(
+                dimension: 48,
+                child: Center(
+                  child: Transform.scale(
+                    scale: 0.88 + 0.12 * t,
+                    child: Icon(
+                      Icons.arrow_upward_rounded,
+                      color: Color.lerp(idleArrow, KColor.onInk, t),
+                      size: 20,
                     ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
 }
 
-// ─── Streaming markdown: MarkdownText + blinking cursor ───────────────────────
-// The markdown only rebuilds when the text changes or the cursor flips (not
-// every animation frame). Blink is gated; a static cursor shows otherwise.
+// ─── Streaming markdown ───────────────────────────────────────────────────────
+// The reply as it streams. Blocks that can no longer change are parsed once
+// and their widgets reused as-is; only the block still being written is
+// parsed again per token. Laid out exactly like one MarkdownBody (the same
+// gap between top-level blocks), so nothing moves when the finished reply
+// replaces it. No cursor: the growing text and "Answering…" show progress.
 
 class _StreamingMarkdown extends StatefulWidget {
   final String text;
@@ -2101,36 +2296,102 @@ class _StreamingMarkdown extends StatefulWidget {
   State<_StreamingMarkdown> createState() => _StreamingMarkdownState();
 }
 
-class _StreamingMarkdownState extends State<_StreamingMarkdown>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _cursorCtrl = AnimationController(
-    vsync: this, duration: KMotion.emphasized,
-  )..addListener(_onTick);
-  bool _showBar = true;
+class _StreamingMarkdownState extends State<_StreamingMarkdown> {
+  /// Finished blocks, built once.
+  final List<Widget> _done = [];
 
-  void _onTick() {
-    final next = _cursorCtrl.value > 0.5;
-    if (next != _showBar) setState(() => _showBar = next);
+  /// Where the finished blocks end in the text.
+  int _doneEnd = 0;
+  String _seen = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _advance(widget.text);
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allowed = KMotion.ambientAllowed(context);
-    if (allowed && !_cursorCtrl.isAnimating) _cursorCtrl.repeat(reverse: true);
-    if (!allowed && _cursorCtrl.isAnimating) {
-      _cursorCtrl.stop();
-      _showBar = true;
+  void didUpdateWidget(covariant _StreamingMarkdown old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) _advance(widget.text);
+  }
+
+  void _advance(String text) {
+    if (!text.startsWith(_seen)) {
+      // Not a continuation (a new reply): start over.
+      _done.clear();
+      _doneEnd = 0;
     }
+    _seen = text;
+    final split = splitFinishedMarkdown(text, from: _doneEnd);
+    for (final block in split.blocks) {
+      _done.add(_MarkdownText(block));
+    }
+    _doneEnd = split.end;
   }
-
-  @override
-  void dispose() { _cursorCtrl.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
-    return _MarkdownText(widget.text + (_showBar ? ' ▍' : '  '));
+    final tail = widget.text.substring(_doneEnd);
+    final gap = _markdownSheet().blockSpacing ?? 8;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < _done.length; i++) ...[
+          if (i > 0) SizedBox(height: gap),
+          _done[i],
+        ],
+        if (tail.trim().isNotEmpty) ...[
+          if (_done.isNotEmpty) SizedBox(height: gap),
+          _MarkdownText(tail),
+        ],
+      ],
+    );
   }
+}
+
+final RegExp _mdFence = RegExp(r'^\s{0,3}(```|~~~)');
+final RegExp _mdListItem = RegExp(r'^\s{0,3}([-*+]|\d{1,9}[.)])(\s|$)');
+
+/// Splits streamed markdown into blocks that can no longer change, and
+/// where the block still being written starts ([end]). A block is finished
+/// once a blank line follows it outside a code fence and the next block has
+/// begun. A list stays whole while the next block could still be one of its
+/// items. Scanning starts at [from], the [end] of an earlier call (or 0);
+/// a line counts only once its newline has arrived.
+@visibleForTesting
+({List<String> blocks, int end}) splitFinishedMarkdown(String text, {int from = 0}) {
+  final blocks = <String>[];
+  var blockStart = from;
+  var blockEnd = -1; // set when a blank line closes the current block
+  var hasContent = false;
+  var inFence = false;
+  var lineStart = from;
+  while (true) {
+    final nl = text.indexOf('\n', lineStart);
+    if (nl == -1) break;
+    final line = text.substring(lineStart, nl);
+    if (_mdFence.hasMatch(line)) inFence = !inFence;
+    final blank = line.trim().isEmpty;
+    if (blank && !inFence) {
+      if (hasContent && blockEnd == -1) blockEnd = lineStart;
+    } else {
+      if (blockEnd != -1) {
+        // The next block begins here.
+        final prev = text.substring(blockStart, blockEnd).trimRight();
+        final joinsList = _mdListItem.hasMatch(line) || line.startsWith(' ') || line.startsWith('\t');
+        if (!(joinsList && prev.split('\n').any(_mdListItem.hasMatch))) {
+          blocks.add(prev);
+          blockStart = lineStart;
+        }
+        blockEnd = -1;
+      }
+      hasContent = true;
+    }
+    lineStart = nl + 1;
+  }
+  return (blocks: blocks, end: blockStart);
 }
 
 // ─── ChatGPT plan status ──────────────────────────────────────────────────────
@@ -2456,15 +2717,9 @@ class _FuelPlanCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: KSpacing.sm),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                decoration: BoxDecoration(
-                  gradient: KShade.convex(KColor.ink),
-                  borderRadius: KRadius.pill,
-                  boxShadow: KShadow.lifted,
-                ),
-                child: Text('Log', style: KText.caption.copyWith(color: KColor.onInk, fontWeight: FontWeight.w700)),
-              ),
+              // The whole row logs it; a quiet add mark says so, instead of
+              // a stack of raised pills.
+              KIcon(Icons.add_rounded, size: KIcons.md, color: KColor.textSecondary),
             ],
           ),
         ),

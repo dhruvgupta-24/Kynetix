@@ -30,16 +30,19 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     final confirm = _confirmCtrl.text;
 
     if (password.isEmpty || confirm.isEmpty) {
+      KHaptics.reject();
       setState(() => _errorMessage = 'Fill in both fields to continue.');
       return;
     }
 
     if (password != confirm) {
+      KHaptics.reject();
       setState(() => _errorMessage = "Those passwords don't match. Try again.");
       return;
     }
 
     if (password.length < 8) {
+      KHaptics.reject();
       setState(() => _errorMessage = 'Use at least 8 characters.');
       return;
     }
@@ -55,18 +58,21 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       );
       
       if (mounted) {
+        KHaptics.success();
         setState(() {
           _isSuccess = true;
         });
       }
     } on AuthException catch (e) {
       if (mounted) {
+        KHaptics.reject();
         setState(() {
           _errorMessage = _friendly(e);
         });
       }
     } catch (e) {
       if (mounted) {
+        KHaptics.reject();
         setState(() {
           _errorMessage = "Couldn't reach the server. Check your connection and try again.";
         });

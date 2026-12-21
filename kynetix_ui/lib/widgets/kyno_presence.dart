@@ -63,25 +63,26 @@ class _KynoBreathingMarkState extends State<KynoBreathingMark>
 
 /// The small "Kyno" byline that heads each of Kyno's answers. Kyno writes on
 /// the page rather than in a bubble, so the byline is what marks the speaker.
+/// It stays still: while Kyno thinks, the typing dots are the signal.
 class KynoByline extends StatelessWidget {
-  const KynoByline({super.key, this.thinking = false});
-  final bool thinking;
+  const KynoByline({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        KynoAvatar(
+        const KynoAvatar(
           size: 24,
           showBody: false,
-          ambient: thinking,
-          mood: thinking ? KynoMood.thinking : KynoMood.idle,
+          ambient: false,
         ),
         const SizedBox(width: KSpacing.sm),
+        // Secondary ink: the byline marks the speaker, it isn't data, so
+        // it doesn't spend the accent on every reply.
         Text(
           'Kyno',
           style: KText.caption.copyWith(
-            color: KColor.kyno,
+            color: KColor.textSecondary,
             fontWeight: FontWeight.w700,
           ),
         ),

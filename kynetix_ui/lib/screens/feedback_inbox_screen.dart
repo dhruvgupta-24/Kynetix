@@ -376,8 +376,10 @@ class _InboxPhotosState extends State<_InboxPhotos> {
             else
               for (final (i, url) in urls.indexed)
                 Semantics(
+                  container: true,
                   button: true,
                   label: 'Open photo ${i + 1}',
+                  onTap: () => _open(url),
                   excludeSemantics: true,
                   child: GestureDetector(
                     onTap: () => _open(url),

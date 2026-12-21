@@ -98,7 +98,7 @@ class UpdateSheet extends StatelessWidget {
                               child: Container(
                                 width: 5,
                                 height: 5,
-                                decoration: BoxDecoration(shape: BoxShape.circle, color: KColor.ember),
+                                decoration: BoxDecoration(shape: BoxShape.circle, color: KColor.textMuted),
                               ),
                             ),
                             Expanded(child: Text(n, style: body)),

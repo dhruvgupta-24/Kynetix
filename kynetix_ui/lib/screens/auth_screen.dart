@@ -341,23 +341,35 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Full-bleed scene: the lifter for sign-in, the rack for sign-up. The
-    // photo cross-fades when the mode flips; the form sits where the scrim
+    // Full-bleed scene: one photo for both modes, so flipping Sign in and
+    // Sign up changes the form, not the room. The form sits where the scrim
     // has settled into the page background.
     final size = MediaQuery.sizeOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final heroH = (size.height * 0.5).clamp(300.0, 520.0);
+    // One entrance on first mount, capped: only real sections take a step
+    // (never the spacers), 45 ms apart, a 12 px rise over standard.
+    var step = 0;
+    Widget reveal(Widget child) => KReveal(
+          index: step++,
+          maxIndex: 5,
+          stagger: const Duration(milliseconds: 45),
+          rise: 12,
+          duration: KMotion.standard,
+          curve: KMotion.easeOut,
+          child: child,
+        );
     final sections = <Widget>[
-      _Hero(height: (heroH * 0.62).clamp(196.0, 320.0)),
+      reveal(_Hero(height: (heroH * 0.62).clamp(196.0, 320.0))),
       const SizedBox(height: KSpacing.xl),
-      _Headline(isSignup: _isSignup),
+      reveal(_Headline(isSignup: _isSignup)),
       const SizedBox(height: KSpacing.xl),
       // The form sits on the page itself (no glass card): the photo, the
       // wordmark and the type do the work.
-      _buildForm(context),
+      reveal(_buildForm(context)),
       const SizedBox(height: KSpacing.xxl),
-      _buildAlternatives(context),
-      _LegalLine(onOpenPolicy: _openPrivacyPolicy),
+      reveal(_buildAlternatives(context)),
+      reveal(_LegalLine(onOpenPolicy: _openPrivacyPolicy)),
     ];
 
     return KPage(
@@ -370,9 +382,9 @@ class _AuthScreenState extends State<AuthScreen> {
             left: 0,
             right: 0,
             height: heroH + topInset,
-            child: KSceneBackdrop(
-              asset: _isSignup ? KScene.rack : KScene.lifter,
-              alignment: _isSignup ? const Alignment(0, -0.1) : const Alignment(0.3, -0.35),
+            child: const KSceneBackdrop(
+              asset: KScene.lifter,
+              alignment: Alignment(0.3, -0.35),
             ),
           ),
           SafeArea(
@@ -386,8 +398,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   child: AutofillGroup(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      // One orchestrated entrance on first mount; plays once.
-                      children: kStagger(sections, stagger: const Duration(milliseconds: 45)),
+                      children: sections,
                     ),
                   ),
                 ),

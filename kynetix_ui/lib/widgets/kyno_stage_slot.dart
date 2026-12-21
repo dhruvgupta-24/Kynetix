@@ -8,9 +8,9 @@ import 'exercise_media_widget.dart';
 ///
 /// Houses the GymVisual demonstration GIF and the precomputed
 /// Kyno Progression Recommendation in the exact same slot.
-/// Switches smoothly via [AnimatedSwitcher] (KMotion.emphasized, collapses to
-/// zero under reduced motion) after exactly 2 animation loops, with zero
-/// loading delay. A `[Demo]` button allows replaying the demonstration anytime.
+/// Switches via [AnimatedSwitcher] after exactly 2 animation loops, with zero
+/// loading delay: the new view slides 16 px in from its side and fades in
+/// over standard, the old one leaves over quick (zero under reduced motion). A `[Demo]` button allows replaying the demonstration anytime.
 class KynoStageSlot extends StatefulWidget {
   final Exercise exercise;
   final KynoProgressionAdvice? advice;
@@ -132,8 +132,9 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
       child: ClipRRect(
         borderRadius: KRadius.md,
         child: AnimatedSwitcher(
-          duration: KMotion.of(context, KMotion.emphasized),
-          switchInCurve: KMotion.decelerate,
+          duration: KMotion.of(context, KMotion.standard),
+          reverseDuration: KMotion.of(context, KMotion.quick),
+          switchInCurve: KMotion.easeOut,
           switchOutCurve: KMotion.accelerate,
           layoutBuilder: (currentChild, previousChildren) {
             return Stack(
@@ -142,19 +143,18 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
             );
           },
           transitionBuilder: (child, animation) {
+            // 16 px of travel, whatever the slot's width: the progression
+            // card from the trailing side, the demo from the leading one.
             final isProgression =
                 child.key == const ValueKey('progression_view');
-            final inOffset = isProgression
-                ? const Offset(0.08, 0.0)
-                : const Offset(-0.08, 0.0);
-            final slideAnim = Tween<Offset>(
-              begin: inOffset,
-              end: Offset.zero,
-            ).animate(animation);
-
-            return SlideTransition(
-              position: slideAnim,
+            final dx = isProgression ? 16.0 : -16.0;
+            return AnimatedBuilder(
+              animation: animation,
               child: FadeTransition(opacity: animation, child: child),
+              builder: (context, faded) => Transform.translate(
+                offset: Offset(dx * (1 - animation.value), 0),
+                child: faded,
+              ),
             );
           },
           child: _progressionRevealed
@@ -235,8 +235,9 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Eyebrow: Kyno mark + "Progression recommendation" + Demo replay.
-        SizedBox(
-          height: 48,
+        // At least 48dp, taller when large text wraps the label.
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
           child: Row(
             children: [
               if (isDeloadOrSafety)
@@ -247,14 +248,11 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
               Expanded(
                 child: Text(
                   'Progression recommendation',
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
                   style: KText.caption.copyWith(
                     color: isDeloadOrSafety
                         ? actionColor
                         : KColor.textSecondary,
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -298,34 +296,48 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                         _sentenceCase(advice.styleLabel),
                         style: KText.caption.copyWith(
                           color: KColor.textMuted,
-                          fontSize: 12,
+                          fontSize: 13,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(target, style: KText.numSmall.copyWith(fontSize: 12.5)),
+                  Text(target, style: KText.numSmall.copyWith(fontSize: 13)),
                   const SizedBox(height: 4),
                   // Kyno suggests; the user decides what to lift.
                   Text(
                     advice.summary,
                     style: KText.caption.copyWith(
                       color: KColor.textSecondary,
-                      fontSize: 11.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w400,
                       height: 1.35,
                     ),
                   ),
+                  // The first piece of evidence, in full (it used to be
+                  // squeezed into the footer at 10 px with an ellipsis).
+                  if (advice.evidence.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      advice.evidence.first,
+                      style: KText.caption.copyWith(
+                        color: KColor.textMuted,
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
         ),
 
-        // Footer: Why? + first piece of evidence + latest estimated 1RM.
-        SizedBox(
-          height: 48,
+        // Footer: Why? + latest estimated 1RM. At least 48dp; the 1RM wraps
+        // rather than shrinking at large text.
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
           child: Row(
             children: [
               _SlotPill(
@@ -337,34 +349,26 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                   setState(() => _showWhyDetails = true);
                 },
               ),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  advice.evidence.isNotEmpty ? advice.evidence.first : '',
-                  style: KText.caption.copyWith(
-                    color: KColor.textMuted,
-                    fontSize: 10,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+              const Spacer(),
               if (advice.spark1RmTrend.length >= 2) ...[
-                const SizedBox(width: 6),
                 Semantics(
                   label: 'Estimated one rep max',
                   child: Icon(
                     Icons.trending_up_rounded,
-                    size: 13,
+                    size: 14,
                     color: KColor.textMuted,
                   ),
                 ),
                 const SizedBox(width: 3),
-                Text(
-                  '1RM ${amount(advice.spark1RmTrend.last)} kg',
-                  style: KText.numSmall.copyWith(
-                    color: KColor.textSecondary,
-                    fontSize: 10.5,
+                Flexible(
+                  flex: 4,
+                  child: Text(
+                    '1RM ${amount(advice.spark1RmTrend.last)} kg',
+                    textAlign: TextAlign.end,
+                    style: KText.numSmall.copyWith(
+                      color: KColor.textSecondary,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -383,8 +387,8 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          height: 48,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
           child: Row(
             children: [
               Icon(
@@ -396,12 +400,9 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
               Expanded(
                 child: Text(
                   'Evidence and next milestone',
-                  maxLines: 1,
-                  overflow: TextOverflow.fade,
-                  softWrap: false,
                   style: KText.caption.copyWith(
                     color: KColor.textSecondary,
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -445,7 +446,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                               ev,
                               style: KText.caption.copyWith(
                                 color: KColor.textPrimary,
-                                fontSize: 11,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w400,
                                 height: 1.35,
                               ),
@@ -466,7 +467,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                       'Next: ${advice.nextMilestone}',
                       style: KText.caption.copyWith(
                         color: KColor.textPrimary,
-                        fontSize: 11,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         height: 1.3,
                       ),
@@ -524,57 +525,54 @@ class _SlotPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = KColor.textPrimary;
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      excludeSemantics: true,
-      child: Pressable(
-        onTap: onTap,
-        borderRadius: KRadius.pill,
-        scale: 0.94,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Center(
-              widthFactor: 1,
-              child: Container(
-                padding: EdgeInsets.fromLTRB(
-                  leading != null ? 8 : 11,
-                  5,
-                  trailing != null ? 5 : 11,
-                  5,
+    // Pressable speaks as the button and keeps the tap action for TalkBack.
+    return Pressable(
+      onTap: onTap,
+      borderRadius: KRadius.pill,
+      scale: 0.97,
+      semanticLabel: semanticLabel,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Center(
+            widthFactor: 1,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(
+                leading != null ? 8 : 11,
+                5,
+                trailing != null ? 5 : 11,
+                5,
+              ),
+              decoration: BoxDecoration(
+                color: KColor.fg.withValues(
+                  alpha: KColor.isDark ? 0.06 : 0.04,
                 ),
-                decoration: BoxDecoration(
+                borderRadius: KRadius.pill,
+                border: Border.all(
                   color: KColor.fg.withValues(
-                    alpha: KColor.isDark ? 0.06 : 0.04,
-                  ),
-                  borderRadius: KRadius.pill,
-                  border: Border.all(
-                    color: KColor.fg.withValues(
-                      alpha: KColor.isDark ? 0.16 : 0.16,
-                    ),
+                    alpha: KColor.isDark ? 0.16 : 0.16,
                   ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (leading != null) ...[
-                      Icon(leading, size: 14, color: fg),
-                      const SizedBox(width: 3),
-                    ],
-                    Text(
-                      label,
-                      style: KText.caption.copyWith(
-                        color: fg,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.2,
-                      ),
-                    ),
-                    if (trailing != null) Icon(trailing, size: 16, color: fg),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (leading != null) ...[
+                    Icon(leading, size: 14, color: fg),
+                    const SizedBox(width: 3),
                   ],
-                ),
+                  Text(
+                    label,
+                    style: KText.caption.copyWith(
+                      color: fg,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
+                    ),
+                  ),
+                  if (trailing != null) Icon(trailing, size: 16, color: fg),
+                ],
               ),
             ),
           ),

@@ -84,17 +84,23 @@ class BirthdayField extends StatelessWidget {
       BirthdayStatus.implausible => 'That\'s a legendary birthday. Double check the year?',
     };
     final bad = status == BirthdayStatus.tooYoung || status == BirthdayStatus.implausible;
+    final VoidCallback? open = enabled ? () => _pick(context) : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // excludeSemantics drops the InkWell's own tap action, so the
+        // Semantics node carries it: TalkBack must be able to open the picker.
         Semantics(
+          container: true,
           button: true,
+          enabled: enabled,
           label: value == null ? 'Pick your birthday' : 'Birthday, ${formatBirthday(value!)}. Tap to change',
+          onTap: open,
           excludeSemantics: true,
           child: InkWell(
             key: const ValueKey('birthday-field'),
             borderRadius: KRadius.md,
-            onTap: enabled ? () => _pick(context) : null,
+            onTap: open,
             child: Container(
               constraints: const BoxConstraints(minHeight: 56),
               padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: KSpacing.md),
@@ -105,7 +111,7 @@ class BirthdayField extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Icon(Icons.cake_outlined, size: 20, color: value == null ? KColor.textMuted : KColor.ember),
+                  Icon(Icons.cake_outlined, size: 20, color: value == null ? KColor.textMuted : KColor.textSecondary),
                   const SizedBox(width: KSpacing.md),
                   Expanded(
                     child: Text(

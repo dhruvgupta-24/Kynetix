@@ -20,15 +20,20 @@ class PasswordVisibilityToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = obscured ? 'Show password' : 'Hide password';
+    void toggle() {
+      KHaptics.select();
+      onToggle();
+    }
+
+    // excludeSemantics drops the IconButton's own tap, so the node carries it.
     return Semantics(
+      container: true,
       button: true,
       label: label,
+      onTap: toggle,
       excludeSemantics: true,
       child: IconButton(
-        onPressed: () {
-          KHaptics.select();
-          onToggle();
-        },
+        onPressed: toggle,
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         padding: EdgeInsets.zero,
         splashRadius: 22,

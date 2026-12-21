@@ -421,10 +421,10 @@ class _WaitingCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2.2, color: KColor.ember),
+              // A wait of up to 7 days: a still hourglass in ink, not an
+              // endless spinner. Checking for the yes stays silent.
+              ExcludeSemantics(
+                child: Icon(Icons.hourglass_top_rounded, size: 20, color: KColor.textPrimary),
               ),
               const SizedBox(width: KSpacing.md),
               Expanded(
