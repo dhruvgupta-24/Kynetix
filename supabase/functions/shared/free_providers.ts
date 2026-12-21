@@ -36,17 +36,19 @@ export const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 // users with safeguards (its "Under-18 guidance"); Gemini and OpenRouter
 // require users to be 18, so teens never reach them. Override with
 // OPENAI_TEEN_MODELS / OPENAI_TEEN_VISION_MODELS. TEEN_AI=off turns it off.
-// gpt-5-mini was shut down on 2026-12-11 and gpt-4.1-mini goes on
-// 2027-01-14; gpt-6-luna is the listed replacement and takes images.
-export const OPENAI_TEEN_MODELS = ['gpt-6-luna'];
-export const OPENAI_TEEN_VISION_MODELS = ['gpt-6-luna'];
+// OpenAI chat models cost money, so none by default: teens get Groq (free).
+// To add a paid backup, set OPENAI_TEEN_MODELS=gpt-6-luna (the listed
+// replacement for the retired gpt-5-mini; takes images). The free OpenAI
+// moderation check is separate and needs only a valid OPENAI_API_KEY.
+export const OPENAI_TEEN_MODELS: string[] = [];
+export const OPENAI_TEEN_VISION_MODELS: string[] = [];
 
 // Gemini (models read 2026-12-21). Helium is the strongest free model and
 // takes images; 3.6 Flash is next; Flash-Lite is the fastest. Conversations
 // (coach, weekly summary) start with the strongest; quick structured jobs
 // (meal estimate, label read) start with the fastest. 3.8 Flash is left out:
-// it is previous-generation now. Free-tier input may be read by Google's
-// reviewers: link billing to the Gemini project (see docs/AI_PROVIDERS.md).
+// it is previous-generation now. On the unpaid tier Gemini only gets the
+// quick jobs (see geminiAllowed and docs/AI_PROVIDERS.md).
 export const GEMINI_TEXT_MODELS = ['gemini-helium', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 export const GEMINI_VISION_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
 export const GEMINI_FAST_TEXT_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
@@ -122,9 +124,19 @@ export function isOpenAiReasoningModel(model: string): boolean {
 }
 
 /** Purposes that want a quick structured answer rather than a conversation:
- *  their chain starts with the fastest models. */
+ *  their chain starts with the fastest models. They carry one meal or one
+ *  label, not the person's history. */
 export function isFastPurpose(purpose: string | undefined): boolean {
-  return purpose === 'meal_estimate' || purpose === 'label_read';
+  return purpose === 'meal_estimate' || purpose === 'label_read' || purpose === 'meal_photo';
+}
+
+/** Gemini's unpaid tier lets Google's reviewers read requests and its terms
+ *  say not to send personal information. So unless billing is linked
+ *  (GEMINI_PAID=true), Gemini only gets the quick jobs (one meal or label, no
+ *  history); coaching and weekly summaries, which carry the person's logs,
+ *  go to Groq (no training on API data). */
+export function geminiAllowed(env: EnvGet, fast: boolean): boolean {
+  return fast || (env('GEMINI_PAID') ?? '').trim().toLowerCase() === 'true';
 }
 
 /** The chain for a teen account: Groq, whose services agreement covers apps
@@ -159,7 +171,7 @@ export function buildFallbackChain(env: EnvGet, imageRequest: boolean, fast = fa
     }
   };
 
-  const geminiKey = (env('GEMINI_API_KEY') ?? '').trim();
+  const geminiKey = geminiAllowed(env, fast) ? (env('GEMINI_API_KEY') ?? '').trim() : '';
   add('gemini', GEMINI_URL, geminiKey, imageRequest
     ? (fast
       ? modelList(env, 'GEMINI_FAST_VISION_MODELS', GEMINI_FAST_VISION_MODELS)
