@@ -98,8 +98,15 @@ class ItemParser {
     'puris', 'puri', 'pooris', 'poori',
     'theplas', 'thepla', 'dosas', 'dosa', 'idlis', 'idli',
     'chawal', 'chaawal', 'rice', 'pav', 'pao',
-    'bread', 'breads', 'toast', 'toasts', 'slices',
+    'bread', 'breads', 'toast', 'toasts',
   ];
+
+  // "2 bread slices dal": a count word ends the carb, and the next word is a
+  // new food. ("slices" is never a carb noun itself: in "2 slices bread" it
+  // is the unit.)
+  static final RegExp _carbCountSplitRe = RegExp(
+    '\\b(${_knownCarbNouns.join('|')})\\s+(slices?|pieces?)\\s+(?!(?:with|and|or|of|ki|ke|ka)\\b)([a-z]+)',
+  );
 
   static final RegExp _carbBoundarySplitRe = RegExp(
     '\\b(${_knownCarbNouns.join('|')})\\s+([a-z]+)',
@@ -138,6 +145,11 @@ class ItemParser {
       }
       return '$carb | $nextWord';
     });
+
+    processed = processed.replaceAllMapped(
+      _carbCountSplitRe,
+      (m) => '${m.group(1)} ${m.group(2)} | ${m.group(3)}',
+    );
 
     for (final e in protected.entries) {
       processed = processed.replaceAll(e.key, e.value);
@@ -187,10 +199,11 @@ class ItemParser {
       // roti", "egg bhurji" and "4 egg whites" keep their whole name instead
       // of shrinking to "tandoori", "bhurji" and "whites".
       if (_foodNounUnits.contains(u)) continue;
-      // Unit at start: "scoop whey"
+      // Unit at start: "scoop whey", "slices of bread"
       if (name.startsWith('$u ')) {
         unit = u;
         name = name.substring(u.length).trim();
+        if (name.startsWith('of ')) name = name.substring(3).trim();
         unitFound = true;
         break;
       }

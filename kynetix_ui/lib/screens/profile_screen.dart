@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../widgets/k_avatar.dart';
 import '../config/app_theme.dart';
 import '../ui/k_toast.dart';
 import '../ui/k_brand_intro.dart' show KShearWordmark;
@@ -19,7 +20,6 @@ import '../services/nutrition_target_engine.dart';
 import '../services/profile_service.dart';
 import '../services/auth_service.dart';
 import '../services/widget_service.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/feedback_service.dart';
 import '../widgets/feedback_sheet.dart';
 import '../widgets/adaptive_targets_card.dart';
@@ -806,67 +806,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: KSpacing.sm),
           Row(
             children: [
-              Builder(
-                builder: (context) {
-                  final user = Supabase.instance.client.auth.currentUser;
-                  final avatarUrl =
-                      user?.userMetadata?['avatar_url'] ??
-                      user?.userMetadata?['picture'] as String?;
-
-                  String getInitials(String name) {
-                    if (name.isEmpty) return 'K';
-                    final parts = name.trim().split(RegExp(r'\s+'));
-                    if (parts.length == 1) {
-                      return parts.first
-                          .substring(0, parts.first.length >= 2 ? 2 : 1)
-                          .toUpperCase();
-                    }
-                    return (parts.first[0] + parts.last[0]).toUpperCase();
-                  }
-
-                  final initials = getInitials(_profile.name);
-                  final initialsWidget = Center(
-                    child: Text(
-                      initials,
-                      style: KText.h3.copyWith(
-                        color: KColor.textPrimary,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                  );
-
-                  return ExcludeSemantics(
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: KShade.sunken(KColor.cardHigh),
-                        border: Border.all(
-                          color: KColor.fg.withValues(
-                            alpha: KColor.isDark ? 0.12 : 0.1,
-                          ),
-                        ),
-                      ),
-                      child: avatarUrl != null && avatarUrl.isNotEmpty
-                          ? Image.network(
-                              avatarUrl,
-                              fit: BoxFit.cover,
-                              // Decode at display size, not the full
-                              // upload resolution.
-                              cacheWidth:
-                                  (56 * MediaQuery.devicePixelRatioOf(context))
-                                      .round(),
-                              errorBuilder: (context, error, stackTrace) {
-                                return initialsWidget;
-                              },
-                            )
-                          : initialsWidget,
-                    ),
-                  );
-                },
-              ),
+              // The same picture as the Profile tab and the dock: the person's
+              // own photo, else the account picture, else the first letter.
+              const ExcludeSemantics(child: KAvatar(size: 56)),
               const SizedBox(width: KSpacing.lg),
               Expanded(
                 child: Column(

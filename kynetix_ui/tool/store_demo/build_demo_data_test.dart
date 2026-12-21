@@ -74,31 +74,31 @@ const _stepEvery = 2; // weeks per step
 /// A plain Indian week of eating, rotated across days. Every food here is
 /// in the curated tables (the build fails if one is not).
 const _breakfasts = [
+  '3 boiled eggs with 2 slices bread with 1 cup chai',
+  '2 aloo paratha with 1 katori curd',
   '2 egg omelette with 2 slices bread',
-  '1 plate poha with 1 cup chai',
-  '2 paratha with 1 katori curd',
-  '3 idli with 1 katori sambar',
   '1 bowl oats with 250 ml milk with 1 banana',
+  '2 paratha with 1 katori curd',
 ];
 const _lunches = [
-  '2 roti with 1 katori dal with 1 ladle rice',
-  '2 roti with 1 katori rajma with 1 ladle rice',
-  '2 roti with 1 katori paneer bhurji',
+  '4 roti with 1 katori dal with 1 ladle rice',
+  '3 roti with 1 katori chicken curry with 1 ladle rice',
+  '3 roti with 1 katori rajma with 1 ladle rice',
+  '3 roti with 1 katori paneer bhurji',
   '1 katori chole with 2 ladle rice',
-  '2 roti with 1 katori chicken curry with 1 ladle rice',
 ];
 const _snacks = [
-  '1 scoop whey with 300 ml milk',
-  '1 banana with 10 almonds',
-  '1 cup chai with 2 biscuits',
+  '1 banana with 1 cup chai',
   '1 bowl sprouts',
+  '1 katori curd with 1 banana',
 ];
+const _shake = '1 scoop whey with 300 ml milk';
 const _dinners = [
-  '2 roti with 1 katori mix veg sabzi with 1 katori dal',
   '3 roti with 1 katori chicken curry',
-  '2 roti with 1 katori palak paneer',
-  '1 bowl khichdi with 1 katori curd',
-  '2 roti with 1 katori egg curry',
+  '3 roti with 1 katori palak paneer with 1 katori dal',
+  '3 roti with 1 katori egg curry',
+  '3 roti with 1 katori mix veg sabzi with 1 katori dal',
+  '2 bowl khichdi with 1 katori curd',
 ];
 
 DateTime _today() {
@@ -152,10 +152,12 @@ void main() {
       final d = today.subtract(Duration(days: back));
       final log = DayLog();
       final plan = <(MealSection, String, int, int)>[
-        (MealSection.breakfast, _breakfasts[(back * 3) % _breakfasts.length], 8, 20 + rng.nextInt(25)),
-        (MealSection.lunch, _lunches[(back * 2 + 1) % _lunches.length], 13, 10 + rng.nextInt(40)),
-        if (back % 3 != 0) (MealSection.eveningSnack, _snacks[back % _snacks.length], 17, rng.nextInt(50)),
-        (MealSection.dinner, _dinners[(back * 5 + 2) % _dinners.length], 20, 30 + rng.nextInt(25)),
+        (MealSection.breakfast, _breakfasts[back % _breakfasts.length], 8, 20 + rng.nextInt(25)),
+        (MealSection.lunch, _lunches[(back * 3 + 1) % _lunches.length], 13, 10 + rng.nextInt(40)),
+        if (back % 7 != 3) (MealSection.eveningSnack, _shake, 17, rng.nextInt(30)),
+        (MealSection.eveningSnack, _snacks[back % _snacks.length], 18, 10 + rng.nextInt(30)),
+        (MealSection.dinner, _dinners[(back * 2 + 3) % _dinners.length], 20, 30 + rng.nextInt(25)),
+        if (back % 4 != 1) (MealSection.lateNight, '300 ml milk', 22, 30 + rng.nextInt(20)),
       ];
       for (final (section, text, h, m) in plan) {
         final at = DateTime(d.year, d.month, d.day, h, m);
@@ -173,6 +175,14 @@ void main() {
         ));
       }
       days.add(CloudSyncService.dayMergeParams(dateKey(d), log, const {}));
+      var kcal = 0.0, protein = 0.0;
+      for (final sec in MealSection.values) {
+        for (final e in log.entriesFor(sec)) {
+          kcal += e.result.calories.mid;
+          protein += e.result.protein.mid;
+        }
+      }
+      print('${dateKey(d)}  ${kcal.round()} kcal  ${protein.round()} g');
     }
     expect(offCurated, isEmpty, reason: 'every demo food must come from the curated tables:\n${offCurated.join('\n')}');
 
