@@ -440,10 +440,9 @@ class _DayDetailContentState extends State<_DayDetailContent> {
           builder: (_) => AddMealScreen(section: section, date: widget.date),
         ),
       );
-      if (entry != null) {
-        _refresh();
-        if (entry is MealEntry) _showLoggedFeedback(section);
-      }
+      // The editor already said "Logged" on its button and fired the
+      // commit haptic; the rings and the list tick up here.
+      if (entry != null) _refresh();
     } else if (option == 'photo') {
       if (!mounted) return;
       await openMealPhotoFlow(
@@ -461,22 +460,6 @@ class _DayDetailContentState extends State<_DayDetailContent> {
       );
       if (outcome?.entry != null) _refresh();
     }
-  }
-
-  /// Success acknowledgement after a meal comes back from the composer: the
-  /// summary ring and kcal count tick up to the new total (KRing / _CountUp
-  /// animate from their current value), one success haptic lands on the same
-  /// frame, and a short banner repeats the button's verb.
-  void _showLoggedFeedback(MealSection section) {
-    if (!mounted) return;
-    KHaptics.success();
-    final accessible = MediaQuery.accessibleNavigationOf(context);
-    showKToast(
-      context,
-      'Meal logged to ${section.displayName}.',
-      kind: KToastKind.success,
-      duration: Duration(seconds: accessible ? 8 : 2),
-    );
   }
 
   MealSection get _currentSection {
@@ -522,7 +505,7 @@ class _DayDetailContentState extends State<_DayDetailContent> {
     if (kDebugMode) debugPrint('[QuickAddTap] ⏱️ Meal visible in list: T+${tVisible.toStringAsFixed(2)} ms');
 
     if (!mounted) return;
-    kHapticMedium();
+    // The tap already fired the commit haptic (one per commit).
     showKToast(
       context,
       '$name logged.',
@@ -1293,11 +1276,9 @@ class _AddIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Opens the add sheet: navigation, so no haptic.
     return Pressable(
-      onTap: () {
-        KHaptics.select();
-        onTap();
-      },
+      onTap: onTap,
       semanticLabel: semanticLabel,
       borderRadius: KRadius.pill,
       scale: 0.9,

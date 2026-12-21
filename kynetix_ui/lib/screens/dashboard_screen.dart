@@ -160,7 +160,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _logWeight() async {
-    KHaptics.select();
     final t = BodyMetricsService.instance.trend(external: _weightHistory ?? const []);
     final start = BodyMetricsService.instance.weightFor(_selectedDate) ??
         t.latest?.scaleKg ??
@@ -1220,14 +1219,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(width: KSpacing.sm),
                     StreakChip(
                       streak: _momentum.streak,
-                      onTap: () {
-                        KHaptics.select();
-                        showStreakSheet(
-                          context,
-                          streak: _momentum.streak,
-                          onLogMeal: AppShell.addMealAction.value,
-                        );
-                      },
+                      // Opening a sheet is navigation: no haptic.
+                      onTap: () => showStreakSheet(
+                        context,
+                        streak: _momentum.streak,
+                        onLogMeal: AppShell.addMealAction.value,
+                      ),
                     ),
                   ],
                 ),
@@ -1828,7 +1825,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// Everything past calories and protein for the selected day, in one sheet.
   void _openDayDetailSheet() {
-    KHaptics.select();
     final isToday = dateKey(_selectedDate) == dateKey(DateTime.now());
     showKSheet<void>(
       context: context,
@@ -3038,7 +3034,9 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
 
   static String _day(DateTime d) => '${d.day} ${_kMonthShort[d.month - 1]}';
 
-  void _pick(List<WeightPoint> pts, double dx, double width) {
+  /// [tick]: a tap or the start of a drag. A drag ticks once as it starts,
+  /// never once per point it passes.
+  void _pick(List<WeightPoint> pts, double dx, double width, {bool tick = false}) {
     if (pts.isEmpty || width <= 0) return;
     final t0 = pts.first.day.millisecondsSinceEpoch.toDouble();
     final span = math.max(1.0, pts.last.day.millisecondsSinceEpoch - t0);
@@ -3052,10 +3050,8 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
         best = i;
       }
     }
-    if (best != _selected) {
-      KHaptics.select();
-      setState(() => _selected = best);
-    }
+    if (tick) KHaptics.select();
+    if (best != _selected) setState(() => _selected = best);
   }
 
   @override
@@ -3144,10 +3140,10 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
                         onTapDown: (d) {
                           // Tapping the point that is already open closes it.
                           final before = _selected;
-                          _pick(pts, d.localPosition.dx, box.maxWidth);
+                          _pick(pts, d.localPosition.dx, box.maxWidth, tick: true);
                           if (before != null && before == _selected) setState(() => _selected = null);
                         },
-                        onHorizontalDragStart: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
+                        onHorizontalDragStart: (d) => _pick(pts, d.localPosition.dx, box.maxWidth, tick: true),
                         onHorizontalDragUpdate: (d) => _pick(pts, d.localPosition.dx, box.maxWidth),
                         child: CustomPaint(
                           size: Size(box.maxWidth, box.maxHeight),
@@ -3920,11 +3916,9 @@ class _BentoTile extends StatelessWidget {
     if (onTap == null) {
       return Semantics(label: spoken, child: ExcludeSemantics(child: body));
     }
+    // A tile opens its card: navigation, so no haptic.
     return Pressable(
-      onTap: () {
-        KHaptics.select();
-        onTap!();
-      },
+      onTap: onTap,
       scale: 0.97,
       borderRadius: KRadius.lg,
       semanticLabel: spoken,
