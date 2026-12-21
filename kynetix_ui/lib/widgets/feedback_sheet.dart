@@ -348,6 +348,7 @@ class _PhotoStrip extends StatelessWidget {
       children: [
         for (final (i, bytes) in photos.indexed) ...[
           Semantics(
+            container: true,
             label: 'Photo ${i + 1} of ${photos.length}',
             image: true,
             child: SizedBox(
@@ -369,28 +370,40 @@ class _PhotoStrip extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // A full 48dp target inside the tile (taps outside a
+                  // parent's bounds never land); only the small disc is
+                  // drawn hanging off the corner.
                   Positioned(
-                    top: -10,
-                    right: -10,
+                    top: 0,
+                    right: 0,
                     child: Semantics(
+                      container: true,
                       button: true,
+                      enabled: enabled,
                       label: 'Remove photo ${i + 1}',
+                      onTap: enabled ? () => onRemove(i) : null,
                       excludeSemantics: true,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: enabled ? () => onRemove(i) : null,
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Container(
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: KColor.surface,
-                              border: Border.all(color: edge),
-                              boxShadow: KShadow.lifted,
+                        child: SizedBox.square(
+                          dimension: 48,
+                          child: Align(
+                            alignment: Alignment.topRight,
+                            child: Transform.translate(
+                              offset: const Offset(4, -4),
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: KColor.surface,
+                                  border: Border.all(color: edge),
+                                  boxShadow: KShadow.lifted,
+                                ),
+                                child: Icon(Icons.close_rounded, size: 14, color: KColor.textPrimary),
+                              ),
                             ),
-                            child: Icon(Icons.close_rounded, size: 14, color: KColor.textPrimary),
                           ),
                         ),
                       ),
@@ -406,7 +419,9 @@ class _PhotoStrip extends StatelessWidget {
           Expanded(
             child: Semantics(
               button: true,
+              enabled: enabled,
               label: photos.isEmpty ? 'Add a photo or screenshot' : 'Add another photo',
+              onTap: enabled ? onAdd : null,
               excludeSemantics: true,
               child: InkWell(
                 onTap: enabled ? onAdd : null,
