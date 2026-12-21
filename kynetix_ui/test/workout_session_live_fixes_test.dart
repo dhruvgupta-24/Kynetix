@@ -1,8 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
@@ -262,6 +264,77 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(find.byType(KSuccessCheck), findsNothing, reason: 'putting a set back is not logging one');
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('Touch targets and finger-down feedback', () {
+    const fly = Exercise(id: 'tt_fly', name: 'Cable Fly', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 4);
+
+    testWidgets('the live score and the last-time chip are 48dp tall', (tester) async {
+      await tester.runAsync(() => WorkoutService.instance.saveSession(WorkoutSession(
+            id: 'tt_last',
+            date: DateTime.now().subtract(const Duration(days: 3)),
+            splitDayName: 'Targets',
+            entries: [
+              ExerciseEntry(exercise: fly, sets: const [SetEntry(weight: 15, reps: 12), SetEntry(weight: 15, reps: 10)]),
+            ],
+          )));
+      addTearDown(() => tester.runAsync(() => WorkoutService.instance.deleteSession('tt_last')));
+      await pumpSession(tester, const [fly], name: 'Targets');
+
+      expect(tester.getSize(find.byKey(const Key('workout_live_score'))).height, greaterThanOrEqualTo(48));
+      expect(find.byKey(const Key('ghost_previous_set')), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('ghost_previous_set'))).height, greaterThanOrEqualTo(48));
+      final kyno = find.byKey(const Key('ghost_kyno_target'));
+      if (kyno.evaluate().isNotEmpty) {
+        expect(tester.getSize(kyno).height, greaterThanOrEqualTo(48));
+      }
+    });
+
+    testWidgets('remove-set buttons press on finger-down and work for screen readers', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpSession(tester, const [fly], name: 'Press feedback', size: const Size(1080, 4800));
+      await tester.tap(find.text('Log set 1'));
+      await tester.pumpAndSettle();
+
+      final remove = find.byIcon(Icons.remove_circle_rounded);
+      final gesture = await tester.startGesture(tester.getCenter(remove));
+      // Past the tap-down deadline, then one frame into the squash.
+      await tester.pump(const Duration(milliseconds: 110));
+      await tester.pump(const Duration(milliseconds: 60));
+      final pressed = find
+          .ancestor(of: remove, matching: find.byType(ScaleTransition))
+          .evaluate()
+          .any((e) => (e.widget as ScaleTransition).scale.value < 1);
+      expect(pressed, isTrue, reason: 'the button squashes the frame the finger lands');
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+
+      final node = tester.getSemantics(find.bySemanticsLabel('Remove set 1'));
+      expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue,
+          reason: 'TalkBack must be able to activate it');
+      semantics.dispose();
+    });
+  });
+
+  group('The set-logged moment lives in the thumb', () {
+    testWidgets('the Log button says the set is logged, then offers the next one; no floating pill', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpSession(tester, const [
+        Exercise(id: 'cm_row', name: 'Cable Row', muscleGroup: 'Back', type: ExerciseType.cableMachine, defaultTargetSets: 4),
+      ], name: 'Commit moment');
+
+      await tester.tap(find.text('Log set 1'));
+      await tester.pump();
+      // The letters have rolled in (about 480 ms) and the 720 ms hold is on.
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Set 1 logged'), findsOneWidget);
+      expect(find.bySemanticsLabel('Set 1 logged'), findsOneWidget, reason: 'the button label is a live region');
+      expect(find.textContaining('Breathe'), findsNothing, reason: 'no second, floating confirmation');
+
+      await tester.pumpAndSettle();
+      expect(find.text('Log set 2'), findsOneWidget);
+      semantics.dispose();
     });
   });
 }

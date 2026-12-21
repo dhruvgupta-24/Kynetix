@@ -35,6 +35,7 @@ import '../widgets/workout_session_sheets.dart';
 import '../widgets/k_success_check.dart';
 import '../widgets/k_ticking_text.dart';
 import '../ui/k_rolling.dart';
+import '../ui/k_text_morph.dart';
 import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import '../services/analytics_service.dart';
 import '../services/session_score.dart';
@@ -1393,24 +1394,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       if (mounted) _saveRecoveryState();
     });
 
-    String floatMsg;
-    if (mode == ExerciseExecutionMode.timed) {
-      floatMsg = 'Set logged. Breathe.\n${duration ?? 0}s hold';
-    } else if (mode == ExerciseExecutionMode.cardio) {
-      final distStr = (distance ?? 0) >= 1000
-          ? '${((distance ?? 0) / 1000).toStringAsFixed(1)}km'
-          : '${(distance ?? 0).toStringAsFixed(0)}m';
-      floatMsg = 'Set logged. Breathe.\n$distStr';
-    } else if (mode == ExerciseExecutionMode.bodyweightReps || mode == ExerciseExecutionMode.weightedBodyweight) {
-      final ext = externalLoad ?? 0.0;
-      floatMsg = ext > 0
-          ? 'Set logged. Breathe.\nBW + ${ext.toStringAsFixed(1)}kg × $r'
-          : 'Set logged. Breathe.\nBW × $r';
-    } else {
-      floatMsg = 'Set logged. Breathe.\n+${(w * r).toStringAsFixed(0)} kg';
-    }
-
-    _spawnFloatingText(floatMsg);
+    // No floating pill: the Log button itself says "Set 3 logged" (see
+    // _LogSetButton), so one tap gives one clear confirmation.
 
     final nextEx = supersetStep.goTo;
     if (nextEx != null) {
@@ -2532,7 +2517,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                           showSessionScoreSheet(context, _scoreNotifier.value);
                         },
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 32),
+                          constraints: const BoxConstraints(minHeight: 48),
                           child: Center(
                             widthFactor: 1,
                             child: _RollingMeta(
@@ -3428,23 +3413,17 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                 ),
                 const SizedBox(width: 4),
               ],
-              Semantics(
-                button: true,
-                label: 'Remove set ${groupIdx + 1}',
-                excludeSemantics: true,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    if (mainFlatIdx != -1) {
-                      widget.onRemoveSet(mainFlatIdx);
-                    }
-                  },
-                  child: SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: Center(
-                      child: Icon(Icons.remove_circle_rounded, color: KColor.textMuted, size: 22),
-                    ),
+              // Squashes on finger-down; Pressable speaks as a button and keeps
+              // the tap reachable for screen readers.
+              Pressable(
+                semanticLabel: 'Remove set ${groupIdx + 1}',
+                borderRadius: KRadius.pill,
+                onTap: mainFlatIdx == -1 ? null : () => widget.onRemoveSet(mainFlatIdx),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Center(
+                    child: Icon(Icons.remove_circle_rounded, color: KColor.textMuted, size: 22),
                   ),
                 ),
               ),
@@ -3505,23 +3484,15 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                               ],
                             ),
                           ),
-                          Semantics(
-                            button: true,
-                            label: 'Remove drop set',
-                            excludeSemantics: true,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                if (dropFlatIdx != -1) {
-                                  widget.onRemoveSet(dropFlatIdx);
-                                }
-                              },
-                              child: SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: Center(
-                                  child: Icon(Icons.close_rounded, color: KColor.textMuted, size: 18),
-                                ),
+                          Pressable(
+                            semanticLabel: 'Remove drop set',
+                            borderRadius: KRadius.pill,
+                            onTap: dropFlatIdx == -1 ? null : () => widget.onRemoveSet(dropFlatIdx),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Center(
+                                child: Icon(Icons.close_rounded, color: KColor.textMuted, size: 18),
                               ),
                             ),
                           ),
@@ -3950,7 +3921,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   onTap: () => widget.onCopyPrevious(prev),
                   borderRadius: KRadius.pill,
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
+                    constraints: const BoxConstraints(minHeight: 48),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       borderRadius: KRadius.pill,
@@ -3998,7 +3969,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   )),
                   borderRadius: KRadius.pill,
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
+                    constraints: const BoxConstraints(minHeight: 48),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       borderRadius: KRadius.pill,
@@ -5283,16 +5254,17 @@ class _DockIconButton extends StatelessWidget {
 
 /// Primary "Log set n" CTA: a 56dp ink pill, the one solid action on screen.
 ///
-/// Moment declaration — set logged:
+/// Moment declaration, set logged (the one place it is said):
 ///   trigger: this button logs a set (the session's log epoch rises; an
 ///            Undo that restores a set does not count)
-///   change:  button pops (scale 1 → 1.06 → 1) from the point of action and
-///            flashes the accent while a check draws itself (~300 ms), then
-///            settles back to ink
+///   change:  the label morphs "Log set 3" to "Set 3 logged" while the pill
+///            pops (scale 1 to 1.06 to 1), flashes the accent and draws a
+///            check; after the 720 ms hold it morphs on to "Log set 4"
 ///   duration role: KMotion.slow (pop in the first ~35%)
-///   haptic:  commit (fired once by `_logSet`, never from this animation)
-///   reduced motion: no pop/flash; the label, journal row and jade set badge
-///            still update instantly.
+///   haptic:  commit or milestone, fired once by `_logSet`, never here
+///   screen readers: the label is a live region, so "Set 3 logged" is spoken
+///   reduced motion: no pop and no letter roll; the colour, the check and
+///            the words still change for the same 720 ms
 class _LogSetButton extends StatefulWidget {
   final String exerciseId;
   final int loggedCount;
@@ -5315,10 +5287,15 @@ class _LogSetButton extends StatefulWidget {
 }
 
 class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderStateMixin {
+  // Runs for every logged set, also under reduced motion: it is the 720 ms
+  // hold of "Set 3 logged" as well as the pop.
   late final AnimationController _pop;
   late final Animation<double> _scale;
   late final Animation<double> _draw;
   bool _flashing = false;
+
+  /// The set the flash is about ("Set 3 logged").
+  int _loggedNumber = 0;
 
   @override
   void initState() {
@@ -5353,9 +5330,7 @@ class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderS
     // Only a set this button logged plays the moment; an Undo that puts a
     // set back raises the count but is not a log.
     if (widget.logEpoch > old.logEpoch) {
-      final d = KMotion.of(context, KMotion.slow);
-      if (d == Duration.zero) return; // reduced motion: end state only
-      _pop.duration = d;
+      _loggedNumber = widget.loggedCount;
       _pop.forward(from: 0);
     }
   }
@@ -5368,76 +5343,114 @@ class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderS
 
   @override
   Widget build(BuildContext context) {
+    final reduced = KMotion.reduced(context);
     final skipped = widget.isSkipped;
     // The flash is the only moment the pill leaves ink: the accent, with the
-    // check glyph, says "set saved".
+    // check glyph and the words, says "set saved".
     final flash = _flashing && !skipped;
     final Color fill = skipped ? KColor.cardHigh : (flash ? KColor.ember : KColor.ink);
     final Color ink = skipped ? KColor.textMuted : (flash ? KColor.onAccent : KColor.onInk);
+    final label = skipped
+        ? 'Skipped today'
+        : (flash ? 'Set $_loggedNumber logged' : 'Log set ${widget.loggedCount + 1}');
 
     final IconData icon = skipped
         ? Icons.block_rounded
         : (widget.targetMet ? Icons.check_circle_rounded : Icons.add_task_rounded);
     // While the flash plays, the glyph is a check that draws itself in the
-    // first ~300 ms of the pop; otherwise the static icon.
+    // first ~300 ms of the pop (already drawn under reduced motion).
     final Widget glyph = flash
         ? SizedBox(
             width: 22,
             height: 22,
-            child: KSuccessCheck(size: 22, color: ink, strokeWidth: 2.6, progress: _draw),
+            child: KSuccessCheck(
+              size: 22,
+              color: ink,
+              strokeWidth: 2.6,
+              progress: reduced ? kAlwaysCompleteAnimation : _draw,
+            ),
           )
         : Icon(icon, size: 22, color: ink);
 
-    return ScaleTransition(
-      scale: _scale,
-      child: AnimatedContainer(
-        duration: KMotion.of(context, KMotion.quick),
-        curve: KMotion.emphasizedCurve,
-        height: 56,
-        decoration: BoxDecoration(
-          color: skipped ? fill : null,
-          gradient: skipped ? null : KShade.convex(fill),
-          borderRadius: KRadius.pill,
-          boxShadow: skipped ? null : KShadow.lifted,
-        ),
-        child: ElevatedButton(
-          onPressed: widget.onPressed,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            disabledBackgroundColor: Colors.transparent,
-            shadowColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            foregroundColor: ink,
-            disabledForegroundColor: ink,
-            overlayColor: ink,
-            elevation: 0,
-            minimumSize: const Size.fromHeight(56),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              glyph,
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  skipped ? 'Skipped today' : 'Log set ${widget.loggedCount + 1}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _WsText.button.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: ink,
-                    letterSpacing: -0.2,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    Widget pill = AnimatedContainer(
+      duration: KMotion.of(context, KMotion.quick),
+      curve: KMotion.easeOut,
+      // Grows with the text: at large sizes the label wraps to a second
+      // line instead of being cut off.
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: skipped ? fill : null,
+        gradient: skipped ? null : KShade.convex(fill),
+        borderRadius: KRadius.pill,
+        boxShadow: skipped ? null : KShadow.lifted,
       ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          glyph,
+          const SizedBox(width: 8),
+          Flexible(
+            child: _MorphLabel(
+              label,
+              style: _WsText.button.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: ink,
+                letterSpacing: -0.2,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!reduced) pill = ScaleTransition(scale: _scale, child: pill);
+
+    // Finger-down squash from Pressable. The semantics are spelled out here
+    // (Pressable's own would not be a live region): the tap stays reachable
+    // for screen readers, and the changing label is announced.
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: widget.onPressed != null,
+      liveRegion: true,
+      label: label,
+      onTap: widget.onPressed,
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: widget.onPressed,
+        borderRadius: KRadius.pill,
+        child: pill,
+      ),
+    );
+  }
+}
+
+/// A short label that morphs letter by letter ([KTextMorph]) when it fits
+/// on one line, and wraps as plain text when it does not (large text, a
+/// narrow slot), so it is never cut off.
+class _MorphLabel extends StatelessWidget {
+  const _MorphLabel(this.text, {required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final tp = TextPainter(
+          text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final fits = tp.width <= c.maxWidth;
+        tp.dispose();
+        if (fits) return KTextMorph(text, style: style);
+        return Text(text, style: style, textAlign: TextAlign.center);
+      },
     );
   }
 }
