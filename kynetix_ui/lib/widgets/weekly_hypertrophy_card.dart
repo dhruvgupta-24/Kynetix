@@ -283,8 +283,10 @@ class _MuscleVolumeRow extends StatelessWidget {
         // the right. Nothing is cut off at large text.
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(
+              flex: 3,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -311,30 +313,37 @@ class _MuscleVolumeRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: item.zone == HypertrophyZone.underStimulated
-                    ? Colors.transparent
-                    : KColor.fg.withValues(alpha: isDark ? 0.08 : 0.06),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (zoneIcon != null) ...[
-                    ExcludeSemantics(child: Icon(zoneIcon, size: 12, color: badgeText)),
-                    const SizedBox(width: 3),
-                  ],
-                  Text(
-                    zoneBadge,
-                    style: KText.label.copyWith(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: badgeText,
+            // The zone word may wrap at large text rather than push the row
+            // past the card's edge.
+            Flexible(
+              flex: 2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: item.zone == HypertrophyZone.underStimulated
+                      ? Colors.transparent
+                      : KColor.fg.withValues(alpha: isDark ? 0.08 : 0.06),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (zoneIcon != null) ...[
+                      ExcludeSemantics(child: Icon(zoneIcon, size: 12, color: badgeText)),
+                      const SizedBox(width: 3),
+                    ],
+                    Flexible(
+                      child: Text(
+                        zoneBadge,
+                        style: KText.label.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: badgeText,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
