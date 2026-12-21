@@ -2102,7 +2102,7 @@ class FuelLabel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
-                    child: _maybeHero(KDabbaRings(
+                    child: _maybeHero(context, KDabbaRings(
                       size: 220,
                       stroke: 16,
                       sweepIn: sweepIn,
@@ -2193,10 +2193,61 @@ class FuelLabel extends StatelessWidget {
     );
   }
 
-  Widget _maybeHero(KDabbaRings rings) {
+  Widget _maybeHero(BuildContext context, KDabbaRings rings) {
     final tag = heroTag;
     if (tag == null) return rings;
-    return Hero(tag: tag, flightShuttleBuilder: KDabbaRings.heroShuttle, child: rings);
+    final nav = Navigator.maybeOf(context);
+    return Hero(
+      tag: tag,
+      flightShuttleBuilder: KDabbaRings.heroShuttle,
+      // The back swipe (edge drag or predictive back) starts a user gesture
+      // on the navigator: the rings fly home under the thumb, not after.
+      transitionOnUserGestures: true,
+      createRectTween: (begin, end) => _RingsFlightTween(
+        begin: begin,
+        end: end,
+        gesture: nav?.userGestureInProgress ?? false,
+      ),
+      child: rings,
+    );
+  }
+}
+
+/// The rings' flight: a straight line (not Material's arc), timed like the
+/// page sliding under it. A Hero flight always runs on Curves.fastOutSlowIn;
+/// this maps that back to the flight's linear progress and applies
+/// KMotion.easeOut, the page transition's curve. While a finger drives the
+/// back gesture the page follows it linearly, and so do the rings.
+class _RingsFlightTween extends RectTween {
+  _RingsFlightTween({super.begin, super.end, required this.gesture});
+
+  /// Set when the flight starts during a back gesture. The route's curve
+  /// then runs forward while the route goes back, so the mapping flips.
+  final bool gesture;
+
+  @override
+  Rect? lerp(double t) {
+    final progress = gesture ? 1 - _unFastOutSlowIn(1 - t) : _unFastOutSlowIn(t);
+    return super.lerp(gesture ? progress : KMotion.easeOut.transform(progress));
+  }
+
+  /// Inverse of Curves.fastOutSlowIn (Cubic(0.4, 0, 0.2, 1)): bisect for
+  /// the curve parameter whose y is [y], return its x.
+  static double _unFastOutSlowIn(double y) {
+    if (y <= 0) return 0;
+    if (y >= 1) return 1;
+    double bez(double a, double b, double m) =>
+        3 * a * (1 - m) * (1 - m) * m + 3 * b * (1 - m) * m * m + m * m * m;
+    var lo = 0.0, hi = 1.0;
+    for (var i = 0; i < 24; i++) {
+      final mid = (lo + hi) / 2;
+      if (bez(0.0, 1.0, mid) < y) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return bez(0.4, 0.2, (lo + hi) / 2);
   }
 }
 

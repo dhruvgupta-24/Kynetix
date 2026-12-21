@@ -40,4 +40,56 @@ void main() {
     }
     await _unmount(tester);
   });
+
+  testWidgets('the rings fly in a straight line on the page\'s ease-out, and follow a back swipe', (tester) async {
+    final nav = GlobalKey<NavigatorState>();
+    Widget label({double top = 0, bool sweepIn = true}) => Padding(
+          padding: EdgeInsets.only(top: top),
+          child: FuelLabel(
+            title: 'Fuel',
+            heroTag: 'fuel-rings-test',
+            sweepIn: sweepIn,
+            consumedCal: 1200,
+            targetCal: 2000,
+            consumedPro: 80,
+            targetPro: 120,
+          ),
+        );
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: nav,
+      home: Scaffold(body: SingleChildScrollView(child: label())),
+    ));
+    await tester.pumpAndSettle();
+    final from = tester.getRect(find.byType(KDabbaRings));
+
+    // A route with no transition of its own, so only the flight moves.
+    nav.currentState!.push(PageRouteBuilder<void>(
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (_, _, _) => Scaffold(body: SingleChildScrollView(child: label(top: 160, sweepIn: false))),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    final mid = tester.getRect(find.byType(KDabbaRings));
+    await tester.pumpAndSettle();
+    final to = tester.getRect(find.byType(KDabbaRings));
+
+    // Halfway in time is KMotion.easeOut(0.5) of the way, on the straight
+    // line between the two rects (no arc: x stays put).
+    final expected = Rect.lerp(from, to, KMotion.easeOut.transform(0.5))!;
+    expect(mid.center.dy, moreOrLessEquals(expected.center.dy, epsilon: 2));
+    expect(mid.center.dx, moreOrLessEquals(expected.center.dx, epsilon: 2));
+
+    // A back gesture starts the flight home at once and tracks it linearly.
+    final route = ModalRoute.of(tester.element(find.byType(KDabbaRings)))! as PageRoute<void>;
+    route.handleStartBackGesture(progress: 1.0);
+    await tester.pump();
+    route.handleUpdateBackGestureProgress(progress: 0.5);
+    await tester.pump();
+    final dragged = tester.getRect(find.byType(KDabbaRings));
+    expect(dragged.center.dy, moreOrLessEquals((from.center.dy + to.center.dy) / 2, epsilon: 2));
+    route.handleCancelBackGesture();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }
