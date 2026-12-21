@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -120,35 +122,81 @@ class _KRollingNumberState extends State<KRollingNumber> {
       child: Semantics(
         label: widget.semanticsLabel ?? text,
         excludeSemantics: true,
-        // KEaseSize: AnimatedSize asserts at the zero duration reduced
-        // motion gives when the digit count changes.
-        child: KEaseSize(
-          duration: widget.duration ?? KRollingNumber.rollDuration,
-          curve: KRollingNumber.rollCurve,
-          alignment: widget.alignment,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              for (var i = 0; i < n; i++)
-                // Keyed from the right so adding a digit on the left doesn't
-                // make every other column roll.
-                _isDigit(text.codeUnitAt(i))
-                    ? _DigitColumn(
-                        key: ValueKey('d${n - i}'),
-                        digit: text.codeUnitAt(i) - 48,
-                        style: st,
-                        duration: d,
-                        fromZero: newFromZero,
-                        direction: _direction,
-                      )
-                    : Text(text[i], key: ValueKey('c${n - i}${text[i]}'), style: st),
-            ],
-          ),
-          ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // The number scales with the user's text size, never shrinks
+            // below its normal size and is never cut. A hero number may cap
+            // its own growth: in a slot too narrow for the full scale it
+            // grows as far as the slot allows; in a slot too narrow even at
+            // its normal size it overhangs the slot instead of breaking the
+            // layout.
+            final scaler = MediaQuery.textScalerOf(context);
+            final size = st.fontSize ?? 14;
+            final want = scaler.scale(size) / size;
+            var fitted = scaler;
+            if (want > 1 && box.maxWidth.isFinite) {
+              final natural = _naturalWidth(text, st);
+              if (natural * want > box.maxWidth) {
+                fitted = TextScaler.linear(math.max(1.0, box.maxWidth / natural));
+              }
+            }
+            return OverflowBox(
+              fit: OverflowBoxFit.deferToChild,
+              maxWidth: double.infinity,
+              alignment: widget.alignment,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: fitted),
+                child: KEaseSize(
+                  duration: widget.duration ?? KRollingNumber.rollDuration,
+                  curve: KRollingNumber.rollCurve,
+                  alignment: widget.alignment,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      for (var i = 0; i < n; i++)
+                        // Keyed from the right so adding a digit on the left
+                        // doesn't make every other column roll.
+                        _isDigit(text.codeUnitAt(i))
+                            ? _DigitColumn(
+                                key: ValueKey('d${n - i}'),
+                                digit: text.codeUnitAt(i) - 48,
+                                style: st,
+                                duration: d,
+                                fromZero: newFromZero,
+                                direction: _direction,
+                              )
+                            : Text(text[i], key: ValueKey('c${n - i}${text[i]}'), style: st),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
+  }
+
+  // Width of [text] at its normal size (tabular digits, no text scaling).
+  String? _measuredText;
+  TextStyle? _measuredStyle;
+  double _natural = 0;
+
+  double _naturalWidth(String text, TextStyle style) {
+    if (text == _measuredText && style == _measuredStyle) return _natural;
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: TextScaler.noScaling,
+      maxLines: 1,
+    )..layout();
+    _natural = tp.width;
+    tp.dispose();
+    _measuredText = text;
+    _measuredStyle = style;
+    return _natural;
   }
 
   static bool _isDigit(int c) => c >= 48 && c <= 57;

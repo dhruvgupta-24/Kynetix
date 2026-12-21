@@ -71,4 +71,32 @@ void main() {
     final h1 = tester.getSize(find.byType(KRollingNumber)).height;
     expect(h2, greaterThan(h1 * 1.8));
   });
+
+  testWidgets('in a narrow slot it grows as far as the slot allows, never below normal size', (tester) async {
+    Widget slot(double w, double scale) => MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(width: w, child: Center(child: KRollingNumber('2,181', style: const TextStyle(fontSize: 20)))),
+              ),
+            ),
+          ),
+        );
+    await tester.pumpWidget(slot(400, 1));
+    final normal = tester.getSize(find.byType(KRollingNumber)).width;
+
+    // 2x would need twice the width; the slot only has 1.5x: no overflow,
+    // and it fills the slot instead of shrinking back.
+    await tester.pumpWidget(slot(normal * 1.5, 2));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(KRollingNumber)).width, closeTo(normal * 1.5, 1));
+
+    // Narrower than its normal size: it overhangs, never shrinks or breaks.
+    await tester.pumpWidget(slot(normal * 0.6, 2));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(Row).first).width, closeTo(normal, 1));
+  });
 }
