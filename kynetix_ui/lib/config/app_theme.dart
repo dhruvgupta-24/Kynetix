@@ -1536,6 +1536,9 @@ class _GradientCircularProgressPainter extends CustomPainter {
 }
 
 // ─── KAnimatedCount ──────────────────────────────────────────────────────────
+// A number that counts to its new value when it changes (KMotion.standard,
+// from whatever is on screen). It shows its value at once on first mount,
+// and screen readers only ever hear the settled value.
 
 class KAnimatedCount extends StatefulWidget {
   final num value;
@@ -1563,56 +1566,40 @@ class KAnimatedCount extends StatefulWidget {
 
 class _KAnimatedCountState extends State<KAnimatedCount>
     with SingleTickerProviderStateMixin {
+  // A count runs from [_from] to [_to] as the controller goes 0 to 1.
   late final AnimationController _controller;
-  late Animation<double> _animation;
-  double _oldValue = 0.0;
+  late double _from;
+  late double _to;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 800),
-    );
-    _animation = _controller.drive(
-      Tween<double>(begin: 0.0, end: widget.value.toDouble())
-          .chain(CurveTween(curve: Curves.easeOutCubic)),
-    );
-    _oldValue = widget.value.toDouble();
+    // The first frame shows the value itself: no count-up on every mount
+    // (tab returns, rebuilt lists), which also kept a screen reader from
+    // ever catching a half-counted number.
+    _from = _to = widget.value.toDouble();
+    _controller = AnimationController(vsync: this, duration: KMotion.standard, value: 1);
   }
 
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _controller.duration = KMotion.of(
-      context,
-      const Duration(milliseconds: 800),
-    );
-    if (!_started) {
-      _started = true;
-      if (_controller.duration == Duration.zero) {
-        _controller.value = 1.0;
-      } else {
-        _controller.forward();
-      }
-    }
-  }
+  /// The number on screen right now.
+  double get _shown => _from + (_to - _from) * KMotion.easeOut.transform(_controller.value);
 
   @override
   void didUpdateWidget(covariant KAnimatedCount oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) {
-      _oldValue = oldWidget.value.toDouble();
-      // `drive` keeps no listener on the controller, so replacing the
-      // animation on every value change leaks nothing.
-      _animation = _controller.drive(
-        Tween<double>(begin: _oldValue, end: widget.value.toDouble())
-            .chain(CurveTween(curve: Curves.easeOutCubic)),
-      );
-      _controller.reset();
-      _controller.forward();
+    final next = widget.value.toDouble();
+    if (next == _to) return;
+    // Count from what is on screen, so a change mid-count carries on from
+    // there instead of jumping back to the old target.
+    _from = _shown;
+    _to = next;
+    final d = KMotion.of(context, KMotion.standard);
+    if (d == Duration.zero) {
+      _controller.value = 1;
+    } else {
+      _controller
+        ..duration = d
+        ..forward(from: 0);
     }
   }
 
@@ -1622,22 +1609,23 @@ class _KAnimatedCountState extends State<KAnimatedCount>
     super.dispose();
   }
 
+  String _format(double v) {
+    final text = widget.decimalPlaces == 0
+        ? (widget.thousandsSeparator ? thousands(v) : v.round().toString())
+        : v.toStringAsFixed(widget.decimalPlaces);
+    return '${widget.prefix}$text${widget.suffix}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, child) {
-        final current = _animation.value;
-        final text = widget.decimalPlaces == 0
-            ? (widget.thousandsSeparator
-                  ? thousands(current)
-                  : current.round().toString())
-            : current.toStringAsFixed(widget.decimalPlaces);
-        return Text(
-          '${widget.prefix}$text${widget.suffix}',
-          style: widget.style,
-        );
-      },
+    // Screen readers get the settled value only, never the moving digits.
+    return Semantics(
+      label: _format(_to),
+      excludeSemantics: true,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) => Text(_format(_shown), style: widget.style),
+      ),
     );
   }
 }
