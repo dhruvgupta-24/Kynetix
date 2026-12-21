@@ -2,10 +2,12 @@
 //
 // Memoized view model for the WorkoutScreen dashboard.
 //
-// All heavy analytics computations (session iteration, trend calculation,
-// PR detection) are performed ONCE in the factory constructor, which is called
-// from _WorkoutScreenState._onServiceChange() — i.e., only when WorkoutService
-// notifies listeners (a data write), NOT during scroll or build.
+// All heavy analytics (session iteration, trends, PR detection) run ONCE in
+// the factory constructor. WorkoutScreen calls it when WorkoutService or the
+// day logs change while the Train tab is visible; while the tab is hidden
+// (or under the live session) a change only marks the numbers stale, and
+// they are worked out once when the tab shows again. Never during scroll or
+// build.
 //
 // Widget build methods read pre-computed fields directly — O(1) field access.
 // This ensures 60fps scrolling on lower-end Android devices.
@@ -95,8 +97,7 @@ class WorkoutDashboardViewModel {
       ),
     );
 
-    // Total PRs all-time, in one pass over history (this rebuilds on every
-    // logged set while a workout runs).
+    // Total PRs all-time, in one pass over history.
     final totalPrs = svc.countPersonalRecords();
 
     final weeklyHypertrophy = HypertrophyVolumeService.compute(
