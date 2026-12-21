@@ -163,7 +163,8 @@ void main() {
         final at = DateTime(d.year, d.month, d.day, h, m);
         final r = await price(text);
         log.add(section, MealEntry(
-          id: 'demo_${dateKey(d).replaceAll('-', '')}_${section.name}',
+          // Two snacks can share a section, so snacks carry their time too.
+          id: 'demo_${dateKey(d).replaceAll('-', '')}_${section.name}${section == MealSection.eveningSnack ? '_$h' : ''}',
           rawInput: text,
           result: r,
           addedAt: at,
@@ -174,7 +175,11 @@ void main() {
           finalSavedInput: text,
         ));
       }
-      days.add(CloudSyncService.dayMergeParams(dateKey(d), log, const {}));
+      // An earlier build gave both snacks one id; retire it (the server keeps
+      // the tombstone, so the old copy never comes back).
+      days.add(CloudSyncService.dayMergeParams(dateKey(d), log, {
+        'demo_${dateKey(d).replaceAll('-', '')}_eveningSnack': DateTime(today.year, today.month, today.day).toUtc().toIso8601String(),
+      }));
       var kcal = 0.0, protein = 0.0;
       for (final sec in MealSection.values) {
         for (final e in log.entriesFor(sec)) {
