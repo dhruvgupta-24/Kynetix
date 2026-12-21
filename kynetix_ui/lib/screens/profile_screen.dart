@@ -717,21 +717,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final sections = <Widget>[
-      _buildProfileCard(),
-      _buildAppearanceCard(),
-      _buildBodyCard(),
-      _buildGoalCard(),
-      _buildNutritionTargetsCard(),
-      _buildLiftingMetricsCard(),
-      _buildHealthCard(),
-      if (TeenMode.isMinor(_profile)) _buildTeenCard(),
-      _buildAiCard(),
+    // Builders, not widgets: the list builds a section only when it scrolls
+    // into view, so the push doesn't pay for all thirteen.
+    final sections = <Widget Function()>[
+      _buildProfileCard,
+      _buildAppearanceCard,
+      _buildBodyCard,
+      _buildGoalCard,
+      _buildNutritionTargetsCard,
+      _buildLiftingMetricsCard,
+      _buildHealthCard,
+      if (TeenMode.isMinor(_profile)) _buildTeenCard,
+      _buildAiCard,
       // Food library and Insights live on the Profile tab, one tap from here.
-      _buildFeedbackCard(),
-      _buildAboutCard(),
-      _buildPrivacyCard(),
-      _buildAccountCard(),
+      _buildFeedbackCard,
+      _buildAboutCard,
+      _buildPrivacyCard,
+      _buildAccountCard,
     ];
 
     return KPage(
@@ -748,33 +750,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         title: Text('Settings', style: KText.h2),
       ),
-      // Built eagerly (not lazily) so the one-shot entrance plays once on
-      // mount and never replays while scrolling.
-      // Rows carry their own 16dp inset, so the page itself runs nearly
+      // The page push is the entrance: sections don't stagger in on top of
+      // it. Rows carry their own 16dp inset, so the page itself runs nearly
       // edge to edge: sections read as one editorial list, not a card stack.
-      body: SingleChildScrollView(
+      body: ListView.builder(
         padding: EdgeInsets.fromLTRB(
           KSpacing.xs,
           KSpacing.xs,
           KSpacing.xs,
           MediaQuery.paddingOf(context).bottom + KSpacing.xxxl,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < sections.length; i++)
-              Padding(
-                padding: EdgeInsets.only(
-                  top: i == 0
-                      ? 0
-                      : (i == sections.length - 1
-                            ? KSpacing.xxxl + KSpacing.sm
-                            : KSpacing.xxxl),
-                ),
-                child: KReveal(index: i, child: sections[i]),
-              ),
+        itemCount: sections.length + 1,
+        itemBuilder: (context, i) {
+          if (i == sections.length) {
             // The sign-off: the mark, quiet, and the line under it.
-            Padding(
+            return Padding(
               padding: const EdgeInsets.only(top: KSpacing.xxxl + KSpacing.lg),
               child: Column(
                 children: [
@@ -783,9 +773,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Text('Real food. Real lifts.', style: KText.caption.copyWith(color: KColor.textMuted)),
                 ],
               ),
+            );
+          }
+          return Padding(
+            padding: EdgeInsets.only(
+              top: i == 0
+                  ? 0
+                  : (i == sections.length - 1
+                        ? KSpacing.xxxl + KSpacing.sm
+                        : KSpacing.xxxl),
             ),
-          ],
-        ),
+            child: sections[i](),
+          );
+        },
       ),
     );
   }
@@ -1623,6 +1623,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             highlightColor: Colors.transparent,
           ),
           child: ExpansionTile(
+            // Settings builds sections lazily; the key keeps open/closed
+            // when this one scrolls out of view and back.
+            key: const PageStorageKey<String>('settings-ai-details'),
             tilePadding: const EdgeInsets.symmetric(horizontal: KSpacing.lg),
             childrenPadding: const EdgeInsets.only(bottom: KSpacing.sm),
             expansionAnimationStyle: AnimationStyle(
@@ -3183,8 +3186,8 @@ class _StatTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Rolls up from 0 when the screen opens, then rolls only the
-          // digits that change after an edit.
+          // Settled when the screen opens; after an edit only the digits
+          // that change roll.
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Row(
@@ -3195,7 +3198,6 @@ class _StatTile extends StatelessWidget {
                 KRollingNumber(
                   _fmt(value.isFinite ? value : 0),
                   style: KText.numMedium.copyWith(fontSize: 19),
-                  fromZero: true,
                   alignment: Alignment.center,
                 ),
                 Text(

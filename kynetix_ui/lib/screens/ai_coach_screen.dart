@@ -1021,17 +1021,28 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   }
 
   Widget _emptyList(int i, KynoBrief? brief, String? first, String hello, List<KynoCoachingInsight> insights) {
+    // One entrance, capped: steps 45 ms apart, no more than five, each a
+    // 12 px rise over standard, so the cascade lands well inside half a second.
+    Widget reveal(Widget child, {double rise = 12}) => KReveal(
+          index: i++,
+          maxIndex: 5,
+          stagger: const Duration(milliseconds: 45),
+          rise: rise,
+          duration: KMotion.standard,
+          curve: KMotion.easeOut,
+          child: child,
+        );
+
     return ListView(
       controller: _emptyScrollCtrl,
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, KSpacing.xxl),
       children: [
         if (!widget.embedded) ...[
-          KReveal(index: i++, child: Center(child: KynoAvatar(size: 104, mood: _mood))),
+          reveal(Center(child: KynoAvatar(size: 104, mood: _mood))),
           const SizedBox(height: KSpacing.lg),
         ],
-        KReveal(
-          index: i++,
-          child: Semantics(
+        reveal(
+          Semantics(
             header: true,
             child: Text(
               first == null ? '$hello.' : '$hello, $first.',
@@ -1040,9 +1051,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           ),
         ),
         const SizedBox(height: KSpacing.sm),
-        KReveal(
-          index: i++,
-          child: Text(
+        reveal(
+          Text(
             _isToday
                 ? "I've read your last two weeks: meals, lifts, steps and weight. Ask me anything, "
                     "or start with one of these."
@@ -1052,17 +1062,16 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         ),
         if (brief != null) ...[
           const SizedBox(height: KSpacing.xl),
-          KReveal(index: i++, child: _TodayBand(brief: brief)),
+          reveal(_TodayBand(brief: brief)),
         ],
         if (_isToday) ...[
           const SizedBox(height: KSpacing.lg),
-          KReveal(index: i++, child: _buildFocusModes()),
+          reveal(_buildFocusModes()),
         ],
         if (insights.isNotEmpty) ...[
           const SizedBox(height: KSpacing.lg),
-          KReveal(
-            index: i++,
-            child: _CheckInCard(
+          reveal(
+            _CheckInCard(
               insight: insights.first,
               onAsk: () => _send('Tell me more about this: ${insights.first.title}'),
               onDismiss: () => setState(() {
@@ -1072,9 +1081,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           ),
         ],
         const SizedBox(height: KSpacing.xl),
-        KReveal(
-          index: i++,
-          child: Semantics(
+        reveal(
+          Semantics(
             header: true,
             child: Text(
               'Try asking',
@@ -1084,17 +1092,12 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         ),
         const SizedBox(height: KSpacing.xs),
         for (final s in _suggestions(brief))
-          KReveal(
-            index: i++,
-            rise: 8,
-            child: _QuickChip(label: s, onTap: () => _send(s)),
-          ),
+          reveal(_QuickChip(label: s, onTap: () => _send(s)), rise: 8),
         Container(height: 1, color: _hairline()),
         const SizedBox(height: KSpacing.xl),
         // Image upload hint: a quiet note, not a card.
-        KReveal(
-          index: i++,
-          child: Row(
+        reveal(
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
