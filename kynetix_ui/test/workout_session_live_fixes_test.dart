@@ -564,24 +564,22 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('the readout holds still as the weight crosses 100 kg', (tester) async {
-      await pumpSession(tester, const [deck], name: 'Readout slots');
+    testWidgets('the readout digits never shrink as the weight crosses 100 kg', (tester) async {
+      // One line on real phones is checked with the real fonts in
+      // workout_readout_real_font_test.dart (the test font is a full em wide).
+      await pumpSession(tester, const [deck], name: 'Readout digits');
       // The readout's units (18 px), not the header's "kg" meta.
       final kg = find.byWidgetPredicate((w) => w is Text && w.data == ' kg' && w.style?.fontSize == 18);
-      final reps = find.byWidgetPredicate((w) => w is Text && w.data == ' reps' && w.style?.fontSize == 18);
       expect(kg, findsOneWidget);
-      // Walk the weight up past 100 with the +5 stepper.
-      Rect? kgAt, repsAt;
+      double? heroSize;
       for (var i = 0; i < 14; i++) {
         await tester.tap(find.text('+5').first);
         await tester.pumpAndSettle();
-        final k = tester.getRect(kg.first), r = tester.getRect(reps.first);
-        if (kgAt != null) {
-          expect(k, kgAt, reason: 'the unit never shifts as digits are added');
-          expect(r, repsAt);
-        }
-        kgAt = k;
-        repsAt = r;
+        expect(tester.takeException(), isNull);
+        // The hero digits keep one size whatever the digit count.
+        final hero = tester.widgetList<KRollingNumber>(find.byType(KRollingNumber)).first.style.fontSize;
+        heroSize ??= hero;
+        expect(hero, heroSize, reason: 'the digits never shrink to fit');
       }
       expect(find.ancestor(of: kg.first, matching: find.byType(FittedBox)), findsNothing, reason: 'nothing shrinks to fit');
     });

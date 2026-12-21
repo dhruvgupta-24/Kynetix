@@ -4151,13 +4151,13 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     );
   }
 
-  /// The set you are about to lift, as big as the console allows. Each
-  /// number sits in a fixed slot sized for its widest value ("888.5" kg,
-  /// "888" reps), so nothing reflows or shrinks as digits come and go. One
-  /// line when "888.5 kg × 888 reps" fits at this width and text size, two
-  /// lines (weight, then reps) when it doesn't. Only at the largest text
-  /// sizes on a narrow phone do the hero digits cap their own growth so a
-  /// line still fits; the units keep the user's size.
+  /// The set you are about to lift, on one line: "57.5 kg × 8 reps", set
+  /// tight and centred. The digit size is fixed from the widest realistic
+  /// set ("888.5 kg × 88 reps") at this width and text size, so the digits
+  /// never shrink as they change; the line only re-centres when a digit is
+  /// added (eased when a stepper rolls it). Only when even that line can't
+  /// fit at three quarters of the hero size (very large text on a narrow
+  /// phone) does it stack weight over reps. The units keep the user's size.
   Widget _buildReadout() {
     // A driven wheel (or reduced motion) shows plain digits that follow it
     // frame for frame; stepper taps and ghost-chip loads roll (quick).
@@ -4192,10 +4192,10 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
             return w;
           }
 
-          // Widest values: the hero part scales with the digits, the rest
-          // (units, "×", "BW +") stays at the user's text size.
-          final weightDigits = width('888.5', heroBase) + 2;
-          final repsDigits = width('888', heroBase) + 2;
+          // Widest realistic values: the hero part scales with the digits,
+          // the rest (units, "×", "BW +") stays at the user's text size.
+          final weightDigits = max(width('888.5', heroBase), width(amount(_isBodyweight ? load : _selectedWeight), heroBase));
+          final repsDigits = max(width('88', heroBase), width('$_selectedReps', heroBase));
           final bw = _isBodyweight ? width('BW', heroBase) : 0.0;
           final lead = _isBodyweight ? width(' + ', plus) : 0.0;
           final kg = width(' kg', unit);
@@ -4203,8 +4203,12 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           final timesW = width('×', times) + gap * 2;
           final line1Hero = bw + weightDigits, line1Rest = lead + kg;
           final line2Hero = repsDigits, line2Rest = timesW - gap + repsUnit;
-          final oneLine = line1Hero + line1Rest + timesW + repsDigits + repsUnit <= c.maxWidth;
-          var k = 1.0;
+          final oneHero = line1Hero + repsDigits;
+          final oneRest = line1Rest + timesW + repsUnit;
+          // One line at full size, or scaled down to at most three quarters.
+          final oneK = oneHero + oneRest <= c.maxWidth ? 1.0 : (c.maxWidth - oneRest) / oneHero;
+          final oneLine = oneK >= 0.75;
+          var k = oneLine ? oneK : 1.0;
           if (!oneLine) {
             for (final (hero, rest) in [(line1Hero, line1Rest), (line2Hero, line2Rest)]) {
               if (hero + rest > c.maxWidth && hero > 0) k = min(k, (c.maxWidth - rest) / hero);
@@ -4213,20 +4217,16 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           }
           final hero = k < 1 ? heroBase.copyWith(fontSize: heroBase.fontSize! * k) : heroBase;
 
-          Widget slot(double w, String text) => SizedBox(
-                width: w * k,
-                child: roll
-                    ? KRollingNumber(text, style: hero, duration: KMotion.quick)
-                    : Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: Text(
-                          text,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: hero.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                        ),
-                      ),
-              );
+          // Tight: the number hugs its unit. Tabular digits keep the width
+          // steady while the digit count stays the same.
+          Widget slot(String text) => roll
+              ? KRollingNumber(text, style: hero, duration: KMotion.quick)
+              : Text(
+                  text,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: hero.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                );
           final weightGroup = Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -4237,11 +4237,11 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                 Text('BW', style: hero),
                 if (load > 0) ...[
                   Text(' + ', style: plus),
-                  slot(weightDigits, amount(load)),
+                  slot(amount(load)),
                   Text(' kg', style: unit),
                 ],
               ] else ...[
-                slot(weightDigits, amount(_selectedWeight)),
+                slot(amount(_selectedWeight)),
                 Text(' kg', style: unit),
               ],
             ],
@@ -4251,7 +4251,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              slot(repsDigits, '$_selectedReps'),
+              slot('$_selectedReps'),
               Text(' reps', style: unit),
             ],
           );
