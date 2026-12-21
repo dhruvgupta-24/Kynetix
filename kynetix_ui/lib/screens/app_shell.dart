@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'birthday_screen.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -855,7 +856,7 @@ Widget debugShellDock({
       action: action,
     );
 
-class _KDock extends StatelessWidget {
+class _KDock extends StatefulWidget {
   const _KDock({
     required this.currentIndex,
     required this.onTap,
@@ -873,6 +874,9 @@ class _KDock extends StatelessWidget {
 
   /// Optional primary action shown as a round button right of the island.
   final VoidCallback? action;
+
+  @override
+  State<_KDock> createState() => _KDockState();
 
   static const _items = [
     _NavItemData(icon: KIcons.plate, label: 'Nutrition'),
@@ -909,71 +913,6 @@ class _KDock extends StatelessWidget {
       );
 
   static double _glyphWidth(_NavItemData item) => item.kind == _NavKind.avatar ? 32 : 22;
-
-  @override
-  Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    final dur = KMotion.of(context, KMotion.emphasized);
-    const curve = KMotion.emphasizedCurve;
-    // Content dissolves into the page colour before it reaches the island,
-    // so nothing reads through the gaps around the floating chrome.
-    final screenW = MediaQuery.sizeOf(context).width;
-    final hPad = screenW < 370 ? 12.0 : 20.0;
-    // Each tab's name measured once per build at the user's text size (and
-    // bold text setting, as Text applies it), never clamped. The layout
-    // widens the open pill to fit it, and drops the name to the icon alone
-    // only when even that can't fit: nothing is ever cut off.
-    final scaler = MediaQuery.textScalerOf(context);
-    final base = DefaultTextStyle.of(context).style.merge(labelStyle(KColor.textPrimary));
-    final style = MediaQuery.boldTextOf(context) ? base.merge(const TextStyle(fontWeight: FontWeight.bold)) : base;
-    final labels = <Size>[];
-    for (final item in _items) {
-      final tp = TextPainter(
-        text: TextSpan(text: item.label, style: style),
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout();
-      labels.add(tp.size);
-      tp.dispose();
-    }
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [KColor.bg.withValues(alpha: 0), KColor.bg.withValues(alpha: 0.85), KColor.bg],
-          stops: const [0, 0.45, 1],
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(hPad, 16, hPad, bottom + 12),
-        child: SizedBox(
-          height: _height,
-          child: LayoutBuilder(
-            builder: (context, box) => TweenAnimationBuilder<double>(
-              tween: Tween(end: currentIndex.toDouble()),
-              duration: dur,
-              curve: curve,
-              // Shrinking gets out of the content's way at the standard
-              // pace; growing back answers a scroll up or a tap faster.
-              builder: (context, sel, _) => TweenAnimationBuilder<double>(
-                tween: Tween(end: compact ? 1 : 0),
-                duration: KMotion.of(context, compact ? KMotion.standard : KMotion.tab),
-                curve: KMotion.easeOut,
-                builder: (context, shrink, _) => TweenAnimationBuilder<double>(
-                  tween: Tween(end: action == null ? 0 : 1),
-                  duration: dur,
-                  curve: curve,
-                  builder: (context, act, _) => _frame(box.maxWidth, sel, shrink, act, labels),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   /// How much of tab [i]'s name shows when it is [f] open. The tab being
   /// left lets go of its name early, the tab being opened unrolls its name
@@ -1090,6 +1029,7 @@ class _KDock extends StatelessWidget {
                 child: Stack(
                   children: [
                     Positioned(
+                      key: const ValueKey('dock-pill'),
                       left: pillL,
                       top: _inset,
                       bottom: _inset,
@@ -1107,6 +1047,11 @@ class _KDock extends StatelessWidget {
                     for (var i = 0; i < n; i++)
                       if (widths[i] > 0.5)
                         Positioned(
+                          // Keyed: as the island shrinks, tabs drop out of
+                          // this list, and without keys the survivors would
+                          // be matched by position and their avatar or
+                          // Kyno's mark remounted.
+                          key: ValueKey('dock-item-$i'),
                           left: lefts[i],
                           top: _inset,
                           bottom: _inset,
@@ -1147,6 +1092,115 @@ class _KDock extends StatelessWidget {
       ],
     );
   }
+}
+
+// The pill rides one spring (stiffness 380, damping ratio 0.8, ~320 ms to
+// settle) that keeps its velocity when retargeted, like KSegmented's thumb:
+// a second tap mid-glide carries on instead of restarting from rest.
+class _KDockState extends State<_KDock> with SingleTickerProviderStateMixin {
+  static final SpringDescription _spring =
+      SpringDescription.withDampingRatio(mass: 1, stiffness: 380, ratio: 0.8);
+  static const Tolerance _rest = Tolerance(distance: 0.002, velocity: 0.05);
+
+  // Which tab the pill is on, in tab units (fractional mid-glide).
+  late final AnimationController _sel;
+
+  @override
+  void initState() {
+    super.initState();
+    _sel = AnimationController.unbounded(vsync: this, value: widget.currentIndex.toDouble());
+  }
+
+  @override
+  void didUpdateWidget(covariant _KDock old) {
+    super.didUpdateWidget(old);
+    if (old.currentIndex == widget.currentIndex) return;
+    final target = widget.currentIndex.toDouble();
+    if (KMotion.reduced(context)) {
+      _sel.value = target;
+      return;
+    }
+    // Stops once it is within 0.2% of a tab and slower than 0.05 tabs/s
+    // (well under a pixel): no frames are spent creeping the last hair.
+    _sel.animateWith(SpringSimulation(_spring, _sel.value, target, _sel.velocity, tolerance: _rest));
+  }
+
+  @override
+  void dispose() {
+    _sel.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    // Content dissolves into the page colour before it reaches the island,
+    // so nothing reads through the gaps around the floating chrome.
+    final screenW = MediaQuery.sizeOf(context).width;
+    final hPad = screenW < 370 ? 12.0 : 20.0;
+    // Each tab's name measured once per build at the user's text size (and
+    // bold text setting, as Text applies it), never clamped. The layout
+    // widens the open pill to fit it, and drops the name to the icon alone
+    // only when even that can't fit: nothing is ever cut off.
+    final scaler = MediaQuery.textScalerOf(context);
+    final base = DefaultTextStyle.of(context).style.merge(_KDock.labelStyle(KColor.textPrimary));
+    final style = MediaQuery.boldTextOf(context) ? base.merge(const TextStyle(fontWeight: FontWeight.bold)) : base;
+    final labels = <Size>[];
+    for (final item in _KDock._items) {
+      final tp = TextPainter(
+        text: TextSpan(text: item.label, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      labels.add(tp.size);
+      tp.dispose();
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [KColor.bg.withValues(alpha: 0), KColor.bg.withValues(alpha: 0.85), KColor.bg],
+          stops: const [0, 0.45, 1],
+        ),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(hPad, 16, hPad, bottom + 12),
+        child: SizedBox(
+          height: _KDock._height,
+          child: LayoutBuilder(
+            builder: (context, box) => AnimatedBuilder(
+              animation: _sel,
+              // Shrinking gets out of the content's way at the standard
+              // pace; growing back answers a scroll up or a tap faster.
+              builder: (context, _) => TweenAnimationBuilder<double>(
+                tween: Tween(end: w.compact ? 1 : 0),
+                duration: KMotion.of(context, w.compact ? KMotion.standard : KMotion.tab),
+                curve: KMotion.easeOut,
+                builder: (context, shrink, _) => TweenAnimationBuilder<double>(
+                  tween: Tween(end: w.action == null ? 0 : 1),
+                  duration: KMotion.of(context, KMotion.standard),
+                  curve: KMotion.easeOut,
+                  // The spring may pass its target by a hair; the layout
+                  // never reads past the first or last tab.
+                  builder: (context, act, _) => w._frame(
+                    box.maxWidth,
+                    _sel.value.clamp(0.0, _KDock._items.length - 1.0),
+                    shrink,
+                    act,
+                    labels,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
 }
 
 /// Round ember button beside the island (Nutrition: "Log a meal").
