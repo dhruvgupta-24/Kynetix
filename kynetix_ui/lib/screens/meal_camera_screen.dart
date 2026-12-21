@@ -1657,6 +1657,8 @@ class _ResultPanel extends StatelessWidget {
                   label: anyUnsure ? 'Log as is' : 'Review',
                   outlined: true,
                   onTap: anyUnsure ? onLog : onReview,
+                  // Opening the editor is navigation; its save buzzes once.
+                  haptic: anyUnsure && !fill,
                 ),
               ),
               const SizedBox(width: KSpacing.md),
@@ -1664,6 +1666,7 @@ class _ResultPanel extends StatelessWidget {
                 child: KButton(
                   label: anyUnsure ? 'Review' : (fill ? 'Use these' : 'Log meal'),
                   onTap: anyUnsure ? onReview : onLog,
+                  haptic: !anyUnsure && !fill,
                 ),
               ),
             ],

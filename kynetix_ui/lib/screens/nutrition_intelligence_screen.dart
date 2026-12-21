@@ -319,7 +319,7 @@ class _NutritionIntelligenceScreenState extends State<NutritionIntelligenceScree
     final action = item.isFiltered
         ? KTextAction('Clear search', onTap: () => _searchCtrl.clear())
         : (AppShell.addMealAction.value != null
-            ? KTextAction('Log a meal', onTap: _logMealFromEmpty)
+            ? KTextAction('Log a meal', onTap: _logMealFromEmpty, haptic: false)
             : null);
     // Inline and left-aligned: an empty list is a sentence, not a poster.
     return Padding(

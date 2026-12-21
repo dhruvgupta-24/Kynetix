@@ -317,10 +317,9 @@ class _PickRow extends StatelessWidget {
       return Semantics(label: '${pick.name}, ${pick.serving}, $amount', excludeSemantics: true, child: row);
     }
     return Pressable(
-      onTap: () {
-        KHaptics.select();
-        onLogFood!(pick.logText);
-      },
+      // Opens the meal editor prefilled: navigation, so no buzz here; the
+      // editor's save is the one commit haptic.
+      onTap: () => onLogFood!(pick.logText),
       semanticLabel: 'Log ${pick.name}, ${pick.serving}, $amount',
       borderRadius: KRadius.sm,
       scale: 0.985,
