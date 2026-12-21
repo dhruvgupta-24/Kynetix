@@ -11,7 +11,8 @@ import 'package:kynetix/config/app_theme.dart' show KButton;
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/widgets/k_success_check.dart';
 import 'package:kynetix/widgets/k_ticking_text.dart';
-import 'package:kynetix/config/app_theme.dart' show KColor;
+import 'package:kynetix/config/app_theme.dart' show KColor, KMotion;
+import 'package:kynetix/ui/k_rolling.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -499,6 +500,103 @@ void main() {
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
       expect(find.text('Log set 2'), findsOneWidget);
+    });
+  });
+
+  group('Dial and readout', () {
+    const deck = Exercise(id: 'dr_deck', name: 'Pec Deck', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 4);
+
+    /// The hero readout's rolling numbers (weight, reps), in tree order.
+    List<KRollingNumber> heroNumbers(WidgetTester tester) => tester
+        .widgetList<KRollingNumber>(find.byType(KRollingNumber))
+        .where((n) => (n.style.fontSize ?? 0) >= 30)
+        .toList();
+
+    testWidgets('a dragged wheel moves the readout at once; a stepper tap rolls it', (tester) async {
+      await pumpSession(tester, const [deck], name: 'Readout timing');
+      final wheel = find.byType(ListWheelScrollView).first;
+      final gesture = await tester.startGesture(tester.getCenter(wheel));
+      await gesture.moveBy(const Offset(0, -30));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -60));
+      await tester.pump();
+      // Plain digits while the wheel is driven: nothing rolls behind it.
+      expect(heroNumbers(tester), isEmpty, reason: 'the readout keeps up with the wheel');
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('+5').first);
+      await tester.pump();
+      expect(heroNumbers(tester).first.duration, KMotion.quick);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a fast fling does not rattle: ticks are spaced and far fewer than detents', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final tickTimes = <int>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          tickTimes.add(tester.binding.clock.now().microsecondsSinceEpoch ~/ 1000);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await pumpSession(tester, const [deck], name: 'Wheel ticks');
+      double weight() => double.parse(RegExp(r'([\d.]+) kilograms')
+          .firstMatch(tester.getSemantics(find.bySemanticsLabel(RegExp(r'^Next set: '))).label)!
+          .group(1)!);
+      final before = weight();
+      tickTimes.clear();
+
+      await tester.fling(find.byType(ListWheelScrollView).first, const Offset(0, -400), 4000);
+      // Real frames are ~16 ms apart.
+      for (var i = 0; i < 150; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      final detents = ((weight() - before).abs() / 0.5).round();
+      expect(detents, greaterThanOrEqualTo(20), reason: 'the fling crossed plenty of detents');
+      expect(tickTimes, isNotEmpty);
+      expect(tickTimes.length, lessThan(detents ~/ 2), reason: 'one tick per 0.5 kg detent is a rattle');
+      for (var i = 1; i < tickTimes.length; i++) {
+        expect(tickTimes[i] - tickTimes[i - 1], greaterThanOrEqualTo(50), reason: 'ticks are at least 50 ms apart');
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('the readout holds still as the weight crosses 100 kg', (tester) async {
+      await pumpSession(tester, const [deck], name: 'Readout slots');
+      // The readout's units (18 px), not the header's "kg" meta.
+      final kg = find.byWidgetPredicate((w) => w is Text && w.data == ' kg' && w.style?.fontSize == 18);
+      final reps = find.byWidgetPredicate((w) => w is Text && w.data == ' reps' && w.style?.fontSize == 18);
+      expect(kg, findsOneWidget);
+      // Walk the weight up past 100 with the +5 stepper.
+      Rect? kgAt, repsAt;
+      for (var i = 0; i < 14; i++) {
+        await tester.tap(find.text('+5').first);
+        await tester.pumpAndSettle();
+        final k = tester.getRect(kg.first), r = tester.getRect(reps.first);
+        if (kgAt != null) {
+          expect(k, kgAt, reason: 'the unit never shifts as digits are added');
+          expect(r, repsAt);
+        }
+        kgAt = k;
+        repsAt = r;
+      }
+      expect(find.ancestor(of: kg.first, matching: find.byType(FittedBox)), findsNothing, reason: 'nothing shrinks to fit');
+    });
+
+    testWidgets('large text stacks the readout on two lines without shrinking or overflow', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpSession(tester, const [deck], name: 'Readout large text', size: const Size(720, 2400));
+      expect(tester.takeException(), isNull);
+      final kg = find.byWidgetPredicate((w) => w is Text && w.data == ' kg' && w.style?.fontSize == 18);
+      final reps = find.byWidgetPredicate((w) => w is Text && w.data == ' reps' && w.style?.fontSize == 18);
+      final kgTop = tester.getTopLeft(kg).dy;
+      final repsTop = tester.getTopLeft(reps).dy;
+      expect(repsTop, greaterThan(kgTop + 10), reason: 'weight on one line, reps on the next');
+      expect(find.ancestor(of: kg, matching: find.byType(FittedBox)), findsNothing);
     });
   });
 }

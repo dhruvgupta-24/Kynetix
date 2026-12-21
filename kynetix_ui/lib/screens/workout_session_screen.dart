@@ -2918,6 +2918,11 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
   int? _durationSeconds;
   double? _distanceMeters;
 
+  /// A finger is driving a wheel: the readout follows it at once (no roll
+  /// trailing behind the wheel). Stepper taps and loads from the ghost
+  /// chips roll instead.
+  bool _wheelDriven = false;
+
   /// Bumped on every weight/reps dial change. Only the dial readout, the plate
   /// stack and the input view listen, so spinning a wheel (one callback per
   /// detent) no longer rebuilds the hero, journal and cues of this page.
@@ -4090,6 +4095,145 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     );
   }
 
+  /// The set you are about to lift, as big as the console allows. Each
+  /// number sits in a fixed slot sized for its widest value ("888.5" kg,
+  /// "888" reps), so nothing reflows or shrinks as digits come and go. One
+  /// line when "888.5 kg × 888 reps" fits at this width and text size, two
+  /// lines (weight, then reps) when it doesn't. Only at the largest text
+  /// sizes on a narrow phone do the hero digits cap their own growth so a
+  /// line still fits; the units keep the user's size.
+  Widget _buildReadout() {
+    // A driven wheel (or reduced motion) shows plain digits that follow it
+    // frame for frame; stepper taps and ghost-chip loads roll (quick).
+    final roll = !_wheelDriven && !KMotion.reduced(context);
+    final heroBase = _WsText.numHero;
+    final unit = _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary);
+    final plus = _WsText.num.copyWith(fontSize: 22, fontWeight: FontWeight.w600, color: KColor.textSecondary);
+    final times = KText.h2.copyWith(color: KColor.textMuted, fontSize: 24);
+    const gap = 12.0;
+    final load = _externalLoad ?? 0;
+    return Semantics(
+      label: _isBodyweight
+          ? 'Next set: bodyweight${load > 0 ? ' plus ${amount(load)} kilograms' : ''} for ${plural(_selectedReps, 'rep')}'
+          : 'Next set: ${amount(_selectedWeight)} kilograms for ${plural(_selectedReps, 'rep')}',
+      excludeSemantics: true,
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final base = DefaultTextStyle.of(context).style;
+          final scaler = MediaQuery.textScalerOf(context);
+          double width(String text, TextStyle style) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: text,
+                style: base.merge(style.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+              ),
+              textDirection: TextDirection.ltr,
+              textScaler: scaler,
+              maxLines: 1,
+            )..layout();
+            final w = tp.width;
+            tp.dispose();
+            return w;
+          }
+
+          // Widest values: the hero part scales with the digits, the rest
+          // (units, "×", "BW +") stays at the user's text size.
+          final weightDigits = width('888.5', heroBase) + 2;
+          final repsDigits = width('888', heroBase) + 2;
+          final bw = _isBodyweight ? width('BW', heroBase) : 0.0;
+          final lead = _isBodyweight ? width(' + ', plus) : 0.0;
+          final kg = width(' kg', unit);
+          final repsUnit = width(' reps', unit);
+          final timesW = width('×', times) + gap * 2;
+          final line1Hero = bw + weightDigits, line1Rest = lead + kg;
+          final line2Hero = repsDigits, line2Rest = timesW - gap + repsUnit;
+          final oneLine = line1Hero + line1Rest + timesW + repsDigits + repsUnit <= c.maxWidth;
+          var k = 1.0;
+          if (!oneLine) {
+            for (final (hero, rest) in [(line1Hero, line1Rest), (line2Hero, line2Rest)]) {
+              if (hero + rest > c.maxWidth && hero > 0) k = min(k, (c.maxWidth - rest) / hero);
+            }
+            k = k.clamp(0.05, 1.0);
+          }
+          final hero = k < 1 ? heroBase.copyWith(fontSize: heroBase.fontSize! * k) : heroBase;
+
+          Widget slot(double w, String text) => SizedBox(
+                width: w * k,
+                child: roll
+                    ? KRollingNumber(text, style: hero, duration: KMotion.quick)
+                    : Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Text(
+                          text,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: hero.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                        ),
+                      ),
+              );
+          final weightGroup = Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              // Bodyweight lifts read "BW", plus the belt load when there is one.
+              if (_isBodyweight) ...[
+                Text('BW', style: hero),
+                if (load > 0) ...[
+                  Text(' + ', style: plus),
+                  slot(weightDigits, amount(load)),
+                  Text(' kg', style: unit),
+                ],
+              ] else ...[
+                slot(weightDigits, amount(_selectedWeight)),
+                Text(' kg', style: unit),
+              ],
+            ],
+          );
+          final repsGroup = Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              slot(repsDigits, '$_selectedReps'),
+              Text(' reps', style: unit),
+            ],
+          );
+          final timesMark = Padding(
+            padding: const EdgeInsets.symmetric(horizontal: gap),
+            child: Text('×', style: times),
+          );
+          if (oneLine) {
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [weightGroup, timesMark, repsGroup],
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              weightGroup,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: gap),
+                    child: Text('×', style: times),
+                  ),
+                  repsGroup,
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildDialConsolePanel() {
     // The console's border pulses jade once when a set lands (the
     // completed-set colour). The pulse is a keyed one-shot overlay, so the
@@ -4104,85 +4248,11 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       ),
       child: Column(
         children: [
-          // Hero readout, plate stack and dials: the only parts of the page
-          // that depend on the dial values, rebuilt alone on each detent.
+          // Hero readout: the only part above the console that depends on
+          // the dial values, rebuilt alone on each detent.
           ValueListenableBuilder<int>(
             valueListenable: _dialTick,
-            builder: (context, _, _) => Column(
-              children: [
-          // Hero readout: the set you are about to lift, as big as the screen allows.
-          Semantics(
-            label: _isBodyweight
-                ? 'Next set: bodyweight${(_externalLoad ?? 0) > 0 ? ' plus ${amount(_externalLoad!)} kilograms' : ''} for ${plural(_selectedReps, 'rep')}'
-                : 'Next set: ${amount(_selectedWeight)} kilograms for ${plural(_selectedReps, 'rep')}',
-            excludeSemantics: true,
-            // One line always: a longer "BW + 5 kg" scales down rather than
-            // wrapping and shoving the steppers down mid-tap.
-            child: FittedBox(fit: BoxFit.scaleDown, child: Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 12,
-              runSpacing: 4,
-              children: [
-                // Digits roll as the dials and steppers move; tabular, so
-                // the readout never reflows mid-spin. On a very narrow
-                // screen at large text it scales down instead of overflowing.
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      // Bodyweight lifts read "BW", plus the belt load when there is one.
-                      if (_isBodyweight) ...[
-                        Text('BW', style: _WsText.numHero),
-                        if ((_externalLoad ?? 0) > 0) ...[
-                          Text(
-                            ' + ',
-                            style: _WsText.num.copyWith(fontSize: 22, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                          ),
-                          KRollingNumber(amount(_externalLoad!), style: _WsText.numHero, duration: KMotion.standard),
-                          Text(
-                            ' kg',
-                            style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                          ),
-                        ],
-                      ] else ...[
-                        KRollingNumber(amount(_selectedWeight), style: _WsText.numHero, duration: KMotion.standard),
-                        Text(
-                          ' kg',
-                          style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('×', style: KText.h2.copyWith(color: KColor.textMuted, fontSize: 24)),
-                ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      KRollingNumber('$_selectedReps', style: _WsText.numHero, duration: KMotion.standard),
-                      Text(
-                        ' reps',
-                        style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            )),
-          ),
-
-              ],
-            ),
+            builder: (context, _, _) => _buildReadout(),
           ),
 
           // Warm-up ramp queue, then last session's value for this set
@@ -4231,6 +4301,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
               _dialTick.value++;
               widget.onDistanceChange?.call(dist);
             },
+            // Read on the next detent's rebuild; nothing needs to redraw now.
+            onWheelActiveChanged: (active) => _wheelDriven = active,
           ),
           ),
 
