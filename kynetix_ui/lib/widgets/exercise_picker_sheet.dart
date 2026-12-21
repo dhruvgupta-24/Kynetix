@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import '../models/workout_split.dart';
 import '../models/exercise_definition.dart';
@@ -88,6 +89,14 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   final ScrollController _resultsScroll = ScrollController();
 
+  /// Live favourites, for the hearts: a toggle repaints only them.
+  final ValueNotifier<Set<String>> _favs = ValueNotifier<Set<String>>(const <String>{});
+
+  /// Favourites as the sheet opened. This is what orders the list, so a
+  /// heart never re-sorts the rows under the thumb; a toggle moves its row
+  /// the next time the picker opens.
+  Set<String> _favOrder = const {};
+
   static const List<String> _categories = [
     'ALL',
     'Chest',
@@ -119,7 +128,19 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     _searchController.addListener(_onSearchChanged);
     _searchFocusNode.addListener(_onFocusChanged);
     ExerciseLibraryService.instance.addListener(_onLibraryUpdated);
-    UserExercisePreferencesService.instance.initialize();
+
+    final prefs = UserExercisePreferencesService.instance;
+    _favs.value = prefs.favorites;
+    _favOrder = _favs.value;
+    prefs.initialize().then((_) {
+      // First open of the app: the saved favourites land after the list.
+      if (!mounted || setEquals(prefs.favorites, _favOrder)) return;
+      setState(() {
+        _favs.value = prefs.favorites;
+        _favOrder = _favs.value;
+        _recomputeData();
+      });
+    });
 
     _recomputeData();
 
@@ -140,6 +161,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     _resultsScroll.dispose();
+    _favs.dispose();
     super.dispose();
   }
 
@@ -243,10 +265,10 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   void _toggleFavorite(String exerciseId) {
     KHaptics.select();
-    setState(() {
-      UserExercisePreferencesService.instance.toggleFavorite(exerciseId);
-      _recomputeData();
-    });
+    final prefs = UserExercisePreferencesService.instance;
+    prefs.toggleFavorite(exerciseId); // saved in the background
+    // Only the hearts listen; the list keeps its order (see _favOrder).
+    _favs.value = prefs.favorites;
   }
 
   Future<void> _createCustomExercise() async {
@@ -319,7 +341,6 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     // Empty query: your own exercises → favourites → recent → everything
     // else (popular first). Customs are listed in full: the popularity cap
     // on the browse list would otherwise hide them.
-    final prefs = UserExercisePreferencesService.instance;
     final own = _ownExercises();
     final ownIds = {for (final r in own) r.definition.id};
     final favs = <ExerciseSearchResult>[];
@@ -331,7 +352,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     }
     for (final r in otherMatches) {
       if (ownIds.contains(r.definition.id)) continue;
-      if (prefs.isFavorite(r.definition.id)) {
+      if (_favOrder.contains(r.definition.id)) {
         favs.add(r);
       } else if (_recentIds.contains(r.definition.id)) {
         recents.add(r);
@@ -374,12 +395,10 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         : _cachedResults;
 
     final isEmpty = _cachedResults.isEmpty;
-    // Result-group key: the list crossfades when the group changes (mode,
-    // filters or the top hit) — never a per-row stagger on each keystroke.
-    final groupKey = isEmpty
-        ? 'zero|$_selectedCategory|$_selectedEquipment'
-        : '${isSearching ? 'search' : 'browse'}|$_selectedCategory|$_selectedEquipment|'
-            '${_cachedResults.first.definition.id}';
+    // Result-group key: the list fades in when the mode or a filter changes.
+    // Typing never changes it, so the rows update in place as letters land.
+    final mode = isEmpty ? 'empty' : (isSearching ? 'search' : 'browse');
+    final groupKey = '$mode|$_selectedCategory|$_selectedEquipment';
 
     // 48dp rows so every filter chip is a full-size touch target.
     final chipRowHeight = textScaler.scale(48).clamp(48.0, 80.0);
@@ -624,24 +643,18 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
               // 6. Ranked Exercise List View
               Flexible(
+                // Opacity only: the new group fades in quickly and the old
+                // one leaves at once, so two lists never overlap.
                 child: AnimatedSwitcher(
                   duration: KMotion.of(context, KMotion.quick),
-                  switchInCurve: KMotion.decelerate,
-                  switchOutCurve: KMotion.accelerate,
+                  reverseDuration: Duration.zero,
+                  switchInCurve: KMotion.easeOut,
                   layoutBuilder: (current, previous) => Stack(
                     alignment: Alignment.topCenter,
                     children: [...previous, ?current],
                   ),
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.012),
-                        end: Offset.zero,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  ),
+                  transitionBuilder: (child, animation) =>
+                      FadeTransition(opacity: animation, child: child),
                   child: KeyedSubtree(
                     key: ValueKey(groupKey),
                     child: isEmpty
@@ -704,6 +717,19 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
   }
 
   Widget _buildResultsList(List<_Entry> entries) {
+    // Rows are keyed by exercise, so a row that moves while typing keeps its
+    // element (and its decoded thumbnail) instead of showing another row's
+    // photo. One key per exercise: a repeat keeps no key.
+    final rowKeys = List<Key?>.filled(entries.length, null);
+    final indexOfKey = <Key, int>{};
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      if (e is! _RowEntry) continue;
+      final key = ValueKey<String>('row-${e.result.definition.id}');
+      if (indexOfKey.containsKey(key)) continue;
+      indexOfKey[key] = i;
+      rowKeys[i] = key;
+    }
     return ListView.builder(
       controller: _resultsScroll,
       physics: const BouncingScrollPhysics(),
@@ -714,11 +740,13 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         bottom: KSpacing.lg + MediaQuery.viewPaddingOf(context).bottom,
       ),
       itemCount: entries.length,
+      findChildIndexCallback: (key) => indexOfKey[key],
       itemBuilder: (context, i) => switch (entries[i]) {
         _HeaderEntry(:final title, :final accent, :final icon) =>
           _buildSectionHeader(title, accent, icon),
         _DidYouMeanEntry(:final definition) => _buildDidYouMean(definition),
-        _RowEntry(:final result, :final isBest) => _buildExerciseRow(result, isBest: isBest),
+        _RowEntry(:final result, :final isBest) =>
+          _buildExerciseRow(result, isBest: isBest, key: rowKeys[i]),
       },
     );
   }
@@ -798,13 +826,13 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     );
   }
 
-  Widget _buildExerciseRow(ExerciseSearchResult result, {required bool isBest}) {
+  Widget _buildExerciseRow(ExerciseSearchResult result, {required bool isBest, Key? key}) {
     final def = result.definition;
-    final isFav = UserExercisePreferencesService.instance.isFavorite(def.id);
     final isSplit = _splitIds.contains(def.id);
     final reasonLabel = result.matchReason.label;
 
     return Material(
+      key: key,
       type: MaterialType.transparency,
       child: InkWell(
         onTap: () => _selectExercise(def),
@@ -867,10 +895,18 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (isFav) ...[
-                          const SizedBox(width: 6),
-                          Icon(Icons.favorite_rounded, color: KColor.ember, size: 14),
-                        ],
+                        // Follows a toggle in place; the row doesn't move.
+                        ValueListenableBuilder<Set<String>>(
+                          valueListenable: _favs,
+                          builder: (context, favs, _) => favs.contains(def.id)
+                              ? Padding(
+                                  padding: const EdgeInsetsDirectional.only(start: 6),
+                                  child: ExcludeSemantics(
+                                    child: Icon(Icons.favorite_rounded, color: KColor.ember, size: 14),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                         if (isSplit) ...[
                           const SizedBox(width: 6),
                           Container(
@@ -932,23 +968,37 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                 ),
               ),
 
-              // Favorite Quick Toggle
-              IconButton(
-                tooltip: isFav ? 'Remove from favourites' : 'Add to favourites',
-                icon: AnimatedSwitcher(
-                  duration: KMotion.of(context, KMotion.standard),
-                  switchInCurve: KMotion.overshoot,
-                  transitionBuilder: (child, anim) => ScaleTransition(scale: anim, child: child),
-                  child: Icon(
-                    isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                    key: ValueKey(isFav),
-                    color: isFav ? KColor.ember : KColor.textMuted,
-                    size: 19,
-                  ),
-                ),
-                onPressed: () => _toggleFavorite(def.id),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                padding: EdgeInsets.zero,
+              // Favourite toggle: only this heart (and the one by the name)
+              // repaints; the glyph swap fades and settles from 85%.
+              ValueListenableBuilder<Set<String>>(
+                valueListenable: _favs,
+                builder: (context, favs, _) {
+                  final isFav = favs.contains(def.id);
+                  return IconButton(
+                    tooltip: isFav ? 'Remove from favourites' : 'Add to favourites',
+                    icon: AnimatedSwitcher(
+                      duration: KMotion.of(context, KMotion.quick),
+                      switchInCurve: KMotion.easeOut,
+                      switchOutCurve: KMotion.easeOut,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(
+                          scale: anim.drive(Tween<double>(begin: 0.85, end: 1)),
+                          child: child,
+                        ),
+                      ),
+                      child: Icon(
+                        isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        key: ValueKey(isFav),
+                        color: isFav ? KColor.ember : KColor.textMuted,
+                        size: 19,
+                      ),
+                    ),
+                    onPressed: () => _toggleFavorite(def.id),
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                    padding: EdgeInsets.zero,
+                  );
+                },
               ),
 
               // Detail Info Button
