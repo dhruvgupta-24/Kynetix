@@ -1,4 +1,5 @@
 import 'package:animations/animations.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_shell.dart';
@@ -203,7 +204,7 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   /// Question chapters (the profile is saved after the last one).
   static const _questionSteps = 5;
 
@@ -312,12 +313,29 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   /// transition mid-flight (two copies of a step's Form would collide).
   late final AnimationController _navLock;
 
+  /// The keyboard is up: the hero and Kyno's line give their room to the
+  /// field. A notifier flipped on open and close, so only the pieces that
+  /// care rebuild, not the wizard on every keyboard frame. (The page's
+  /// Scaffold resizes the body and removes the inset from its MediaQuery,
+  /// so it is read from the view.)
+  final ValueNotifier<bool> _keyboardUp = ValueNotifier<bool>(false);
+
+  /// Finishes the "Your targets" build early (first tap on Save).
+  final _planBuild = PlanBuildController();
+
   @override
   void initState() {
     super.initState();
     // Created eagerly: a lazy initialiser would first run inside dispose()
     // when the user never changed step, which throws on a deactivated element.
     _navLock = AnimationController(vsync: this);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    _keyboardUp.value = View.of(context).viewInsets.bottom > 0;
   }
 
   // Step 1 — Personal
@@ -360,9 +378,25 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     );
   }
 
+  Object? _planKey;
+  WeeklyTargetPlan? _planMemo;
+
+  /// The plan for the current answers, worked out once per set of answers
+  /// (a build used to compute it up to three times).
   WeeklyTargetPlan _calculateTargets() {
-    final tempProfile = _buildTemporaryProfile();
-    return NutritionTargetEngine().weeklyPlan(tempProfile);
+    final key = (
+      _dob,
+      _gender,
+      _resolvedHeightCm(),
+      _weightCtrl.text.trim(),
+      _workoutIdx,
+      _goal,
+      _portionAnchor,
+    );
+    final memo = _planMemo;
+    if (memo != null && key == _planKey) return memo;
+    _planKey = key;
+    return _planMemo = NutritionTargetEngine().weeklyPlan(_buildTemporaryProfile());
   }
 
   /// What the "Your targets" sheet is built from: these answers and the plan.
@@ -387,6 +421,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _keyboardUp.dispose();
+    _planBuild.dispose();
     _navLock.dispose();
     _nameCtrl.dispose();
     _heightCmCtrl.dispose();
@@ -413,7 +450,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   void _goTo(int step) {
     FocusScope.of(context).unfocus();
-    final d = KMotion.of(context, KMotion.emphasized);
+    final d = KMotion.of(context, KMotion.page);
     setState(() {
       _forward = step > _currentStep;
       _currentStep = step;
@@ -447,8 +484,12 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       // haptic fires when the sheet settles (PlanBuilderMoment).
       _goTo(_currentStep + 1);
     } else if (_currentStep == _questionSteps - 1) {
-      // Nothing to save until the sheet has been written out.
-      if (!_planSettled) return;
+      // Still being written: the first tap finishes the sheet at once, the
+      // next one saves.
+      if (!_planSettled) {
+        _planBuild.finish();
+        return;
+      }
       _submit();
     }
   }
@@ -589,6 +630,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       return PlanBuilderMoment(
         key: ValueKey(sig),
         inputs: inputs,
+        controller: _planBuild,
         play: _builtSignature != sig,
         onSettled: () {
           if (mounted && _builtSignature != sig) {
@@ -614,12 +656,12 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     });
   }
 
-  Widget _buildParentStep(double lead) {
+  Widget _buildParentStep(double heroH) {
     return Column(
       key: const ValueKey('onboarding-parent'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(height: lead),
+        _Lead(heroH: heroH, keyboardUp: _keyboardUp),
         ParentCheckHeader(
           dateOfBirth: _dob!,
           padding: const EdgeInsets.fromLTRB(KSpacing.xxl, KSpacing.lg, KSpacing.xxl, KSpacing.lg),
@@ -638,11 +680,11 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     );
   }
 
-  Widget _buildConsentStep(double lead) {
+  Widget _buildConsentStep(double heroH) {
     return Column(
       key: const ValueKey('onboarding-consent'),
       children: [
-        SizedBox(height: lead),
+        _Lead(heroH: heroH, keyboardUp: _keyboardUp),
         const _ConsentHeader(),
         Expanded(
           child: ConsentPanel(
@@ -673,27 +715,23 @@ class _OnboardingScreenState extends State<OnboardingScreen>
   }
 
   Widget _buildMain(BuildContext context) {
+    // Reads only the screen size here: the keyboard and the insets are read
+    // by the small pieces that use them, so a keyboard frame doesn't rebuild
+    // the wizard.
     final plan = _calculateTargets();
     final chapter = _chapters[_currentStep];
-    final size = MediaQuery.sizeOf(context);
-    final topInset = MediaQuery.paddingOf(context).top;
-    // With the keyboard up the hero gives its room back to the field.
-    final compact = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final heroH = (size.height * 0.42).clamp(260.0, 420.0);
-    final lead = compact ? 0.0 : heroH * 0.30;
+    final heroH = (MediaQuery.sizeOf(context).height * 0.42).clamp(260.0, 420.0);
+    final kyno = _kyno;
 
     return KPage(
       tone: chapter.tone,
       intensity: 0.35,
       body: Stack(
         children: [
-          // Moment: chapter change. The scene cross-fades (and settles) in
-          // step with the shared-axis content below.
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: heroH + topInset,
+          // Moment: chapter change. The scene cross-fades (standard) under
+          // the step's one shared-axis movement.
+          _SceneHero(
+            heroH: heroH,
             child: KSceneBackdrop(
               asset: chapter.scene,
               alignment: chapter.align,
@@ -702,59 +740,51 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           SafeArea(
             child: AnimatedSwitcher(
               duration: KMotion.of(context, KMotion.emphasized),
-              switchInCurve: KMotion.decelerate,
+              switchInCurve: KMotion.easeOut,
               switchOutCurve: KMotion.accelerate,
               child: !_consentDone
-                  ? _buildConsentStep(lead)
+                  ? _buildConsentStep(heroH)
                   : _parentPending
-                  ? _buildParentStep(lead)
+                  ? _buildParentStep(heroH)
                   : Column(
                       key: const ValueKey('onboarding-chapters'),
                       children: [
-                        AnimatedContainer(
-                          duration: KMotion.of(context, KMotion.standard),
-                          curve: KMotion.emphasizedCurve,
-                          height: lead,
-                        ),
-                        _Header(
-                          currentStep: _currentStep,
-                          totalSteps: _totalSteps,
-                          forward: _forward,
-                          compact: compact,
-                          kynoLine: _kyno.$1,
-                          kynoMood: _kyno.$2,
-                        ),
+                        _Lead(heroH: heroH, keyboardUp: _keyboardUp),
+                        _StepProgress(currentStep: _currentStep, totalSteps: _totalSteps),
                         Expanded(
-                          // Moment: step change. Shared-axis X — forward pushes left,
-                          // back pulls right. Reduced motion: instant swap.
+                          // Moment: step change. One movement: the title,
+                          // Kyno's line and the answers move together as a
+                          // shared axis (16 px, page, easeOut, overlapping
+                          // fades); forward pushes left, back pulls right.
+                          // Reduced motion: instant swap.
                           child: PageTransitionSwitcher(
-                            duration: KMotion.of(context, KMotion.emphasized),
+                            duration: KMotion.of(context, KMotion.page),
                             reverse: !_forward,
-                            // Steps are top-aligned (the default centres short steps).
                             layoutBuilder: (entries) => Stack(
-                              alignment: Alignment.topCenter,
+                              fit: StackFit.expand,
                               children: entries,
                             ),
                             transitionBuilder: (child, primary, secondary) =>
-                                SharedAxisTransition(
-                                  animation: primary,
-                                  secondaryAnimation: secondary,
-                                  transitionType:
-                                      SharedAxisTransitionType.horizontal,
-                                  fillColor: Colors.transparent,
+                                _StepAxisTransition(
+                                  primary: primary,
+                                  secondary: secondary,
                                   child: child,
                                 ),
                             child: KeyedSubtree(
                               key: ValueKey<int>(_currentStep),
-                              child: _stepAt(_currentStep, plan),
+                              child: _StepPage(
+                                title: chapter.title,
+                                kynoLine: kyno.$1,
+                                kynoMood: kyno.$2,
+                                keyboardUp: _keyboardUp,
+                                body: _stepAt(_currentStep, plan),
+                              ),
                             ),
                           ),
                         ),
                         _Footer(
                           currentStep: _currentStep,
                           saving: _saving,
-                          building: _currentStep == _questionSteps - 1 &&
-                              _builtSignature != _planInputs(plan).signature,
                           onNext: _nextStep,
                           onBack: _prevStep,
                         ),
@@ -767,6 +797,90 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               child: WelcomeMoment(name: _nameCtrl.text, onDone: _enterApp),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The hero photo's box: the hero height plus the status bar. Reads the
+/// top inset itself, so only this box follows inset changes; [child] is
+/// built by the screen and passed through untouched.
+class _SceneHero extends StatelessWidget {
+  const _SceneHero({required this.heroH, required this.child});
+  final double heroH;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      height: heroH + MediaQuery.paddingOf(context).top,
+      child: child,
+    );
+  }
+}
+
+/// Room for the hero above the questions; gives it back while the keyboard
+/// is up.
+class _Lead extends StatelessWidget {
+  const _Lead({required this.heroH, required this.keyboardUp});
+  final double heroH;
+  final ValueListenable<bool> keyboardUp;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: keyboardUp,
+      builder: (context, up, _) => AnimatedContainer(
+        duration: KMotion.of(context, KMotion.standard),
+        curve: KMotion.easeOut,
+        height: up ? 0 : heroH * 0.30,
+      ),
+    );
+  }
+}
+
+/// The step's shared-axis X move: 16 px of travel on KMotion.easeOut, the
+/// incoming step fading in over the first 60% while the outgoing one fades
+/// out over the first half, and no fill, so the scene shows through. (The
+/// animations package's SharedAxisTransition fixes 30 px of travel and
+/// starts the incoming fade at 30%, which left the body blank for ~140 ms.)
+class _StepAxisTransition extends StatelessWidget {
+  const _StepAxisTransition({
+    required this.primary,
+    required this.secondary,
+    required this.child,
+  });
+
+  final Animation<double> primary;
+  final Animation<double> secondary;
+  final Widget child;
+
+  static const double _travel = 16;
+  static const _inFade = Interval(0, 0.6, curve: KMotion.easeOut);
+  static const _outFade = Interval(0, 0.5, curve: KMotion.easeOut);
+
+  @override
+  Widget build(BuildContext context) {
+    final dir = Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
+    // Fades as FadeTransitions (no per-frame rebuild); only the small
+    // translate rebuilds per frame.
+    return FadeTransition(
+      opacity: secondary.drive(Tween(begin: 1.0, end: 0.0).chain(CurveTween(curve: _outFade))),
+      child: FadeTransition(
+        opacity: primary.drive(CurveTween(curve: _inFade)),
+        child: AnimatedBuilder(
+          animation: Listenable.merge([primary, secondary]),
+          child: child,
+          builder: (context, child) {
+            final inT = KMotion.easeOut.transform(primary.value);
+            final outT = KMotion.easeOut.transform(secondary.value);
+            final dx = (_travel * (1 - inT) - _travel / 2 * outT) * dir;
+            return Transform.translate(offset: Offset(dx, 0), child: child);
+          },
+        ),
       ),
     );
   }
@@ -868,29 +982,17 @@ class _ChapterProgress extends StatelessWidget {
   }
 }
 
-// ─── Header ───────────────────────────────────────────────────────────────────
+// ─── Step progress ────────────────────────────────────────────────────────────
+// "Step x of 6" and the segment bar: chrome that stays put while the step
+// itself moves.
 
-class _Header extends StatelessWidget {
+class _StepProgress extends StatelessWidget {
+  const _StepProgress({required this.currentStep, required this.totalSteps});
   final int currentStep;
   final int totalSteps;
-  final bool forward;
-  final bool compact;
-  final String kynoLine;
-  final KynoMood kynoMood;
-
-  const _Header({
-    required this.currentStep,
-    required this.totalSteps,
-    required this.forward,
-    required this.compact,
-    required this.kynoLine,
-    required this.kynoMood,
-  });
 
   @override
   Widget build(BuildContext context) {
-    final dir = forward ? 1.0 : -1.0;
-    final chapter = _chapters[currentStep];
     final isLast = currentStep == totalSteps - 1;
     final stepLabel = isLast
         ? 'Last step, optional'
@@ -902,81 +1004,97 @@ class _Header extends StatelessWidget {
         KSpacing.xxl,
         0,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Semantics(
-            liveRegion: true,
-            label: stepLabel,
-            excludeSemantics: true,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AnimatedSwitcher(
-                  duration: KMotion.of(context, KMotion.quick),
-                  layoutBuilder: (current, previous) => Stack(
-                    alignment: AlignmentDirectional.centerStart,
-                    children: [...previous, ?current],
-                  ),
-                  child: Text(
-                    stepLabel,
-                    key: ValueKey(stepLabel),
-                    style: KText.caption.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: KColor.textSecondary,
-                    ),
-                  ),
+      child: Semantics(
+        liveRegion: true,
+        label: stepLabel,
+        excludeSemantics: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.quick),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: AlignmentDirectional.centerStart,
+                children: [...previous, ?current],
+              ),
+              child: Text(
+                stepLabel,
+                key: ValueKey(stepLabel),
+                style: KText.caption.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: KColor.textSecondary,
                 ),
-                const SizedBox(height: KSpacing.sm),
-                _ChapterProgress(current: currentStep, total: totalSteps),
-              ],
+              ),
             ),
-          ),
-          SizedBox(height: compact ? KSpacing.md : KSpacing.lg),
-          AnimatedSwitcher(
-            duration: KMotion.of(context, KMotion.standard),
-            switchInCurve: KMotion.decelerate,
-            switchOutCurve: KMotion.accelerate,
-            layoutBuilder: (current, previous) => Stack(
-              alignment: AlignmentDirectional.topStart,
-              children: [...previous, ?current],
+            const SizedBox(height: KSpacing.sm),
+            _ChapterProgress(current: currentStep, total: totalSteps),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── One step ─────────────────────────────────────────────────────────────────
+// The chapter's title, Kyno's line and the answers, as one page: a step
+// change moves them together. With the keyboard up, Kyno's line steps aside
+// for the field.
+
+class _StepPage extends StatelessWidget {
+  const _StepPage({
+    required this.title,
+    required this.kynoLine,
+    required this.kynoMood,
+    required this.keyboardUp,
+    required this.body,
+  });
+
+  final String title;
+  final String kynoLine;
+  final KynoMood kynoMood;
+  final ValueListenable<bool> keyboardUp;
+  final Widget body;
+
+  @override
+  Widget build(BuildContext context) {
+    final kyno = _KynoSays(line: kynoLine, mood: kynoMood);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ValueListenableBuilder<bool>(
+          valueListenable: keyboardUp,
+          child: kyno,
+          builder: (context, up, kyno) => Padding(
+            padding: EdgeInsets.fromLTRB(
+              KSpacing.xxl,
+              up ? KSpacing.md : KSpacing.lg,
+              KSpacing.xxl,
+              up ? KSpacing.md : KSpacing.xl,
             ),
-            transitionBuilder: (child, anim) {
-              final incoming = child.key == ValueKey(currentStep);
-              final offset = Tween<Offset>(
-                begin: Offset((incoming ? 0.08 : -0.08) * dir, 0),
-                end: Offset.zero,
-              ).animate(anim);
-              return FadeTransition(
-                opacity: anim,
-                child: SlideTransition(position: offset, child: child),
-              );
-            },
             child: Column(
-              key: ValueKey(currentStep),
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Semantics(
                   header: true,
-                  child: Text(chapter.title, style: KText.display),
+                  child: Text(title, style: KText.display),
                 ),
                 AnimatedSize(
                   duration: KMotion.of(context, KMotion.standard),
-                  curve: KMotion.emphasizedCurve,
-                  alignment: Alignment.topLeft,
-                  child: compact
+                  curve: KMotion.easeOut,
+                  alignment: AlignmentDirectional.topStart,
+                  child: up
                       ? const SizedBox(width: double.infinity)
                       : Padding(
                           padding: const EdgeInsets.only(top: KSpacing.sm),
-                          child: _KynoSays(line: kynoLine, mood: kynoMood),
+                          child: kyno,
                         ),
                 ),
               ],
             ),
           ),
-          SizedBox(height: compact ? KSpacing.md : KSpacing.xl),
-        ],
-      ),
+        ),
+        Expanded(child: body),
+      ],
     );
   }
 }
@@ -986,16 +1104,12 @@ class _Header extends StatelessWidget {
 class _Footer extends StatelessWidget {
   final int currentStep;
   final bool saving;
-
-  /// "Your targets" is still being written out: nothing to save yet.
-  final bool building;
   final VoidCallback onNext;
   final VoidCallback onBack;
 
   const _Footer({
     required this.currentStep,
     required this.saving,
-    this.building = false,
     required this.onNext,
     required this.onBack,
   });
@@ -1026,7 +1140,9 @@ class _Footer extends StatelessWidget {
             label: isSave ? 'Save my targets' : 'Continue',
             icon: isSave ? Icons.check_rounded : null,
             loading: saving,
-            onTap: building ? null : onNext,
+            // While the sheet is being written, a tap finishes it at once;
+            // the next tap saves.
+            onTap: onNext,
           ),
         ),
       ],
@@ -1041,7 +1157,7 @@ class _Footer extends StatelessWidget {
       ),
       child: AnimatedSwitcher(
         duration: KMotion.of(context, KMotion.standard),
-        switchInCurve: KMotion.decelerate,
+        switchInCurve: KMotion.easeOut,
         switchOutCurve: KMotion.accelerate,
         child: child,
       ),
@@ -1816,18 +1932,51 @@ class _StepEatingStyle extends StatelessWidget {
 }
 
 // ─── Kyno, narrating ──────────────────────────────────────────────────────────
-// Kyno speaks each chapter's line. A new line types itself out (about 18 ms a
-// character) next to Kyno's face, which shifts mood with it. Reduced motion:
-// the line is just there.
+// Kyno speaks each chapter's line next to its face, which shifts mood with
+// it. A chapter's line types itself out once, in at most 600 ms. An answer
+// that changes the line on the same chapter (a goal, training days) swaps it
+// with a quick cross-fade: it never types again. Reduced motion: the line is
+// just there.
 
-class _KynoSays extends StatelessWidget {
+class _KynoSays extends StatefulWidget {
   const _KynoSays({required this.line, required this.mood});
   final String line;
   final KynoMood mood;
 
   @override
+  State<_KynoSays> createState() => _KynoSaysState();
+}
+
+class _KynoSaysState extends State<_KynoSays> with SingleTickerProviderStateMixin {
+  late final AnimationController _type = AnimationController(vsync: this, value: 1);
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (KMotion.reduced(context)) return;
+    _type.duration = Duration(milliseconds: (widget.line.length * 12).clamp(200, 600));
+    _type.forward(from: 0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _KynoSays old) {
+    super.didUpdateWidget(old);
+    // Same chapter, new answer: show the new line whole.
+    if (old.line != widget.line) _type.value = 1;
+  }
+
+  @override
+  void dispose() {
+    _type.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final reduced = KMotion.reduced(context);
+    final line = widget.line;
     final style = KText.body.copyWith(
       color: KColor.textSecondary,
       fontSize: 15,
@@ -1840,25 +1989,31 @@ class _KynoSays extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          KynoAvatar(size: 34, mood: mood, showBody: false),
+          KynoAvatar(size: 34, mood: widget.mood, showBody: false),
           const SizedBox(width: KSpacing.sm),
           Expanded(
-            child: reduced
-                ? Text(line, style: style)
-                : TweenAnimationBuilder<int>(
-                    key: ValueKey(line),
-                    tween: IntTween(begin: 0, end: line.length),
-                    duration: Duration(
-                      milliseconds: (line.length * 18).clamp(200, 1400),
-                    ),
-                    builder: (context, n, _) => Stack(
-                      children: [
-                        // Reserve the full height so nothing below jumps.
-                        Opacity(opacity: 0, child: Text(line, style: style)),
-                        Text(line.substring(0, n), style: style),
-                      ],
-                    ),
-                  ),
+            child: AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.quick),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: AlignmentDirectional.topStart,
+                children: [...previous, ?current],
+              ),
+              child: AnimatedBuilder(
+                key: ValueKey(line),
+                animation: _type,
+                builder: (context, _) {
+                  final n = (line.length * _type.value).round();
+                  if (n >= line.length) return Text(line, style: style);
+                  return Stack(
+                    children: [
+                      // Reserve the full height so nothing below jumps.
+                      Opacity(opacity: 0, child: Text(line, style: style)),
+                      Text(line.substring(0, n), style: style),
+                    ],
+                  );
+                },
+              ),
+            ),
           ),
         ],
       ),

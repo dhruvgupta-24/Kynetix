@@ -18,7 +18,8 @@ import '../../ui/k_rolling.dart';
 // daily target is known, the protein ring when protein is. Then the sheet
 // simply stays: the moment IS the summary, so there is no hand-off jump.
 //
-// Timing: about 3.4 s. A tap anywhere settles it at once. Reduced motion, or
+// Timing: about 2.4 s. A tap anywhere settles it at once, and so does the
+// first tap on "Save my targets" (a [PlanBuildController]); the next saves. Reduced motion, or
 // a return visit with the same answers, shows the settled sheet straight
 // away. Haptics: a selection tick when the calorie target forms and when
 // protein lands, one success when the sheet settles. Settled, each line can
@@ -260,6 +261,13 @@ List<PlanLine> planLines(PlanBuildInputs i) {
   ];
 }
 
+/// Lets the screen around the sheet finish the build at once (the first
+/// tap on "Save my targets" while it is still being written).
+class PlanBuildController extends ChangeNotifier {
+  /// Lands every line now, as a tap on the sheet would.
+  void finish() => notifyListeners();
+}
+
 /// The "Your targets" step: the plan written out from the person's answers.
 class PlanBuilderMoment extends StatefulWidget {
   const PlanBuilderMoment({
@@ -267,7 +275,11 @@ class PlanBuilderMoment extends StatefulWidget {
     required this.inputs,
     required this.play,
     this.onSettled,
+    this.controller,
   });
+
+  /// Finishes the build from outside the sheet.
+  final PlanBuildController? controller;
 
   final PlanBuildInputs inputs;
 
@@ -279,7 +291,7 @@ class PlanBuilderMoment extends StatefulWidget {
   final VoidCallback? onSettled;
 
   /// The whole build, first line to settled.
-  static const total = Duration(milliseconds: 3400);
+  static const total = Duration(milliseconds: 2400);
 
   /// Where each line starts landing, as a fraction of [total]. The last one
   /// lands with room to read it before the sheet settles.
@@ -313,6 +325,21 @@ class _PlanBuilderMomentState extends State<PlanBuilderMoment>
 
   int get _goalIndex => 1;
   int get _proteinIndex => 4;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller?.addListener(_skip);
+  }
+
+  @override
+  void didUpdateWidget(covariant PlanBuilderMoment old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller?.removeListener(_skip);
+      widget.controller?.addListener(_skip);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -383,6 +410,7 @@ class _PlanBuilderMomentState extends State<PlanBuilderMoment>
 
   @override
   void dispose() {
+    widget.controller?.removeListener(_skip);
     for (final a in _lineAnims) {
       a.dispose();
     }
