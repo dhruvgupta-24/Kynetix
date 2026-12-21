@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
+import 'package:kynetix/config/app_theme.dart' show KButton;
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/widgets/k_success_check.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -397,6 +398,35 @@ void main() {
       expect(calls.where((c) => c.contains('heavyImpact')), isNotEmpty, reason: 'rest over is felt');
       expect(calls.where((c) => c.contains('SystemSoundType.alert')), isEmpty,
           reason: 'the alert sound does nothing on Android or iOS');
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('Finish screen', () {
+    testWidgets('one tap shows the whole receipt at once; Done and Share are KButtons', (tester) async {
+      await pumpSession(tester, const [
+        Exercise(id: 'fs_curl', name: 'Cable Curl', muscleGroup: 'Biceps', type: ExerciseType.cableMachine, defaultTargetSets: 1),
+      ], name: 'Finish receipt');
+      await tester.tap(find.text('Log set 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Finish workout'));
+      await tester.pump();
+      // The summary has faded over the session; its intro is still running.
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.text('Saved to your log'));
+      await tester.pump();
+      final fades = find.ancestor(of: find.text('The work'), matching: find.byType(FadeTransition));
+      expect(fades, findsWidgets);
+      for (final e in fades.evaluate()) {
+        expect((e.widget as FadeTransition).opacity.value, 1.0, reason: 'a tap jumps the receipt to its end state');
+      }
+
+      expect(find.widgetWithText(KButton, 'Done'), findsOneWidget);
+      expect(find.byKey(const Key('share_workout_button')), findsOneWidget);
+      expect(tester.widget(find.byKey(const Key('share_workout_button'))), isA<KButton>());
       await tester.pumpAndSettle();
     });
   });

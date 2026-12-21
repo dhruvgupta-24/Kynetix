@@ -6069,7 +6069,8 @@ class _HistoryRow extends StatelessWidget {
 // Moment declaration, workout complete:
 //   trigger: overlay mounts after a successful save
 //   change:  the jewel lifts in, the volume counts up from zero, the score
-//            cells rise one after another; the receipt rows follow
+//            cells rise one after another; the receipt follows as one
+//            piece (a 16 px rise), all on the one intro controller
 //   duration role: KMotion.celebrate, plays once
 //   haptic:  milestone, fired once by `_finish` on the commit frame
 //   skip:    any pointer-down jumps to the end state
@@ -6248,6 +6249,9 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
 
     final heroIn = _phase(0.0, 0.45);
     final countUp = _phase(0.08, 0.85, Curves.easeOutCubic);
+    // The receipt arrives as one piece on the same intro, so the tap that
+    // skips the intro lands it too (no separate timers to wait out).
+    final receiptIn = _phase(0.5, 0.9, KMotion.easeOut);
 
     return Listener(
       behavior: HitTestBehavior.translucent,
@@ -6387,63 +6391,59 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
                         ),
                       ),
 
-                      if (_bests.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        KReveal(index: 2, delay: const Duration(milliseconds: 500), child: Text('New bests', style: KText.h1.copyWith(fontSize: 22))),
-                        const SizedBox(height: 10),
-                        for (final (i, b) in _bests.indexed)
-                          KReveal(
-                            index: 3 + i,
-                            delay: const Duration(milliseconds: 500),
-                            child: _BestRow(best: b),
-                          ),
-                      ],
-
-                      if (worked.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        KReveal(index: 3, delay: const Duration(milliseconds: 600), child: Text('The work', style: KText.h1.copyWith(fontSize: 22))),
-                        const SizedBox(height: 6),
-                        for (final (i, e) in worked.indexed)
-                          KReveal(
-                            index: 4 + i,
-                            delay: const Duration(milliseconds: 600),
-                            child: _ReceiptRow(entry: e),
-                          ),
-                      ],
-
-                      if (mappable.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        KReveal(
-                          index: 6,
-                          delay: const Duration(milliseconds: 700),
-                          child: Row(
+                      FadeTransition(
+                        opacity: receiptIn,
+                        child: _RiseBy(
+                          animation: receiptIn,
+                          distance: 16,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SizedBox(
-                                width: 132,
-                                child: MuscleBodyMap(
-                                  view: BodyView.sideBySide,
-                                  highlightedMuscles: mappable,
-                                  height: 128,
-                                ),
-                              ),
-                              const SizedBox(width: KSpacing.lg),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                              if (_bests.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                Text('New bests', style: KText.h1.copyWith(fontSize: 22)),
+                                const SizedBox(height: 10),
+                                for (final b in _bests) _BestRow(best: b),
+                              ],
+                              if (worked.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                Text('The work', style: KText.h1.copyWith(fontSize: 22)),
+                                const SizedBox(height: 6),
+                                for (final e in worked) _ReceiptRow(entry: e),
+                              ],
+                              if (mappable.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                Row(
                                   children: [
-                                    Text('Hit today', style: KText.h1.copyWith(fontSize: 20)),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      muscles.join(', '),
-                                      style: KText.body.copyWith(color: KColor.textSecondary),
+                                    SizedBox(
+                                      width: 132,
+                                      child: MuscleBodyMap(
+                                        view: BodyView.sideBySide,
+                                        highlightedMuscles: mappable,
+                                        height: 128,
+                                      ),
+                                    ),
+                                    const SizedBox(width: KSpacing.lg),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('Hit today', style: KText.h1.copyWith(fontSize: 20)),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            muscles.join(', '),
+                                            style: KText.body.copyWith(color: KColor.textSecondary),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
@@ -6455,9 +6455,12 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
                 child: Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: KButton(
                         key: const Key('share_workout_button'),
-                        onPressed: () => showWorkoutShareSheet(
+                        label: 'Share',
+                        icon: Icons.ios_share_rounded,
+                        outlined: true,
+                        onTap: () => showWorkoutShareSheet(
                           context,
                           WorkoutShareData.fromSession(
                             session,
@@ -6469,30 +6472,11 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
                             ),
                           ),
                         ),
-                        icon: Icon(Icons.ios_share_rounded, size: 18, color: KColor.textPrimary),
-                        label: Text('Share', style: _WsText.button.copyWith(fontSize: 16, color: KColor.textPrimary)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: KColor.textPrimary,
-                          side: BorderSide(color: KColor.fg.withValues(alpha: KColor.isDark ? 0.22 : 0.24)),
-                          shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-                          minimumSize: const Size.fromHeight(56),
-                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      flex: 2,
-                      child: ElevatedButton(
-                        onPressed: widget.onDone,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: KColor.ink,
-                          foregroundColor: KColor.onInk,
-                          shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-                          minimumSize: const Size.fromHeight(56),
-                          elevation: 0,
-                        ),
-                        child: Text('Done', style: _WsText.button.copyWith(fontSize: 16, color: KColor.onInk)),
-                      ),
+                      child: KButton(label: 'Done', onTap: widget.onDone),
                     ),
                   ],
                 ),
