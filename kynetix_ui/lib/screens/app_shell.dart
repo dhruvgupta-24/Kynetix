@@ -1297,6 +1297,9 @@ class _NavItem extends StatelessWidget {
       button: true,
       selected: selected,
       label: data.label,
+      // excludeSemantics drops the Pressable's own tap action, so expose it
+      // here: TalkBack and Switch Access must be able to open the tab.
+      onTap: onTap,
       excludeSemantics: true,
       child: item,
     );
