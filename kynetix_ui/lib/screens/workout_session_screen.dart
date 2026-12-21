@@ -224,6 +224,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
               if (e.exercise.id == exerciseId) ...e.sets,
       ];
 
+  /// Per exercise, how many sets the Log button has logged this session. The
+  /// set-logged moment (button morph, console pulse) keys off this, never off
+  /// the set count, so an Undo that puts a set back is not a new log.
+  final Map<String, int> _logEpochs = {};
+
   /// Warm-up ramps queued from the exercise menu: the head of each list is
   /// loaded in the dials; logging a warm-up advances to the next step.
   final Map<String, List<WarmUpStep>> _warmUpPlans = {};
@@ -1346,6 +1351,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     late final SupersetStep supersetStep;
     setState(() {
       (_sets[ex.id] ??= []).add(newSet);
+      _logEpochs[ex.id] = (_logEpochs[ex.id] ?? 0) + 1;
       _advanceWarmUpPlan(ex, newSet);
 
       // Superset: mid-round, go straight to the partner exercise with no
@@ -2150,6 +2156,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               onEditRest: () => _editRestDuration(forExercise: ex),
                               onCopyPrevious: (prev) => _copyPreviousSet(ex, prev),
                               onSwapSuggested: (replacement) => _replaceExercise(ex.id, replacement),
+                              logEpoch: _logEpochs[ex.id] ?? 0,
                             );
                           },
                         );
@@ -2180,6 +2187,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     exercises: _sessionExercises,
                     originalSplitExerciseCount: widget.splitDay.exercises.length,
                     sets: _sets,
+                    logEpochs: _logEpochs,
                     skippedExercises: _skippedExercises,
                     substitutedExercises: _substitutedExercises,
                     temporaryAdditions: _temporaryAdditions,
@@ -2776,6 +2784,10 @@ class _ExerciseWorkoutPage extends StatefulWidget {
   /// Swap this exercise for Kyno's suggestion, for today's session.
   final ValueChanged<Exercise>? onSwapSuggested;
 
+  /// Rises each time the Log button logs a set on this exercise (an Undo or
+  /// "Log all" leaves it alone), so only a real log pulses the console.
+  final int logEpoch;
+
   const _ExerciseWorkoutPage({
     super.key,
     required this.exercise,
@@ -2833,6 +2845,7 @@ class _ExerciseWorkoutPage extends StatefulWidget {
     required this.onEditRest,
     required this.onCopyPrevious,
     this.onSwapSuggested,
+    this.logEpoch = 0,
   });
 
   @override
@@ -2866,16 +2879,15 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
   final ValueNotifier<int> _dialTick = ValueNotifier<int>(0);
   double? _selectedRpe;
   late SetType _selectedSetType;
-  /// Bumped each time a set lands; keys the console's one-shot jade pulse.
+  /// Bumped each time the Log button logs a set here (never for an Undo or
+  /// "Log all"); keys the console's one-shot pulse.
   int _pulseEpoch = 0;
 
-  /// The session appends to the same list instance, so `oldWidget.sets` is
-  /// this list too: remember the counts to notice a set landing.
-  int _seenSetCount = 0;
-  int _seenGroupCount = 0;
-
-  /// Journal row that just appeared (rises in once), keyed by [_pulseEpoch].
-  int? _enteringGroup;
+  /// The rows the journal shows, in order. Each new list of sets is diffed
+  /// against them by set identity, so a logged, restored or removed row
+  /// animates at its own index (never just "the last row").
+  final GlobalKey<AnimatedListState> _journalKey = GlobalKey<AnimatedListState>();
+  List<LogicalSetGroup> _rows = const [];
   bool _showCues = false;
   late KynoProgressionAdvice _progressionAdvice;
 
@@ -2897,8 +2909,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     _selectedSetType = widget.initialSetType;
     _durationSeconds = widget.initialDurationSeconds;
     _distanceMeters = widget.initialDistanceMeters;
-    _seenSetCount = widget.sets.length;
-    _seenGroupCount = groupLegacyFlatSets(widget.sets).length;
+    _rows = groupLegacyFlatSets(widget.sets);
 
     _scrollController = ScrollController(initialScrollOffset: widget.initialScrollOffset);
     _scrollController.addListener(() {
@@ -2965,21 +2976,65 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       }
     }
 
-    final setCount = widget.sets.length;
     if (oldWidget.exercise.id != widget.exercise.id) {
-      _enteringGroup = null;
-    } else if (setCount > _seenSetCount) {
-      // didUpdateWidget is always followed by build, so no setState is needed.
-      // The new epoch re-keys a one-shot tween (no timers).
-      _pulseEpoch++;
-      final groups = groupLegacyFlatSets(widget.sets).length;
-      // A new working / warm-up row rises in; a drop set joins its parent.
-      _enteringGroup = groups > _seenGroupCount ? groups - 1 : null;
+      // Another exercise in this slot: a fresh journal, no entrance.
+      _rows = groupLegacyFlatSets(widget.sets);
+      return;
     }
-    if (setCount != _seenSetCount) {
-      _seenSetCount = setCount;
-      _seenGroupCount = groupLegacyFlatSets(widget.sets).length;
+    // Only the Log button pulses the console; an Undo or "Log all" just
+    // brings its rows in. didUpdateWidget is always followed by build, and
+    // the new epoch re-keys a one-shot tween (no timers).
+    if (widget.logEpoch > oldWidget.logEpoch) _pulseEpoch++;
+    _syncRows();
+  }
+
+  /// Diffs the journal against the session's sets by identity and animates
+  /// only what changed: removals leave first (from the end, so indices hold),
+  /// then new rows enter at their own index.
+  void _syncRows() {
+    final next = groupLegacyFlatSets(widget.sets);
+    final list = _journalKey.currentState;
+    final keep = Set<SetEntry>.identity()..addAll(next.map((g) => g.mainSet));
+    final rows = List<LogicalSetGroup>.of(_rows);
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (keep.contains(rows[i].mainSet)) continue;
+      final gone = rows.removeAt(i);
+      list?.removeItem(
+        i,
+        (context, animation) => _rowOut(animation, _buildJournalRow(gone, i, removing: true)),
+        duration: KMotion.of(context, KMotion.quick),
+      );
     }
+    final had = Set<SetEntry>.identity()..addAll(rows.map((g) => g.mainSet));
+    for (var j = 0; j < next.length; j++) {
+      if (!had.contains(next[j].mainSet)) {
+        list?.insertItem(j, duration: KMotion.of(context, KMotion.standard));
+      }
+    }
+    _rows = next;
+  }
+
+  /// A row entering: size, fade and an 8 px rise, ease-out.
+  Widget _rowIn(Animation<double> animation, Widget child) {
+    final a = animation.drive(CurveTween(curve: KMotion.easeOut));
+    return SizeTransition(
+      sizeFactor: a,
+      axisAlignment: -1,
+      child: FadeTransition(opacity: a, child: _RiseBy(animation: a, distance: 8, child: child)),
+    );
+  }
+
+  /// A row leaving: size and fade, accelerating away. The list runs the
+  /// removal backwards (1 to 0), so the exit curve is applied flipped.
+  Widget _rowOut(Animation<double> animation, Widget child) {
+    final a = animation.drive(CurveTween(curve: KMotion.accelerate.flipped));
+    return IgnorePointer(
+      child: SizeTransition(
+        sizeFactor: a,
+        axisAlignment: -1,
+        child: FadeTransition(opacity: a, child: child),
+      ),
+    );
   }
 
   @override
@@ -3174,11 +3229,16 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     );
   }
 
+  /// Best set before today, looked up once per journal build for every row.
+  SetEntry? _previousBest;
+
   Widget _buildLoggedSetsAndSessionNotesJournal() {
-    final groups = groupLegacyFlatSets(widget.sets);
+    final groups = _rows;
     final workingSetsCount = groups.where((g) => g.isWorkingSet).length;
     final totalVol = groups.fold(0.0, (s, g) => s + g.totalVolume);
     final dropVol = groups.where((g) => g.isWorkingSet).fold(0.0, (s, g) => s + g.subSetsVolume);
+    // Same answer for every row: look it up once, not per set.
+    _previousBest = WorkoutService.instance.bestSetBefore(widget.exercise.id, DateTime.now());
 
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
@@ -3222,228 +3282,18 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   style: _WsText.body.copyWith(color: KColor.textMuted),
                 ),
               ),
-            )
-          else ...[
-            Builder(builder: (context) {
-            // Same answer for every row: look it up once, not per set.
-            final previousBest = WorkoutService.instance.bestSetBefore(widget.exercise.id, DateTime.now());
-            return ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: groups.length,
-              separatorBuilder: (context, index) => Divider(color: _hairline(), height: 1),
-              itemBuilder: (context, groupIdx) {
-                final group = groups[groupIdx];
-                final mainSet = group.mainSet;
-                final isPr = WorkoutService.beatsPreviousBest(mainSet, previousBest);
-                final mainFlatIdx = widget.sets.indexOf(mainSet);
-
-                final isWarmUp = mainSet.setType == SetType.warmUp;
-                // Same set last session (matched by type and order), as a hint.
-                final prevForRow = PreviousSetLookup.forLoggedSet(
-                  previousSets: widget.lastEntry?.sets ?? const [],
-                  todaySets: widget.sets,
-                  indexInToday: mainFlatIdx,
-                );
-                final trend = SetProgressionTrend.evaluate(
-                  current: mainSet,
-                  previous: prevForRow,
-                );
-                // Completed working sets in ink; PRs wear the accent (with the PR
-                // label); warm-ups stay quiet.
-                final badgeColor = isPr ? KColor.ember : (isWarmUp ? KColor.textSecondary : KColor.ink);
-
-                final row = Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          // Set number badge with an ink (or accent PR) ring
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: badgeColor.withValues(alpha: KColor.isDark ? 0.14 : 0.10),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: badgeColor.withValues(alpha: 0.55), width: 1),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '${groupIdx + 1}',
-                              style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w700, color: badgeColor),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          // Weight x Reps
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
-                                        style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
-                                        // Wraps at large text: the reps must never be cut off.
-                                      ),
-                                    ),
-                                    if (trend != null) ...[
-                                      const SizedBox(width: 8),
-                                      SetProgressionBadge(trend: trend),
-                                    ],
-                                  ],
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  [
-                                    if (mainSet.setType == SetType.warmUp) 'Warm-up set',
-                                    if (mainSet.setType == SetType.dropSet) 'Drop set',
-                                    if (widget.enableRpeTracking && mainSet.rpe != null) 'RPE ${amount(mainSet.rpe!)}',
-                                    '${whole(mainSet.volume)} kg volume',
-                                    if (prevForRow != null) 'last ${PreviousSetLookup.format(prevForRow)}',
-                                  ].join(', '),
-                                  style: _WsText.bodySmall.copyWith(
-                                    fontSize: 13,
-                                    color: mainSet.setType == SetType.normal ? KColor.textSecondary : _setTypeColor(mainSet.setType),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (isPr) ...[
-                            Semantics(
-                              label: 'Personal record',
-                              excludeSemantics: true,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  KIcon(KIcons.record, size: KIcons.sm, color: KColor.ember),
-                                  const SizedBox(width: 3),
-                                  Text('PR', style: _WsText.chip.copyWith(color: KColor.ember, fontWeight: FontWeight.w700)),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Semantics(
-                            button: true,
-                            label: 'Remove set ${groupIdx + 1}',
-                            excludeSemantics: true,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                if (mainFlatIdx != -1) {
-                                  widget.onRemoveSet(mainFlatIdx);
-                                }
-                              },
-                              child: SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: Center(
-                                  child: Icon(Icons.remove_circle_rounded, color: KColor.textMuted, size: 22),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      // Child Drop Sets Nested Under Parent Set
-                      if (group.subSets.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        for (int d = 0; d < group.subSets.length; d++) ...[
-                          Builder(
-                            builder: (context) {
-                              final drop = group.subSets[d];
-                              final dropFlatIdx = widget.sets.indexOf(drop);
-                              final prevDrop = PreviousSetLookup.forLoggedSet(
-                                previousSets: widget.lastEntry?.sets ?? const [],
-                                todaySets: widget.sets,
-                                indexInToday: dropFlatIdx,
-                              );
-                              final dropTrend = SetProgressionTrend.evaluate(
-                                current: drop,
-                                previous: prevDrop,
-                              );
-                              return Padding(
-                                padding: const EdgeInsets.only(left: 20, top: 4, bottom: 4),
-                                child: Container(
-                                  padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
-                                  decoration: BoxDecoration(
-                                    color: KColor.fg.withValues(alpha: KColor.isDark ? 0.04 : 0.03),
-                                    borderRadius: KRadius.sm,
-                                    border: Border(left: BorderSide(color: KColor.fat, width: 2)),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Text(
-                                        '↳',
-                                        style: KText.bodyMedium.copyWith(color: KColor.textSecondary, fontSize: 14, fontWeight: FontWeight.w700),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        group.subSets.length > 1 ? 'Drop set ${d + 1}' : 'Drop set',
-                                        style: _WsText.chip.copyWith(color: KColor.textSecondary),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
-                                                style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
-                                              ),
-                                            ),
-                                            if (dropTrend != null) ...[
-                                              const SizedBox(width: 6),
-                                              SetProgressionBadge(trend: dropTrend),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                      Semantics(
-                                        button: true,
-                                        label: 'Remove drop set',
-                                        excludeSemantics: true,
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () {
-                                            if (dropFlatIdx != -1) {
-                                              widget.onRemoveSet(dropFlatIdx);
-                                            }
-                                          },
-                                          child: SizedBox(
-                                            width: 48,
-                                            height: 48,
-                                            child: Center(
-                                              child: Icon(Icons.close_rounded, color: KColor.textMuted, size: 18),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                );
-                return groupIdx == _enteringGroup
-                    ? _RiseIn(key: ValueKey('set-rise-$_pulseEpoch'), child: row)
-                    : row;
-              },
-            );
-            }),
-            const SizedBox(height: 12),
-          ],
+            ),
+          // Always mounted, even empty, so the last row can animate out.
+          AnimatedList(
+            key: _journalKey,
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            physics: const NeverScrollableScrollPhysics(),
+            initialItemCount: groups.length,
+            itemBuilder: (context, index, animation) =>
+                _rowIn(animation, _buildJournalRow(_rows[index], index)),
+          ),
+          if (groups.isNotEmpty) const SizedBox(height: 12),
 
           Divider(color: _hairline(), height: 1),
           const SizedBox(height: 12),
@@ -3477,6 +3327,221 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// One journal row: the set badge, what was lifted, the trend and the
+  /// remove button, with its drop sets nested under it.
+  Widget _buildJournalRow(LogicalSetGroup group, int groupIdx, {bool removing = false}) {
+    final mainSet = group.mainSet;
+    final isPr = WorkoutService.beatsPreviousBest(mainSet, _previousBest);
+    // A row on its way out no longer has a place in today's list.
+    final mainFlatIdx = removing ? -1 : widget.sets.indexOf(mainSet);
+
+    final isWarmUp = mainSet.setType == SetType.warmUp;
+    // Same set last session (matched by type and order), as a hint.
+    final prevForRow = PreviousSetLookup.forLoggedSet(
+      previousSets: widget.lastEntry?.sets ?? const [],
+      todaySets: widget.sets,
+      indexInToday: mainFlatIdx,
+    );
+    final trend = SetProgressionTrend.evaluate(
+      current: mainSet,
+      previous: prevForRow,
+    );
+    // Completed working sets in ink; PRs wear the accent (with the PR
+    // label); warm-ups stay quiet.
+    final badgeColor = isPr ? KColor.ember : (isWarmUp ? KColor.textSecondary : KColor.ink);
+
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              // Set number badge with an ink (or accent PR) ring
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: KColor.isDark ? 0.14 : 0.10),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: badgeColor.withValues(alpha: 0.55), width: 1),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '${groupIdx + 1}',
+                  style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w700, color: badgeColor),
+                ),
+              ),
+              const SizedBox(width: 12),
+              // Weight x Reps
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
+                            style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                            // Wraps at large text: the reps must never be cut off.
+                          ),
+                        ),
+                        if (trend != null) ...[
+                          const SizedBox(width: 8),
+                          SetProgressionBadge(trend: trend),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        if (mainSet.setType == SetType.warmUp) 'Warm-up set',
+                        if (mainSet.setType == SetType.dropSet) 'Drop set',
+                        if (widget.enableRpeTracking && mainSet.rpe != null) 'RPE ${amount(mainSet.rpe!)}',
+                        '${whole(mainSet.volume)} kg volume',
+                        if (prevForRow != null) 'last ${PreviousSetLookup.format(prevForRow)}',
+                      ].join(', '),
+                      style: _WsText.bodySmall.copyWith(
+                        fontSize: 13,
+                        color: mainSet.setType == SetType.normal ? KColor.textSecondary : _setTypeColor(mainSet.setType),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isPr) ...[
+                Semantics(
+                  label: 'Personal record',
+                  excludeSemantics: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      KIcon(KIcons.record, size: KIcons.sm, color: KColor.ember),
+                      const SizedBox(width: 3),
+                      Text('PR', style: _WsText.chip.copyWith(color: KColor.ember, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+              Semantics(
+                button: true,
+                label: 'Remove set ${groupIdx + 1}',
+                excludeSemantics: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    if (mainFlatIdx != -1) {
+                      widget.onRemoveSet(mainFlatIdx);
+                    }
+                  },
+                  child: SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Center(
+                      child: Icon(Icons.remove_circle_rounded, color: KColor.textMuted, size: 22),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Child Drop Sets Nested Under Parent Set
+          if (group.subSets.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (int d = 0; d < group.subSets.length; d++) ...[
+              Builder(
+                builder: (context) {
+                  final drop = group.subSets[d];
+                  final dropFlatIdx = removing ? -1 : widget.sets.indexOf(drop);
+                  final prevDrop = PreviousSetLookup.forLoggedSet(
+                    previousSets: widget.lastEntry?.sets ?? const [],
+                    todaySets: widget.sets,
+                    indexInToday: dropFlatIdx,
+                  );
+                  final dropTrend = SetProgressionTrend.evaluate(
+                    current: drop,
+                    previous: prevDrop,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 20, top: 4, bottom: 4),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
+                      decoration: BoxDecoration(
+                        color: KColor.fg.withValues(alpha: KColor.isDark ? 0.04 : 0.03),
+                        borderRadius: KRadius.sm,
+                        border: Border(left: BorderSide(color: KColor.fat, width: 2)),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            '↳',
+                            style: KText.bodyMedium.copyWith(color: KColor.textSecondary, fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            group.subSets.length > 1 ? 'Drop set ${d + 1}' : 'Drop set',
+                            style: _WsText.chip.copyWith(color: KColor.textSecondary),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
+                                    style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                if (dropTrend != null) ...[
+                                  const SizedBox(width: 6),
+                                  SetProgressionBadge(trend: dropTrend),
+                                ],
+                              ],
+                            ),
+                          ),
+                          Semantics(
+                            button: true,
+                            label: 'Remove drop set',
+                            excludeSemantics: true,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                if (dropFlatIdx != -1) {
+                                  widget.onRemoveSet(dropFlatIdx);
+                                }
+                              },
+                              child: SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: Center(
+                                  child: Icon(Icons.close_rounded, color: KColor.textMuted, size: 18),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+    // Rows after the first carry their own hairline, so a row that enters
+    // or leaves takes its divider with it.
+    if (groupIdx == 0) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [Divider(color: _hairline(), height: 1), row],
     );
   }
 
@@ -4561,6 +4626,7 @@ class _BottomDockWidget extends StatelessWidget {
   final List<Exercise> exercises;
   final int originalSplitExerciseCount;
   final Map<String, List<SetEntry>> sets;
+  final Map<String, int> logEpochs;
   final Map<String, bool> skippedExercises;
   final Map<String, bool> substitutedExercises;
   final Map<String, bool>? temporaryAdditions;
@@ -4579,6 +4645,7 @@ class _BottomDockWidget extends StatelessWidget {
     required this.exercises,
     required this.originalSplitExerciseCount,
     required this.sets,
+    required this.logEpochs,
     required this.skippedExercises,
     required this.substitutedExercises,
     this.temporaryAdditions,
@@ -4739,6 +4806,7 @@ class _BottomDockWidget extends StatelessWidget {
                 child: _LogSetButton(
                   exerciseId: activeEx.id,
                   loggedCount: loggedList.length,
+                  logEpoch: logEpochs[activeEx.id] ?? 0,
                   isSkipped: isSkipped,
                   targetMet: activeWsets >= activeEx.targetSets,
                   onPressed: canLog ? onLogSet : null,
@@ -5121,14 +5189,14 @@ class _RestRingPainter extends CustomPainter {
       old.fraction != fraction || old.track != track || old.ink != ink;
 }
 
-/// A freshly logged set row: rises a few pixels and fades in once.
-/// Instant under reduced motion.
+/// Fades (and optionally rises) in once when it mounts: the finish screen
+/// arriving over the session. Instant under reduced motion.
 class _RiseIn extends StatefulWidget {
   final Widget child;
 
   /// How far it rises, as a fraction of its own height (0 = fade only).
   final double rise;
-  const _RiseIn({super.key, required this.child, this.rise = 0.22});
+  const _RiseIn({required this.child, this.rise = 0.22});
 
   @override
   State<_RiseIn> createState() => _RiseInState();
@@ -5162,6 +5230,22 @@ class _RiseInState extends State<_RiseIn> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) =>
       FadeTransition(opacity: _fade, child: SlideTransition(position: _rise, child: widget.child));
+}
+
+/// Moves its child up into place by [distance] logical pixels as
+/// [animation] runs 0 to 1. Transform only: no layout per frame.
+class _RiseBy extends AnimatedWidget {
+  const _RiseBy({required Animation<double> animation, required this.distance, required this.child})
+      : super(listenable: animation);
+
+  final double distance;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = (listenable as Animation<double>).value;
+    return Transform.translate(offset: Offset(0, distance * (1 - v)), child: child);
+  }
 }
 
 /// Square secondary dock action (add / remove exercise), 56dp thumb target.
@@ -5200,7 +5284,8 @@ class _DockIconButton extends StatelessWidget {
 /// Primary "Log set n" CTA: a 56dp ink pill, the one solid action on screen.
 ///
 /// Moment declaration — set logged:
-///   trigger: logged-set count for the same exercise increases
+///   trigger: this button logs a set (the session's log epoch rises; an
+///            Undo that restores a set does not count)
 ///   change:  button pops (scale 1 → 1.06 → 1) from the point of action and
 ///            flashes the accent while a check draws itself (~300 ms), then
 ///            settles back to ink
@@ -5211,6 +5296,7 @@ class _DockIconButton extends StatelessWidget {
 class _LogSetButton extends StatefulWidget {
   final String exerciseId;
   final int loggedCount;
+  final int logEpoch;
   final bool isSkipped;
   final bool targetMet;
   final VoidCallback? onPressed;
@@ -5218,6 +5304,7 @@ class _LogSetButton extends StatefulWidget {
   const _LogSetButton({
     required this.exerciseId,
     required this.loggedCount,
+    required this.logEpoch,
     required this.isSkipped,
     required this.targetMet,
     required this.onPressed,
@@ -5263,7 +5350,9 @@ class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderS
       _pop.value = 0;
       return;
     }
-    if (widget.loggedCount > old.loggedCount) {
+    // Only a set this button logged plays the moment; an Undo that puts a
+    // set back raises the count but is not a log.
+    if (widget.logEpoch > old.logEpoch) {
       final d = KMotion.of(context, KMotion.slow);
       if (d == Duration.zero) return; // reduced motion: end state only
       _pop.duration = d;

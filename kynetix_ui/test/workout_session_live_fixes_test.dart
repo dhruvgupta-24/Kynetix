@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/workout_session_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
+import 'package:kynetix/widgets/k_success_check.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -23,8 +24,13 @@ void main() {
     await WorkoutService.instance.clearDraftSession();
   });
 
-  Future<void> pumpSession(WidgetTester tester, List<Exercise> exercises, {String name = 'Live fixes'}) async {
-    tester.view.physicalSize = const Size(1080, 2400);
+  Future<void> pumpSession(
+    WidgetTester tester,
+    List<Exercise> exercises, {
+    String name = 'Live fixes',
+    Size size = const Size(1080, 2400),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 2.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -192,6 +198,70 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
       expect(WorkoutService.instance.draftSession?.notes, 'Shoulder felt tight');
+    });
+  });
+
+  group('Journal rows', () {
+    const deck = Exercise(id: 'jr_deck', name: 'Pec Deck', muscleGroup: 'Chest', type: ExerciseType.cableMachine, defaultTargetSets: 5);
+
+    /// Journal row texts ("40 kg  ×  10 reps"), top to bottom.
+    List<Finder> rows(WidgetTester tester) {
+      final f = find.textContaining('  ×  ');
+      final list = List.generate(f.evaluate().length, f.at);
+      list.sort((a, b) => tester.getTopLeft(a).dy.compareTo(tester.getTopLeft(b).dy));
+      return list;
+    }
+
+    /// True while the row holding [text] is fading in.
+    bool entering(WidgetTester tester, Finder text) {
+      final fades = find.ancestor(of: text, matching: find.byType(FadeTransition));
+      return fades.evaluate().any((e) => (e.widget as FadeTransition).opacity.value < 1);
+    }
+
+    Future<void> logThree(WidgetTester tester) async {
+      for (var i = 0; i < 3; i++) {
+        if (i > 0) {
+          await tester.tap(find.text('+2.5'));
+          await tester.pump();
+        }
+        await tester.tap(find.text('Log set ${i + 1}'));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    testWidgets('Undo of a middle set brings its own row back, not the last one', (tester) async {
+      await pumpSession(tester, const [deck], name: 'Journal undo', size: const Size(1080, 4800));
+      await logThree(tester);
+      final before = rows(tester).map((f) => (f.evaluate().single.widget as Text).data).toList();
+      expect(before, hasLength(3));
+
+      await tester.tap(find.byIcon(Icons.remove_circle_rounded).at(1));
+      await tester.pumpAndSettle();
+      expect(rows(tester), hasLength(2));
+
+      await tester.tap(find.text('Undo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      final after = rows(tester);
+      expect(after.map((f) => (f.evaluate().single.widget as Text).data).toList(), before,
+          reason: 'the set goes back where it was');
+      expect(entering(tester, after[1]), isTrue, reason: 'the restored middle row is the one that enters');
+      expect(entering(tester, after[2]), isFalse, reason: 'the last row stays put');
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Undo does not replay the set-logged moment on the Log button', (tester) async {
+      await pumpSession(tester, const [deck], name: 'Journal undo flash', size: const Size(1080, 4800));
+      await logThree(tester);
+      await tester.tap(find.byIcon(Icons.remove_circle_rounded).at(0));
+      await tester.pumpAndSettle();
+      expect(find.byType(KSuccessCheck), findsNothing);
+
+      await tester.tap(find.text('Undo'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byType(KSuccessCheck), findsNothing, reason: 'putting a set back is not logging one');
+      await tester.pumpAndSettle();
     });
   });
 }
