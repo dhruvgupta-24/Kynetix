@@ -120,8 +120,10 @@ class _KRollingNumberState extends State<KRollingNumber> {
       child: Semantics(
         label: widget.semanticsLabel ?? text,
         excludeSemantics: true,
-        child: AnimatedSize(
-          duration: d,
+        // KEaseSize: AnimatedSize asserts at the zero duration reduced
+        // motion gives when the digit count changes.
+        child: KEaseSize(
+          duration: widget.duration ?? KRollingNumber.rollDuration,
           curve: KRollingNumber.rollCurve,
           alignment: widget.alignment,
           child: Row(

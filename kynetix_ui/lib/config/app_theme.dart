@@ -14,6 +14,7 @@ import '../ui/k_motion.dart';
 import '../ui/k_shake.dart';
 import '../ui/k_surfaces.dart';
 import '../ui/k_transitions.dart';
+import '../ui/k_widgets.dart';
 
 // The design system: one import gives screens tokens, motion, surfaces,
 // transitions and animated primitives.
@@ -1035,6 +1036,10 @@ class KButton extends StatefulWidget {
   /// Explicit state. When null it is derived from [success] and [loading].
   final KButtonState? state;
 
+  /// Fire the commit haptic on tap. Turn it off for a flow that already
+  /// fires its own on the same frame (one haptic per commit).
+  final bool haptic;
+
   const KButton({
     super.key,
     required this.label,
@@ -1047,6 +1052,7 @@ class KButton extends StatefulWidget {
     this.success = false,
     this.successLabel,
     this.state,
+    this.haptic = true,
   });
 
   /// The state this button shows.
@@ -1156,9 +1162,8 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
         // The leading slot eases its width, so a label without an icon
         // slides over smoothly when the spinner arrives (it used to jump
         // 13 px in one frame).
-        AnimatedSize(
-          duration: KMotion.of(context, KMotion.quick),
-          curve: KMotion.easeOut,
+        KEaseSize(
+          duration: KMotion.quick,
           child: AnimatedSwitcher(
           duration: KMotion.of(context, KMotion.quick),
           switchInCurve: KMotion.easeOut,
@@ -1272,7 +1277,7 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
         onTap: (state != KButtonState.idle || w.onTap == null)
             ? null
             : () {
-                KHaptics.commit();
+                if (w.haptic) KHaptics.commit();
                 w.onTap!();
               },
         borderRadius: KRadius.pill,

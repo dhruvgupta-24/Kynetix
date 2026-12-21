@@ -1057,9 +1057,7 @@ class _KSkeletonSwitcherState extends State<KSkeletonSwitcher> {
       _SkeletonFace.skeleton => KeyedSubtree(key: const ValueKey('k-skeleton'), child: widget.skeleton),
       _SkeletonFace.content => KeyedSubtree(key: const ValueKey('k-content'), child: widget.child),
     };
-    return AnimatedSize(
-      duration: KMotion.of(context, KMotion.standard),
-      curve: KMotion.easeOut,
+    return KEaseSize(
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
         duration: KMotion.of(context, widget.duration),

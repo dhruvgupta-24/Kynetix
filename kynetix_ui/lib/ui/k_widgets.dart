@@ -345,6 +345,48 @@ class _SheetBlur extends StatelessWidget {
   }
 }
 
+// ─── KEaseSize ────────────────────────────────────────────────────────────────
+// Size easing that is safe at any duration. AnimatedSize restarts its
+// controller inside layout, so a zero duration (what KMotion.of returns
+// under reduced motion) notifies during layout and asserts in debug. Here a
+// zero duration becomes a one-microsecond run: the swap lands on the next
+// frame, effectively instant, and the widget tree keeps one shape whether
+// or not motion is reduced (nothing below is remounted when it changes).
+
+class KEaseSize extends StatelessWidget {
+  const KEaseSize({
+    super.key,
+    required this.child,
+    this.duration = KMotion.standard,
+    this.curve = KMotion.easeOut,
+    this.alignment = Alignment.center,
+    this.clipBehavior = Clip.hardEdge,
+  });
+
+  final Widget child;
+
+  /// A motion token; resolved through [KMotion.of], so reduced motion swaps
+  /// sizes at once.
+  final Duration duration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+
+  static const Duration _instant = Duration(microseconds: 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final d = KMotion.of(context, duration);
+    return AnimatedSize(
+      duration: d == Duration.zero ? _instant : d,
+      curve: curve,
+      alignment: alignment,
+      clipBehavior: clipBehavior,
+      child: child,
+    );
+  }
+}
+
 // ─── KGradientText ────────────────────────────────────────────────────────────
 
 class KGradientText extends StatelessWidget {
@@ -524,12 +566,17 @@ class KTextAction extends StatelessWidget {
     required this.onTap,
     this.icon,
     this.semanticLabel,
+    this.haptic = true,
     Color? color,
   }) : _color = color;
   final String label;
   final IconData? icon;
   final VoidCallback? onTap;
   final String? semanticLabel;
+
+  /// Fire a selection haptic on tap. Turn it off for plain navigation (a
+  /// link to another screen is not a selection).
+  final bool haptic;
   final Color? _color;
   Color get color => _color ?? KColor.textPrimary;
 
@@ -540,7 +587,7 @@ class KTextAction extends StatelessWidget {
       onTap: onTap == null
           ? null
           : () {
-              KHaptics.select();
+              if (haptic) KHaptics.select();
               onTap!();
             },
       semanticLabel: semanticLabel ?? label,
