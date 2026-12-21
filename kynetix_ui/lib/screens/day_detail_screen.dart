@@ -911,6 +911,8 @@ class _GymCard extends StatelessWidget {
                 ],
                 value: didGym,
                 dense: true,
+                // Dense defaults to 44 dp; every target here is 48.
+                height: 48,
                 segmentWidth: 56,
                 onChanged: (yes) {
                   if (!yes && fromSession) {
