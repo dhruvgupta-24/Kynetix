@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:image_picker/image_picker.dart';
@@ -69,7 +70,11 @@ class _ChatMessage {
 // • Plan status     — "Using ChatGPT plan" chip, or a calm fallback notice,
 //   swapped above the composer with AnimatedSwitcher + AnimatedSize.
 // • Send            — the 0.96 press and one KHaptics.commit() on a real send.
-// • Empty state     — one orchestrated stagger (orb, title, chips).
+// • Empty state     — one orchestrated stagger (orb, title, chips); the first
+//   message cross-fades it into the thread.
+// • Reading         — scrolled up while a reply arrives: the thread holds
+//   still and "Jump to latest" appears above the composer. A finished
+//   reply's food card and options row reveal once; the scroll to it eases.
 
 class AiCoachScreen extends StatefulWidget {
   final String  dateKey;    // YYYY-MM-DD
@@ -116,8 +121,19 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     with WidgetsBindingObserver {
   final _controller    = TextEditingController();
   final _scrollCtrl    = ScrollController();
+  // The empty state has its own, so it can cross-fade with the thread.
+  final _emptyScrollCtrl = ScrollController();
   final _imagePicker   = ImagePicker();
   final _inputFocusNode = FocusNode();
+
+  // Composer focus and "has a draft" drive only the composer border and
+  // Kyno's listening face, so they rebuild just those, not the screen.
+  final ValueNotifier<bool> _composerFocused = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _hasDraft = ValueNotifier<bool>(false);
+  late final Listenable _moodInputs = Listenable.merge([_composerFocused, _hasDraft]);
+
+  /// "Jump to latest": content arrived while the reader was scrolled up.
+  final ValueNotifier<bool> _showJump = ValueNotifier<bool>(false);
 
   // Per account, so a second account on the phone never sees the first one's
   // chat. Static so the chat survives tab switches and navigation.
@@ -135,10 +151,12 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   bool        _isStreaming  = false;
   final ValueNotifier<String> _streamingTextNotifier = ValueNotifier<String>('');
   final List<Uint8List> _pendingImages = [];
-  bool        _isInputFocused = false;
 
   // Messages whose entrance already played (or that pre-date this screen).
   final Set<_ChatMessage> _entered = Set<_ChatMessage>.identity();
+  // Replies that just finished streaming: their food card and options row
+  // reveal once instead of popping in.
+  final Set<_ChatMessage> _revealExtras = Set<_ChatMessage>.identity();
   // One entrance per Kyno reply "tail" (typing → streaming).
   int _tailSeq = 0;
   final Set<int> _enteredTails = {};
@@ -173,11 +191,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     _planNotice = AiCoachService.instance.planFallbackReason.value;
     AiCoachService.instance.planFallbackReason.addListener(_onPlanReason);
     _loadPlanStatus();
-    _inputFocusNode.addListener(() {
-      setState(() {
-        _isInputFocused = _inputFocusNode.hasFocus;
-      });
-    });
+    _inputFocusNode.addListener(() => _composerFocused.value = _inputFocusNode.hasFocus);
     _controller.addListener(_onTyping);
     AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_invalidateBrief);
@@ -186,14 +200,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     });
   }
 
-  bool _hadText = false;
-  void _onTyping() {
-    final has = _controller.text.trim().isNotEmpty;
-    if (has != _hadText) {
-      _hadText = has;
-      setState(() {});
-    }
-  }
+  void _onTyping() => _hasDraft.value = _controller.text.trim().isNotEmpty;
 
   void _invalidateBrief() {
     if (!mounted) return;
@@ -233,7 +240,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   // signal: the face and the header line stay as they were.
   KynoMood get _mood {
     if (_isStreaming) return KynoMood.talking;
-    if (_isInputFocused && _hadText) return KynoMood.listening;
+    if (_composerFocused.value && _hasDraft.value) return KynoMood.listening;
     if (_greeting && _messages.isEmpty) return KynoMood.celebrate;
     return KynoMood.idle;
   }
@@ -304,20 +311,57 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _scrollCtrl.dispose();
+    _emptyScrollCtrl.dispose();
     _inputFocusNode.dispose();
     _streamingTextNotifier.dispose();
+    _composerFocused.dispose();
+    _hasDraft.dispose();
+    _showJump.dispose();
     super.dispose();
   }
 
+  /// Re-tapping the Kyno tab goes to the latest message first; once there,
+  /// another tap goes to the start of the chat.
   void _onTabReselected() {
-    if (AppShell.tabReselected.value == 2 && mounted) {
-      AppShell.scrollControllerToTop(context, _scrollCtrl);
+    if (AppShell.tabReselected.value != 2 || !mounted) return;
+    if (_messages.isEmpty && !_isStreaming) {
+      AppShell.scrollControllerToTop(context, _emptyScrollCtrl);
+      return;
+    }
+    final c = _scrollCtrl;
+    if (!c.hasClients || c.positions.length != 1) return;
+    final atLatest = c.position.maxScrollExtent - c.offset < 48;
+    if (atLatest) {
+      AppShell.scrollControllerToTop(context, c);
+    } else {
+      KHaptics.select();
+      _jumpToLatest();
+    }
+  }
+
+  /// The reader asked for the newest message: ease down and follow again.
+  void _jumpToLatest() {
+    _showJump.value = false;
+    _scrollToBottom();
+  }
+
+  /// New content at the end of the thread (a token, a finished reply). A
+  /// reader at the end is carried along; one who scrolled up keeps their
+  /// place and gets "Jump to latest" instead. [ease]: one eased scroll (a
+  /// reply landed) rather than holding the end with jumps (tokens).
+  void _onContent({bool ease = false}) {
+    if (_pinned && !_userDragging) {
+      _scrollToBottom(follow: !ease);
+    } else {
+      _showJump.value = true;
     }
   }
 
   /// Coalesces scroll requests: streaming calls this once per token, so a
   /// frame runs at most one scroll, after layout (when the new extent is known).
+  /// An eased request wins over jumps queued in the same frame.
   bool _scrollQueued = false;
+  bool _queuedEase = false;
 
   /// True while the reader is at the end of the thread. A drag away from the
   /// end clears it (Kyno stops pulling them down mid-read); coming back to
@@ -331,15 +375,21 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   /// when pinned: the growth itself is the motion. Otherwise one eased
   /// scroll to the end (a new message).
   void _scrollToBottom({bool follow = false}) {
+    if (!follow) _queuedEase = true;
     if (_scrollQueued) return;
     _scrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scrollQueued = false;
-      if (!mounted || !_scrollCtrl.hasClients) return;
+      final ease = _queuedEase;
+      _queuedEase = false;
+      if (!mounted || !_scrollCtrl.hasClients || _scrollCtrl.positions.length != 1) return;
       final pos = _scrollCtrl.position;
       final target = pos.maxScrollExtent;
-      if ((target - pos.pixels).abs() < 0.5) return;
-      if (follow) {
+      if ((target - pos.pixels).abs() < 0.5) {
+        if (ease) _pinned = true;
+        return;
+      }
+      if (!ease) {
         // An eased scroll in flight lands first, then catches up (below).
         if (!_pinned || _easing || _userDragging) return;
         _scrollCtrl.jumpTo(target);
@@ -352,7 +402,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         return;
       }
       _easing = true;
-      _scrollCtrl.animateTo(target, duration: d, curve: Curves.easeOutCubic).whenComplete(() {
+      _scrollCtrl.animateTo(target, duration: d, curve: KMotion.easeOut).whenComplete(() {
         _easing = false;
         if (mounted) _scrollToBottom(follow: true);
       });
@@ -368,10 +418,19 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       _pinned = false;
     } else if (n is ScrollEndNotification && _userDragging) {
       _userDragging = false;
-      final m = n.metrics;
-      _pinned = m.maxScrollExtent - m.pixels < 48;
+      _settleAt(n.metrics);
+    } else if (n is UserScrollNotification && n.direction == ScrollDirection.idle) {
+      // A fling settled after the finger lifted.
+      _settleAt(n.metrics);
     }
     return false;
+  }
+
+  /// The reader stopped scrolling here: back at the end means back with
+  /// the thread (following again, no "Jump to latest").
+  void _settleAt(ScrollMetrics m) {
+    _pinned = m.maxScrollExtent - m.pixels < 48;
+    if (_pinned) _showJump.value = false;
   }
 
   /// The coach backend accepts at most this many photos per message.
@@ -503,6 +562,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       _greeting = false;
     });
     _controller.clear();
+    // Sending brings the reader back to the end of the thread.
+    _showJump.value = false;
     _scrollToBottom();
 
     // Fresh brief for every question: it reads the log as it is right now.
@@ -557,7 +618,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           firstChunk   = false;
         }
         _streamingTextNotifier.value += token;
-        _scrollToBottom(follow: true);
+        _onContent();
       }
 
       // Stream completed — commit to history
@@ -573,13 +634,15 @@ class _AiCoachScreenState extends State<AiCoachScreen>
             fuel: wantsFood && plan != null && !plan.isEmpty ? plan : null,
           );
           // The live bubble already entered; the committed copy must not
-          // replay the entrance.
+          // replay the entrance. Its food card and options row are new, so
+          // they reveal once.
           _entered.add(committed);
+          _revealExtras.add(committed);
           _messages.add(committed);
         }
         _streamingTextNotifier.value = '';
       });
-      _scrollToBottom(follow: true);
+      _onContent(ease: true);
 
     } catch (e) {
       if (!mounted) return;
@@ -596,7 +659,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           _messages.add(local);
           _streamingTextNotifier.value = '';
         });
-        _scrollToBottom();
+        _onContent(ease: true);
         return;
       }
       // Keep the question (and photos) so the user can retry without retyping.
@@ -617,7 +680,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         ));
         _streamingTextNotifier.value = '';
       });
-      _scrollToBottom();
+      _onContent(ease: true);
     }
   }
 
@@ -665,9 +728,11 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
   void _newChat() {
     KHaptics.select();
+    _showJump.value = false;
     setState(() {
       _messages.clear();
       _entered.clear();
+      _revealExtras.clear();
       _greeting = true;
     });
     _greetTimer?.cancel();
@@ -686,13 +751,36 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     // On the tab: depend on TickerMode so coming back to Kyno rebuilds it
     // (the shell keeps the same widget instance), refreshing today's numbers.
     if (widget.embedded) TickerMode.valuesOf(context);
+    final empty = _messages.isEmpty && !_isStreaming;
     final body = Column(
       children: [
         if (widget.embedded) _buildTabHeader(),
         Expanded(
-          child: (_messages.isEmpty && !_isStreaming)
-              ? _buildEmptyState()
-              : _buildMessageList(),
+          child: Stack(
+            children: [
+              // The first message cross-fades the empty state into the
+              // thread (and New chat back); each has its own scroll view.
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: KMotion.of(context, KMotion.standard),
+                  switchInCurve: KMotion.easeOut,
+                  switchOutCurve: KMotion.accelerate,
+                  layoutBuilder: (current, previous) => Stack(
+                    fit: StackFit.expand,
+                    children: [...previous, ?current],
+                  ),
+                  child: empty
+                      ? KeyedSubtree(key: const ValueKey('kyno_empty'), child: _buildEmptyState())
+                      : KeyedSubtree(key: const ValueKey('kyno_thread'), child: _buildMessageList()),
+                ),
+              ),
+              PositionedDirectional(
+                end: KSpacing.lg,
+                bottom: KSpacing.sm,
+                child: _JumpToLatest(visible: _showJump, onTap: _jumpToLatest),
+              ),
+            ],
+          ),
         ),
         if (_pendingImages.isNotEmpty) _buildImagePreview(),
         _buildInputBar(),
@@ -731,7 +819,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.sm, KSpacing.sm, KSpacing.xs),
       child: Row(
         children: [
-          KynoAvatar(size: 46, mood: _mood),
+          ListenableBuilder(
+            listenable: _moodInputs,
+            builder: (context, _) => KynoAvatar(size: 46, mood: _mood),
+          ),
           const SizedBox(width: KSpacing.md),
           Expanded(
             child: Column(
@@ -841,7 +932,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       ),
       title: Row(
         children: [
-          KynoAvatar(size: 38, mood: _mood),
+          ListenableBuilder(
+            listenable: _moodInputs,
+            builder: (context, _) => KynoAvatar(size: 38, mood: _mood),
+          ),
           const SizedBox(width: KSpacing.md),
           Expanded(
             child: Column(
@@ -928,7 +1022,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
   Widget _emptyList(int i, KynoBrief? brief, String? first, String hello, List<KynoCoachingInsight> insights) {
     return ListView(
-      controller: _scrollCtrl,
+      controller: _emptyScrollCtrl,
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, KSpacing.xxl),
       children: [
         if (!widget.embedded) ...[
@@ -1065,6 +1159,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
               imagesBytes: msg.imagesBytes,
               onLog: _logSuggestion,
               prompt: msg.role == _Role.assistant ? _promptBefore(i) : null,
+              // True only on the first build after the reply finished.
+              revealExtras: _revealExtras.remove(msg),
             ),
           );
         },
@@ -1220,18 +1316,23 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildPlanStrip(),
-          AnimatedContainer(
-            duration: KMotion.of(context, KMotion.quick),
-            curve: KMotion.emphasizedCurve,
-            decoration: BoxDecoration(
-              borderRadius: KRadius.xl,
-              border: Border.all(
-                color: _isInputFocused
-                    ? KColor.fg.withValues(alpha: KColor.isDark ? 0.32 : 0.38)
-                    : Colors.transparent,
-                width: 1.2,
+          // Focus only redraws the border, not the screen.
+          ValueListenableBuilder<bool>(
+            valueListenable: _composerFocused,
+            builder: (context, focused, glass) => AnimatedContainer(
+              duration: KMotion.of(context, KMotion.quick),
+              curve: KMotion.easeOut,
+              decoration: BoxDecoration(
+                borderRadius: KRadius.xl,
+                border: Border.all(
+                  color: focused
+                      ? KColor.fg.withValues(alpha: KColor.isDark ? 0.32 : 0.38)
+                      : Colors.transparent,
+                  width: 1.2,
+                ),
+                boxShadow: KShadow.card,
               ),
-              boxShadow: KShadow.card,
+              child: glass,
             ),
             child: KGlass(
               borderRadius: KRadius.xl,
@@ -1358,6 +1459,48 @@ class _EntranceState extends State<_Entrance> {
       duration: KMotion.standard,
       curve: KMotion.easeOut,
       child: widget.child,
+    );
+  }
+}
+
+// ─── Jump to latest ───────────────────────────────────────────────────────────
+// A 48dp ink button above the composer, shown when Kyno's reply keeps coming
+// while the reader is scrolled up. It fades in with an 8 px rise (quick),
+// leaves at once, and a tap eases the thread to its newest line.
+
+class _JumpToLatest extends StatelessWidget {
+  const _JumpToLatest({required this.visible, required this.onTap});
+  final ValueListenable<bool> visible;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: visible,
+      builder: (context, show, _) {
+        if (!show) return const SizedBox.shrink();
+        return KReveal(
+          rise: 8,
+          duration: KMotion.quick,
+          curve: KMotion.easeOut,
+          child: Pressable(
+            onTap: onTap,
+            haptic: true,
+            borderRadius: KRadius.pill,
+            semanticLabel: 'Jump to latest',
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: KShade.convex(KColor.ink),
+                boxShadow: KShadow.float,
+              ),
+              child: Icon(Icons.arrow_downward_rounded, size: 20, color: KColor.onInk),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1662,12 +1805,17 @@ class _ChatBubble extends StatelessWidget {
   /// The user's question this reply answers, sent along with a report.
   final String? prompt;
 
+  /// The reply just finished streaming: its food card and options row
+  /// reveal once (6 px rise) instead of popping in. Read at mount only.
+  final bool revealExtras;
+
   const _ChatBubble({
     this.message,
     required this.role,
     this.imagesBytes,
     this.onLog,
     this.prompt,
+    this.revealExtras = false,
   });
 
   @override
@@ -1741,24 +1889,37 @@ class _ChatBubble extends StatelessWidget {
             onLongPress: () => _showReplyActions(context, text: text, prompt: prompt),
             child: _MarkdownText(text),
           ),
-          if (message?.fuel != null && onLog != null)
-            _FuelPlanCard(plan: message!.fuel!, onLog: onLog!),
-          // The same actions, findable without knowing about long-press.
-          if (text.isNotEmpty)
-            Transform.translate(
-              // Line the dots up with the text, not the 48 dp target's edge.
-              offset: const Offset(-15, 0),
-              child: IconButton(
-                tooltip: 'Reply options',
-                visualDensity: VisualDensity.compact,
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  padding: EdgeInsets.zero,
-                ),
-                onPressed: () => _showReplyActions(context, text: text, prompt: prompt),
-                icon: Icon(Icons.more_horiz_rounded, size: 18, color: KColor.textMuted),
-              ),
+          // Always wrapped (enabled or not) so the tree keeps its shape and a
+          // rebuild never cuts the reveal short.
+          KReveal(
+            enabled: revealExtras,
+            rise: 6,
+            duration: KMotion.standard,
+            curve: KMotion.easeOut,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (message?.fuel != null && onLog != null)
+                  _FuelPlanCard(plan: message!.fuel!, onLog: onLog!),
+                // The same actions, findable without knowing about long-press.
+                if (text.isNotEmpty)
+                  Transform.translate(
+                    // Line the dots up with the text, not the 48 dp target's edge.
+                    offset: const Offset(-15, 0),
+                    child: IconButton(
+                      tooltip: 'Reply options',
+                      visualDensity: VisualDensity.compact,
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () => _showReplyActions(context, text: text, prompt: prompt),
+                      icon: Icon(Icons.more_horiz_rounded, size: 18, color: KColor.textMuted),
+                    ),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );
@@ -1782,7 +1943,9 @@ class _KynoTail extends StatelessWidget {
     // One truthful line while waiting: what Kyno is actually doing.
     final waiting = lookingAtPhoto ? 'Looking at your photo…' : 'Reading your logs…';
     return Padding(
-      padding: const EdgeInsets.only(right: KSpacing.xs, top: 8, bottom: KSpacing.xl),
+      // The bottom holds room for the options row the finished reply gets
+      // (4 + 48 dp), so the gap below doesn't jump when the reply lands.
+      padding: const EdgeInsets.only(right: KSpacing.xs, top: 8, bottom: KSpacing.xs + 48),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
