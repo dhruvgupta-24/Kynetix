@@ -51,7 +51,12 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
   int _selectedHeatmapYear = DateTime.now().year;
 
   late final TabController _tabCtrl;
-  WorkoutHistoryViewModel? _cachedVm;
+
+  /// Computed view models by (range, heatmap year), all from the history in
+  /// [_vmSource]. Flipping between ranges or years reuses what was already
+  /// worked out instead of recomputing the whole screen on every tap; any
+  /// change to the history itself empties it.
+  final Map<(TimeRangeFilter, int), WorkoutHistoryViewModel> _vmCache = {};
 
   /// The session rows' heroes fly only to a session's own page. Train's last
   /// workout chip shares a tag with one row, so they are switched off the
@@ -89,20 +94,22 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
 
   void _onServiceChange() {
     if (!mounted) return;
-    if (_cachedVm != null && _vmSource == _historySignature()) return;
-    setState(() {
-      _cachedVm = null; // Invalidate cache
-    });
+    if (_vmCache.isNotEmpty && _vmSource == _historySignature()) return;
+    setState(_vmCache.clear);
   }
 
   WorkoutHistoryViewModel _getVm() {
-    if (_cachedVm == null) _vmSource = _historySignature();
-    _cachedVm ??= WorkoutHistoryViewModel.compute(
-      service: _svc,
-      filter: _selectedFilter,
-      heatmapYear: _selectedHeatmapYear,
-    );
-    return _cachedVm!;
+    final source = _historySignature();
+    if (source != _vmSource) {
+      _vmCache.clear();
+      _vmSource = source;
+    }
+    return _vmCache[(_selectedFilter, _selectedHeatmapYear)] ??=
+        WorkoutHistoryViewModel.compute(
+          service: _svc,
+          filter: _selectedFilter,
+          heatmapYear: _selectedHeatmapYear,
+        );
   }
 
   @override
@@ -163,17 +170,13 @@ class _WorkoutHistoryScreenState extends State<WorkoutHistoryScreen>
           _AnalyticsTab(
             vm: vm,
             selectedHeatmapYear: _selectedHeatmapYear,
+            // The cache keys on both; a range or year seen before is
+            // instant.
             onFilterChanged: (filter) {
-              setState(() {
-                _selectedFilter = filter;
-                _cachedVm = null; // Invalidate cache
-              });
+              setState(() => _selectedFilter = filter);
             },
             onHeatmapYearChanged: (year) {
-              setState(() {
-                _selectedHeatmapYear = year;
-                _cachedVm = null; // Invalidate cache
-              });
+              setState(() => _selectedHeatmapYear = year);
             },
           ),
           ValueListenableBuilder<bool>(
@@ -932,6 +935,10 @@ class _BentoGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // The hero and its two satellites share one height, which only an
+        // intrinsic pass can give them. It is cheap now: the counts inside
+        // roll by moving digits (paint only), so it no longer re-runs on
+        // every frame of an 800 ms count.
         IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -980,31 +987,31 @@ class _BentoGrid extends StatelessWidget {
         const SizedBox(height: KSpacing.sm),
         _BentoVolume(totalVolume: vm.totalVolume, volumes: volumes),
         const SizedBox(height: KSpacing.sm),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: _BentoCard(
-                  title: 'Sets logged',
-                  value: vm.totalSets,
-                  icon: Icons.playlist_add_check_rounded,
-                  color: KColor.textSecondary,
-                ),
+        // Two cards of the same build line up on their own; no intrinsic
+        // pass around their numbers.
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _BentoCard(
+                title: 'Sets logged',
+                value: vm.totalSets,
+                icon: Icons.playlist_add_check_rounded,
+                color: KColor.textSecondary,
               ),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: _BentoCard(
-                  title: 'Training hours',
-                  value: vm.totalHours,
-                  icon: Icons.timer_rounded,
-                  color: KColor.textSecondary,
-                  decimals: 1,
-                  suffix: 'h',
-                ),
+            ),
+            const SizedBox(width: KSpacing.sm),
+            Expanded(
+              child: _BentoCard(
+                title: 'Training hours',
+                value: vm.totalHours,
+                icon: Icons.timer_rounded,
+                color: KColor.textSecondary,
+                decimals: 1,
+                suffix: 'h',
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ],
     );
@@ -1060,9 +1067,13 @@ class _BentoHero extends StatelessWidget {
                 ),
                 const SizedBox(height: KSpacing.sm),
                 // Solid ink figure: numbers are the hero, never gradient text.
-                KAnimatedCount(
-                  value: workouts,
+                // It rolls only when the count really changes (a new range),
+                // by moving its digits, so the row around it never relays out
+                // frame by frame.
+                KRollingNumber.int(
+                  workouts,
                   style: KText.numDisplay.copyWith(fontSize: 48),
+                  alignment: AlignmentDirectional.centerStart,
                 ),
                 const SizedBox(height: KSpacing.sm),
                 _Badge(
@@ -1146,11 +1157,10 @@ class _BentoCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                KAnimatedCount(
-                  value: value,
-                  decimalPlaces: decimals,
-                  suffix: suffix,
+                KRollingNumber(
+                  valueText,
                   style: KText.numMedium.copyWith(fontSize: 24),
+                  alignment: AlignmentDirectional.centerStart,
                 ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
@@ -1222,11 +1232,10 @@ class _BentoVolume extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: KSpacing.sm),
-                  KAnimatedCount(
-                    value: totalVolume / 1000,
-                    decimalPlaces: 1,
-                    suffix: 'k kg',
+                  KRollingNumber(
+                    '${(totalVolume / 1000).toStringAsFixed(1)}k kg',
                     style: KText.numMedium.copyWith(fontSize: 24),
+                    alignment: AlignmentDirectional.centerStart,
                   ),
                 ],
               ),
@@ -1357,41 +1366,40 @@ class _HighlightInfoRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget half(IconData icon, Color color, String label, String value) =>
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _IconTile(icon: icon, color: color, size: 26),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: KText.caption.copyWith(
-                        fontSize: 11.5,
-                        color: KColor.textSecondary,
-                      ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _IconTile(icon: icon, color: color, size: 26),
+            const SizedBox(width: KSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: KText.caption.copyWith(
+                      fontSize: 11.5,
+                      color: KColor.textSecondary,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      value,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: KText.caption.copyWith(
-                        fontSize: 13.5,
-                        color: KColor.textPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
+                  ),
+                  const SizedBox(height: 2),
+                  // A long exercise name wraps; it is never cut short.
+                  Text(
+                    value,
+                    style: KText.caption.copyWith(
+                      fontSize: 13.5,
+                      color: KColor.textPrimary,
+                      fontWeight: FontWeight.w700,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         );
 
+    // The divider is the second half's leading border, so it spans that
+    // half without an intrinsic-height pass over the row.
     return KCard(
       padding: const EdgeInsets.symmetric(
         horizontal: 14,
@@ -1399,29 +1407,35 @@ class _HighlightInfoRow extends StatelessWidget {
       ),
       borderRadius: KRadius.md,
       boxShadow: const [],
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            half(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: half(
               Icons.incomplete_circle_rounded,
               KColor.ink,
               'Most trained muscle',
               mostTrainedMuscle,
             ),
-            Container(
-              width: 1,
-              margin: const EdgeInsets.symmetric(horizontal: KSpacing.md),
-              color: _hairline,
+          ),
+          const SizedBox(width: KSpacing.md),
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: BorderDirectional(start: BorderSide(color: _hairline)),
+              ),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: KSpacing.md),
+                child: half(
+                  Icons.flash_on_rounded,
+                  KColor.textSecondary,
+                  'Most performed exercise',
+                  mostPerformedExercise,
+                ),
+              ),
             ),
-            half(
-              Icons.flash_on_rounded,
-              KColor.textSecondary,
-              'Most performed exercise',
-              mostPerformedExercise,
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
