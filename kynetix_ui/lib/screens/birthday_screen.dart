@@ -42,18 +42,23 @@ class BirthdayService {
     await prefs.setBool(key, true);
     if (!context.mounted) return;
     KHaptics.milestone();
+    // Reduced motion: the party is simply there, and leaves at once.
+    final reduced = KMotion.reduced(context);
     await Navigator.of(context).push(PageRouteBuilder<void>(
       opaque: true,
-      transitionDuration: const Duration(milliseconds: 520),
-      reverseTransitionDuration: const Duration(milliseconds: 320),
+      transitionDuration: reduced ? Duration.zero : KMotion.emphasized,
+      reverseTransitionDuration: reduced ? Duration.zero : KMotion.standard,
       pageBuilder: (_, _, _) => BirthdayScreen(profile: fresh, now: today),
-      transitionsBuilder: (_, a, _, child) => FadeTransition(
-        opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
-        child: ScaleTransition(
-          scale: Tween(begin: 1.06, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
-          child: child,
-        ),
-      ),
+      transitionsBuilder: (_, a, _, child) {
+        final eased = CurvedAnimation(parent: a, curve: KMotion.easeOut);
+        return FadeTransition(
+          opacity: eased,
+          child: ScaleTransition(
+            scale: Tween(begin: 1.06, end: 1.0).animate(eased),
+            child: child,
+          ),
+        );
+      },
     ));
   }
 }
@@ -133,16 +138,6 @@ class _BirthdayScreenState extends State<BirthdayScreen> with SingleTickerProvid
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Deep room light: graphite with one soft ember wash low down.
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                center: const Alignment(0, 1.25),
-                radius: 1.2,
-                colors: [kBrandEmber.withValues(alpha: 0.25), kBrandEmber.withValues(alpha: 0)],
-              ),
-            ),
-          ),
           RepaintBoundary(
             child: CustomPaint(painter: _ConfettiPainter(_bits, _fall)),
           ),
