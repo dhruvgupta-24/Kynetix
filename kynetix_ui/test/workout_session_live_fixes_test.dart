@@ -337,4 +337,67 @@ void main() {
       semantics.dispose();
     });
   });
+
+  group('Rest over', () {
+    const press = Exercise(id: 'ro_press', name: 'Shoulder Press', muscleGroup: 'Shoulders', type: ExerciseType.cableMachine, defaultTargetSets: 4);
+
+    List<String> recordPlatform(WidgetTester tester) {
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate' || call.method == 'SystemSound.play') {
+          calls.add('${call.method}:${call.arguments}');
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      return calls;
+    }
+
+    void lifecycle(WidgetTester tester, List<AppLifecycleState> states) {
+      for (final s in states) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    testWidgets('back from a frozen app with no rest left: the rest ends quietly', (tester) async {
+      final calls = recordPlatform(tester);
+      var now = DateTime(2026, 12, 21, 10);
+      WorkoutSessionScreen.debugClock = () => now;
+      addTearDown(() => WorkoutSessionScreen.debugClock = DateTime.now);
+      await pumpSession(tester, const [press], name: 'Frozen rest');
+
+      await tester.tap(find.text('Log set 1'));
+      await tester.pump();
+      expect(find.text('Skip'), findsOneWidget);
+      calls.clear();
+
+      lifecycle(tester, const [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]);
+      now = now.add(const Duration(minutes: 5));
+      lifecycle(tester, const [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+      await tester.pump();
+      expect(find.text('Skip'), findsNothing, reason: 'nothing is left, so no 1 s countdown restarts');
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(calls.where((c) => c.contains('heavyImpact')), isEmpty,
+          reason: 'the alarm already rang in the pocket; no second buzz');
+      await tester.pumpAndSettle();
+      // Resuming wakes Supabase's token refresh timer; this test owns none.
+      Supabase.instance.client.auth.stopAutoRefresh();
+    });
+
+    testWidgets('rest over in the app buzzes without the silent alert sound', (tester) async {
+      final calls = recordPlatform(tester);
+      await pumpSession(tester, const [press], name: 'Rest over cue');
+      await tester.tap(find.text('Log set 1'));
+      await tester.pump();
+      calls.clear();
+
+      await tester.pump(const Duration(minutes: 6));
+      await tester.pump(const Duration(seconds: 4));
+      expect(calls.where((c) => c.contains('heavyImpact')), isNotEmpty, reason: 'rest over is felt');
+      expect(calls.where((c) => c.contains('SystemSoundType.alert')), isEmpty,
+          reason: 'the alert sound does nothing on Android or iOS');
+      await tester.pumpAndSettle();
+    });
+  });
 }

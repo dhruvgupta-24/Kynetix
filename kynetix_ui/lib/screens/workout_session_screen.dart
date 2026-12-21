@@ -117,9 +117,16 @@ class WorkoutSessionScreen extends StatefulWidget {
     this.draftSession,
   });
 
+  /// Wall clock for the rest countdown. Tests swap it to step over time the
+  /// way a frozen, pocketed phone does.
+  @visibleForTesting
+  static DateTime Function() debugClock = DateTime.now;
+
   @override
   State<WorkoutSessionScreen> createState() => _WorkoutSessionScreenState();
 }
+
+DateTime _clock() => WorkoutSessionScreen.debugClock();
 
 class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with WidgetsBindingObserver {
   late final PageController _pageController;
@@ -286,7 +293,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   int _restRemainingNow() {
     final end = _restEndsAt;
     if (end == null) return 0;
-    final ms = end.difference(DateTime.now()).inMilliseconds;
+    final ms = end.difference(_clock()).inMilliseconds;
     return ms <= 0 ? 0 : (ms / 1000).ceil();
   }
 
@@ -305,7 +312,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _lastCountdownHapticSec = null;
     _restExerciseId = forExercise.id;
     _restTotalSeconds = seconds;
-    _restEndsAt = DateTime.now().add(Duration(seconds: seconds));
+    _restEndsAt = _clock().add(Duration(seconds: seconds));
     _restSecondsRemaining.value = seconds;
     _isRestTimerActive = true;
     // First rest of the account: ask for notifications once, without waiting.
@@ -337,16 +344,15 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     });
   }
 
-  /// Rest is over: felt (a strong three-pulse pattern), heard (a short system
-  /// sound) and, when the phone is in a pocket, seen as a notification naming
-  /// the next set.
+  /// Rest is over: felt (a strong three-pulse pattern), heard (a short
+  /// click) and, when the phone is in a pocket, seen as a notification naming
+  /// the next set. (SystemSoundType.alert plays nothing on Android or iOS.)
   void _onRestOver() {
     debugPrint('[WORKOUT_TIMER] Rest timer completed');
     _restEndsAt = null;
     if (_appInForeground) {
       _cancelRestOverPulses();
       _restOverPulses.addAll(KHaptics.restOver());
-      SystemSound.play(SystemSoundType.alert);
       SystemSound.play(SystemSoundType.click);
       unawaited(RestTimerNotifications.instance.cancelPending());
     } else {
@@ -396,7 +402,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     if (!_isRestTimerActive || _restEndsAt == null) return;
     final next = (_restSecondsRemaining.value + deltaSeconds).clamp(5, 600);
     _restTotalSeconds += next - _restSecondsRemaining.value;
-    _restEndsAt = DateTime.now().add(Duration(seconds: next));
+    _restEndsAt = _clock().add(Duration(seconds: next));
     _restSecondsRemaining.value = next;
     _lastCountdownHapticSec = null;
     KHaptics.select();
@@ -422,7 +428,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       final elapsed = _restTotalSeconds - _restSecondsRemaining.value;
       final next = (picked - elapsed).clamp(1, 600);
       _restTotalSeconds = picked;
-      _restEndsAt = DateTime.now().add(Duration(seconds: next));
+      _restEndsAt = _clock().add(Duration(seconds: next));
       _restSecondsRemaining.value = next;
     }
     _spawnFloatingText('Rest for ${ex.name}: ${restLabel(picked)}');
@@ -625,7 +631,15 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       // Back in the app: the in-app bar takes over again.
       unawaited(RestTimerNotifications.instance.cancelAll());
       if (_isRestTimerActive && _restEndsAt != null) {
-        _restSecondsRemaining.value = max(1, _restRemainingNow());
+        final left = _restRemainingNow();
+        if (left > 0) {
+          _restSecondsRemaining.value = left;
+        } else {
+          // Frozen past the end: the alarm already rang in the pocket. End
+          // the rest quietly rather than restart a 1 s countdown that would
+          // buzz a second time.
+          _cancelRestTimer();
+        }
       }
     }
   }
@@ -4998,7 +5012,7 @@ class _RestRingState extends State<_RestRing> with SingleTickerProviderStateMixi
     if (total <= 0) return 0;
     final end = widget.endsAt;
     if (_live && end != null) {
-      final ms = end.difference(DateTime.now()).inMilliseconds;
+      final ms = end.difference(_clock()).inMilliseconds;
       return (ms / (total * 1000)).clamp(0.0, 1.0);
     }
     return (widget.remainingSeconds / total).clamp(0.0, 1.0);
