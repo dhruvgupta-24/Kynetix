@@ -598,10 +598,12 @@ class WorkoutService extends ChangeNotifier {
 
   // ── Performance queries ──────────────────────────────────────────────────
 
-  /// All sessions for a specific exercise (newest first).
+  /// The sessions that trained [exerciseId], newest first: the last [limit]
+  /// of them (10 by default, the recent window most screens want), or the
+  /// whole stored history when [limit] is null.
   List<({DateTime date, ExerciseEntry entry})> historyFor(
     String exerciseId, {
-    int limit = 10,
+    int? limit = 10,
   }) {
     final out = <({DateTime date, ExerciseEntry entry})>[];
     for (final s in _sessions.reversed) {
@@ -611,9 +613,31 @@ class WorkoutService extends ChangeNotifier {
           break;
         }
       }
-      if (out.length >= limit) break;
+      if (limit != null && out.length >= limit) break;
     }
     return out;
+  }
+
+  /// Bests for [exerciseId] over the whole stored history, not only the
+  /// recent window [historyFor] returns by default: the heaviest working
+  /// weight, the most reps in one working set and the best estimated 1RM.
+  /// Working sets only (warm-ups and drops never count as bests).
+  ({double maxWeight, int maxReps, double bestE1rm, bool hasLogs}) exerciseBests(String exerciseId) {
+    var maxWeight = 0.0;
+    var maxReps = 0;
+    var bestE1rm = 0.0;
+    var hasLogs = false;
+    for (final h in historyFor(exerciseId, limit: null)) {
+      for (final s in h.entry.sets) {
+        if (!s.isMainWorkingSet) continue;
+        hasLogs = true;
+        if (s.weight > maxWeight) maxWeight = s.weight;
+        if (s.reps > maxReps) maxReps = s.reps;
+        final e1rm = s.estimatedOneRepMax;
+        if (e1rm > bestE1rm) bestE1rm = e1rm;
+      }
+    }
+    return (maxWeight: maxWeight, maxReps: maxReps, bestE1rm: bestE1rm, hasLogs: hasLogs);
   }
 
   double exerciseTrendDelta(String exerciseId, {int lookback = 3}) {
@@ -1664,6 +1688,16 @@ class WorkoutService extends ChangeNotifier {
   }
 
   Future<void> saveSession(WorkoutSession session) async {
+    // What this save changes in memory, so a failed disk write is rolled
+    // back instead of leaving an edit on screen that was never stored.
+    final sessionsBefore = List<WorkoutSession>.of(_sessions);
+    final customBefore = List<Exercise>.of(_customExercises);
+    final deletedBefore = List<String>.of(_deletedSessionIds);
+    final unconfirmedBefore = Set<String>.of(_unconfirmedDeleteIds);
+    final unsyncedBefore = Set<String>.of(_unsyncedSessionIds);
+    final draftBefore = _draftSession;
+    final draftStartedBefore = _draftStartedAt;
+
     _sessions.removeWhere((s) => s.id == session.id);
     _sessions.add(session);
     if (_adoptLoggedCustomExercises([session])) _publishCustomExercises();
@@ -1687,7 +1721,34 @@ class WorkoutService extends ChangeNotifier {
     final queued = _persistSyncSets();
     // The caller only drops its draft / recovery copy once this landed on
     // disk, so a failed write must reach it.
-    await _persist(rethrowErrors: true);
+    try {
+      await _persist(rethrowErrors: true);
+    } catch (_) {
+      _sessions = sessionsBefore;
+      if (_customExercises.length != customBefore.length) {
+        _customExercises = customBefore;
+        _publishCustomExercises();
+      }
+      _deletedSessionIds
+        ..clear()
+        ..addAll(deletedBefore);
+      _unconfirmedDeleteIds
+        ..clear()
+        ..addAll(unconfirmedBefore);
+      _unsyncedSessionIds
+        ..clear()
+        ..addAll(unsyncedBefore);
+      _draftSession = draftBefore;
+      _draftStartedAt = draftStartedBefore;
+      // The sync-state write that started with this save described the
+      // rolled-back state; put the restored one on disk after it.
+      await queued;
+      await _persistSyncSets();
+      // Anything that rebuilt during the failed write showed the save;
+      // listeners hear the rollback so no screen keeps showing it.
+      notifyListeners();
+      rethrow;
+    }
     await queued;
     if (!session.isEmpty && _recordSessionOnDay(session.date, session.splitDayName)) {
       await PersistenceService.saveDayLogsAndSync(session.date);
