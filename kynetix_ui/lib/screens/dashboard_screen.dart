@@ -61,15 +61,19 @@ import '../widgets/k_equal_height_row.dart';
 const _kMonthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  const DashboardScreen({super.key, this.initialDate});
+
+  /// The day selected when the screen first shows (today when null).
+  @visibleForTesting
+  final DateTime? initialDate;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  DateTime _focusedMonth = DateTime.now();
-  DateTime _selectedDate = DateTime.now();
+  late DateTime _selectedDate = widget.initialDate ?? DateTime.now();
+  late DateTime _focusedMonth = _selectedDate;
 
   /// Calendar starts as a compact week strip; expands to the full month grid.
   bool _calendarExpanded = false;
@@ -1844,10 +1848,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _buildNutritionDetails(),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, 0),
-                  child: NutrientsSummaryCard(onLogFood: (t) {
-                    Navigator.of(ctx).pop();
-                    _logFoodText(t);
-                  }),
+                  // The sheet describes the selected day, not today.
+                  child: NutrientsSummaryCard(
+                    now: _selectedDate,
+                    onLogFood: (t) {
+                      Navigator.of(ctx).pop();
+                      _logFoodText(t);
+                    },
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.xl, KSpacing.p, KSpacing.xs),
