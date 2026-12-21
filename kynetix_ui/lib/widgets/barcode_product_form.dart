@@ -248,7 +248,7 @@ class _BarcodeProductFormState extends State<BarcodeProductForm> {
               // is left over eases instead of jumping when the read lands.
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
-                child: AnimatedSize(
+                child: _EaseSize(
                   duration: KMotion.of(context, KMotion.standard),
                   reverseDuration: KMotion.of(context, KMotion.quick),
                   curve: KMotion.easeOut,
@@ -625,6 +625,37 @@ class _Field extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// [AnimatedSize] that steps aside when motion is off. At Duration.zero
+/// (KMotion.of under reduced motion) AnimatedSize asserts when its child
+/// changes size during layout, so the child simply takes its new size.
+class _EaseSize extends StatelessWidget {
+  const _EaseSize({
+    required this.duration,
+    this.reverseDuration,
+    this.curve = KMotion.easeOut,
+    this.alignment = Alignment.topCenter,
+    required this.child,
+  });
+
+  final Duration duration;
+  final Duration? reverseDuration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (duration == Duration.zero) return child;
+    return AnimatedSize(
+      duration: duration,
+      reverseDuration: reverseDuration,
+      curve: curve,
+      alignment: alignment,
+      child: child,
     );
   }
 }

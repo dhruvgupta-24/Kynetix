@@ -283,7 +283,7 @@ class _BarcodeProductSheetState extends State<BarcodeProductSheet> {
                 padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.sm, KSpacing.p, 0),
                 child: _Header(product: _p),
               ),
-              AnimatedSize(
+              _EaseSize(
                 duration: KMotion.of(context, KMotion.standard),
                 curve: KMotion.emphasizedCurve,
                 alignment: Alignment.topCenter,
@@ -956,6 +956,34 @@ class _MacroLine extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// [AnimatedSize] that steps aside when motion is off. At Duration.zero
+/// (KMotion.of under reduced motion) AnimatedSize asserts when its child
+/// changes size during layout, so the child simply takes its new size.
+class _EaseSize extends StatelessWidget {
+  const _EaseSize({
+    required this.duration,
+    this.curve = KMotion.easeOut,
+    this.alignment = Alignment.topCenter,
+    required this.child,
+  });
+
+  final Duration duration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (duration == Duration.zero) return child;
+    return AnimatedSize(
+      duration: duration,
+      curve: curve,
+      alignment: alignment,
+      child: child,
     );
   }
 }
