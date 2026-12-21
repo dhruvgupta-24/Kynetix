@@ -128,6 +128,9 @@ class WorkoutSessionScreen extends StatefulWidget {
 
 DateTime _clock() => WorkoutSessionScreen.debugClock();
 
+/// Where the rest is: none, counting down, or just over ("Go: set 3 ...").
+enum _RestPhase { idle, resting, go }
+
 class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with WidgetsBindingObserver {
   late final PageController _pageController;
   int _selectedIndex = 0;
@@ -189,7 +192,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return _pageController.animateToPage(index, duration: d, curve: KMotion.emphasizedCurve);
   }
 
-  double _dockHeight = 160.0;
+  /// Height of whatever the dock shows (the full dock, the small rest pill
+  /// above the keyboard, or nothing). Pages pad by it; a change rebuilds
+  /// only their padding.
+  final ValueNotifier<double> _dockHeight = ValueNotifier<double>(160.0);
 
   // Active exercises
   late List<Exercise> _sessionExercises;
@@ -269,14 +275,20 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   final ValueNotifier<SessionScoreBreakdown> _scoreNotifier = ValueNotifier(SessionScoreBreakdown.zero);
 
   // Rest Timer State
-  // The per-second countdown lives in a ValueNotifier: a tick rebuilds only the
-  // timer readout (ValueListenableBuilder), never this whole session tree.
-  // `_isRestTimerActive` changes only on start/stop, so setState runs twice per
-  // rest period instead of once per second.
+  // The per-second countdown and the rest's phase live in ValueNotifiers: a
+  // tick rebuilds only the readout and ring, and starting or ending a rest
+  // rebuilds only the dock's rest slot, never this whole session tree.
   final ValueNotifier<int> _restSecondsRemaining = ValueNotifier<int>(0);
+  final ValueNotifier<_RestPhase> _restPhase = ValueNotifier<_RestPhase>(_RestPhase.idle);
   Timer? _restTimer;
-  bool _isRestTimerActive = false;
+  bool get _isRestTimerActive => _restPhase.value == _RestPhase.resting;
   int? _lastCountdownHapticSec;
+
+  /// "Go: set 3, 62.5 kg × 8", shown for a moment when a rest runs out.
+  String _restGoLine = '';
+
+  /// Collapses the "Go" line after its hold.
+  Timer? _goTimer;
   // Wall-clock anchors: the countdown is derived from these, so a tick that
   // arrives late (app backgrounded, a janky frame) never drifts the rest.
   int _restTotalSeconds = 0;
@@ -297,13 +309,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return ms <= 0 ? 0 : (ms / 1000).ceil();
   }
 
-  void _startRestTimer({required Exercise forExercise, int? durationSeconds}) {
-    setState(() => _beginRest(forExercise: forExercise, durationSeconds: durationSeconds));
-  }
+  void _startRestTimer({required Exercise forExercise, int? durationSeconds}) =>
+      _beginRest(forExercise: forExercise, durationSeconds: durationSeconds);
 
-  /// Starts the rest without a rebuild of its own, so a caller that is
-  /// already inside one setState (logging a set) changes everything in one
-  /// frame.
+  /// Starts the rest. It needs no rebuild of the session: the dock's rest
+  /// slot listens to [_restPhase], so a caller inside a setState (logging a
+  /// set) still changes everything in one frame.
   void _beginRest({required Exercise forExercise, int? durationSeconds}) {
     final seconds = durationSeconds ?? RestTimerPrefs.instance.durationFor(forExercise);
     debugPrint('[WORKOUT_TIMER] Started rest timer: ${seconds}s');
@@ -314,7 +325,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _restTotalSeconds = seconds;
     _restEndsAt = _clock().add(Duration(seconds: seconds));
     _restSecondsRemaining.value = seconds;
-    _isRestTimerActive = true;
+    _goTimer?.cancel();
+    _goTimer = null;
+    _restPhase.value = _RestPhase.resting;
     // First rest of the account: ask for notifications once, without waiting.
     unawaited(RestTimerNotifications.instance.requestPermissionOnce());
     // One tick a second. The count is resynced from the wall-clock end time
@@ -330,9 +343,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         timer.cancel();
         _restTimer = null;
         _restSecondsRemaining.value = 0;
-        setState(() {
-          _isRestTimerActive = false;
-        });
         _onRestOver();
         return;
       }
@@ -347,6 +357,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   /// Rest is over: felt (a strong three-pulse pattern), heard (a short
   /// click) and, when the phone is in a pocket, seen as a notification naming
   /// the next set. (SystemSoundType.alert plays nothing on Android or iOS.)
+  ///
+  /// In the app, the bar's label morphs to the real next set ("Go: set 3,
+  /// 62.5 kg × 8") and holds for 2.5 s (or until a tap), then collapses.
   void _onRestOver() {
     debugPrint('[WORKOUT_TIMER] Rest timer completed');
     _restEndsAt = null;
@@ -355,9 +368,21 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       _restOverPulses.addAll(KHaptics.restOver());
       SystemSound.play(SystemSoundType.click);
       unawaited(RestTimerNotifications.instance.cancelPending());
+      _restGoLine = _goLine();
+      _restPhase.value = _RestPhase.go;
+      _goTimer?.cancel();
+      _goTimer = Timer(const Duration(milliseconds: 2500), _dismissGo);
     } else {
       unawaited(RestTimerNotifications.instance.showRestOver(nextLine: _restNextLine()));
+      _restPhase.value = _RestPhase.idle;
     }
+  }
+
+  /// Ends the "Go" moment (its hold ran out, or the bar was tapped).
+  void _dismissGo() {
+    _goTimer?.cancel();
+    _goTimer = null;
+    if (_restPhase.value == _RestPhase.go) _restPhase.value = _RestPhase.idle;
   }
 
   void _cancelRestOverPulses() {
@@ -367,9 +392,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _restOverPulses.clear();
   }
 
-  /// "Next: Bench Press set 3, target 62.5 kg × 8" for the notification.
-  String _restNextLine() {
-    if (_sessionExercises.isEmpty) return 'Time for your next set.';
+  /// The set a finished rest leads to: the exercise in view, or the next
+  /// unfinished one when it is done, with the dials' load and reps. Null with
+  /// no exercises.
+  ({Exercise ex, int setNumber, double? weight, int? reps})? _nextSet() {
+    if (_sessionExercises.isEmpty) return null;
     var idx = _selectedIndex.clamp(0, _sessionExercises.length - 1);
     // If the page in view is finished, point at the next unfinished one.
     for (var i = idx; i < _sessionExercises.length; i++) {
@@ -389,13 +416,42 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         (_externalLoadSelections[ex.id] ?? 0) > 0 ? _externalLoadSelections[ex.id] : null,
       _ => null,
     };
-    return restNextLine(
-      exerciseName: ex.name,
+    return (
+      ex: ex,
       setNumber: done + 1,
       weight: weight,
       reps: mode == ExerciseExecutionMode.timed || mode == ExerciseExecutionMode.cardio ? null : _repsSelections[ex.id],
+    );
+  }
+
+  /// "Next: Bench Press set 3, target 62.5 kg × 8" for the notification.
+  String _restNextLine() {
+    final next = _nextSet();
+    if (next == null) return 'Time for your next set.';
+    return restNextLine(
+      exerciseName: next.ex.name,
+      setNumber: next.setNumber,
+      weight: next.weight,
+      reps: next.reps,
       fmt: amount,
     );
+  }
+
+  /// "Go: set 3, 62.5 kg × 8" (or "BW + 10 kg × 8", or just "Go: set 2"
+  /// for holds and cardio) for the rest bar when the rest runs out.
+  String _goLine() {
+    final next = _nextSet();
+    if (next == null) return 'Go';
+    final mode = next.ex.effectiveExecutionMode;
+    final bodyweight =
+        mode == ExerciseExecutionMode.bodyweightReps || mode == ExerciseExecutionMode.weightedBodyweight;
+    final w = next.weight;
+    final load = bodyweight
+        ? (w != null && w > 0 ? 'BW + ${amount(w)} kg' : 'BW')
+        : (w != null && w > 0 ? '${amount(w)} kg' : null);
+    final reps = next.reps;
+    if (reps == null) return 'Go: set ${next.setNumber}';
+    return load == null ? 'Go: set ${next.setNumber}, $reps reps' : 'Go: set ${next.setNumber}, $load × $reps';
   }
 
   void _adjustRestTimer(int deltaSeconds) {
@@ -440,24 +496,23 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     KHaptics.commit();
   }
 
-  void _cancelRestTimer() {
-    final wasActive = _isRestTimerActive;
-    _endRest();
-    if (wasActive) setState(() {});
-  }
+  void _cancelRestTimer() => _endRest();
 
-  /// Stops the rest without a rebuild of its own (see [_beginRest]).
+  /// Stops the rest (and any "Go" moment). Only the dock's rest slot
+  /// rebuilds (see [_beginRest]).
   void _endRest() {
     debugPrint('[WORKOUT_TIMER] Cancelled rest timer');
     _restTimer?.cancel();
     _restTimer = null;
+    _goTimer?.cancel();
+    _goTimer = null;
     _lastCountdownHapticSec = null;
     _restEndsAt = null;
     // Also drops the scheduled "Rest over" alarm.
     unawaited(RestTimerNotifications.instance.cancelPending());
-    if (_isRestTimerActive) {
+    if (_restPhase.value != _RestPhase.idle) {
       _restSecondsRemaining.value = 0;
-      _isRestTimerActive = false;
+      _restPhase.value = _RestPhase.idle;
     }
   }
 
@@ -594,9 +649,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _service.removeListener(_onServiceChanged);
     _cancelPendingAutoAdvance();
     _restTimer?.cancel();
+    _goTimer?.cancel();
     _cancelRestOverPulses();
     unawaited(RestTimerNotifications.instance.cancelAll());
     _restSecondsRemaining.dispose();
+    _restPhase.dispose();
+    _dockHeight.dispose();
     _prToastTimer?.cancel();
     WakelockService.instance.disable();
     _pageController.dispose();
@@ -668,18 +726,14 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   void _measureDock() {
     if (!mounted) return;
-    // The dock is not mounted while the keyboard is up; keep the last height.
-    if (MediaQuery.viewInsetsOf(this.context).bottom > 0) return;
+    // Measures what the dock shows right now, so with the keyboard up (and
+    // the dock folded away) pages pad by the small rest pill or nothing.
     final context = _dockKey.currentContext;
     if (context != null) {
       final renderBox = context.findRenderObject() as RenderBox?;
       if (renderBox != null && renderBox.hasSize) {
         final height = renderBox.size.height;
-        if ((height - _dockHeight).abs() > 1.0) {
-          setState(() {
-            _dockHeight = height;
-          });
-        }
+        if ((height - _dockHeight.value).abs() > 1.0) _dockHeight.value = height;
       }
     }
   }
@@ -1981,7 +2035,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   Widget build(BuildContext context) {
     // Computed once per build for the progress bar.
     final progress = _completionProgress;
-    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // No keyboard insets are read here: only the dock slot listens to them
+    // (see _KeyboardAwareDock), so the keyboard sliding in never rebuilds
+    // the whole session.
 
     return PopScope(
       canPop: false,
@@ -1995,7 +2051,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         }
         _confirmDiscard();
       },
-      child: Scaffold(
+      // The Scaffold strips the keyboard insets from its body, so they are
+      // read up here and handed down only as "keyboard up or not".
+      child: _KeyboardWatch(
+        child: Scaffold(
         backgroundColor: KColor.bg,
         body: Stack(
           children: [
@@ -2084,7 +2143,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                                 _exerciseNotes[ex.id] = notes;
                                 _queueRecoverySave(draft: true);
                               },
-                              dockHeight: keyboardUp ? 0.0 : _dockHeight,
+                              dockHeight: _dockHeight,
                               sessionNotes: _sessionNotes,
                               onSessionNotesChange: (notes) {
                                 // Read only when pages mount and on save, so a
@@ -2147,8 +2206,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
             // Pinned Bottom Command Center Dock. It reports its own size
             // changes, so it is re-measured only when it actually resizes.
-            if (!keyboardUp)
-              Positioned(
+            // With the keyboard up it folds to a small rest pill (or nothing).
+            Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
@@ -2160,8 +2219,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                   child: SizeChangedLayoutNotifier(
                     child: KeyedSubtree(
                       key: _dockKey,
-                      child: _BottomDockWidget(
-                    restBar: _isRestTimerActive ? _buildRestTimerBar() : null,
+                      child: _KeyboardAwareDock(
+                        restPhase: _restPhase,
+                        restPill: _buildRestPill,
+                        dock: _BottomDockWidget(
+                    restPhase: _restPhase,
+                    restBar: _buildRestTimerBar,
                     exercises: _sessionExercises,
                     originalSplitExerciseCount: widget.splitDay.exercises.length,
                     sets: _sets,
@@ -2178,6 +2241,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     onRemoveExercise: () => _removeExerciseFromSession(_selectedIndex),
                     onSelectExercise: (index) => _navigateToExercise(index),
                   ),
+                      ),
                     ),
                   ),
                 ),
@@ -2206,6 +2270,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -2218,23 +2283,30 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return ex.targetSets - done == 1 ? 'Last set, make it count' : 'Rest up';
   }
 
-  /// Rest countdown, shown at the top of the dock while resting. Only the
-  /// readout and the ring listen to the per-second tick; the ring sweeps
-  /// continuously between ticks on its own ticker (see [_RestRing]).
-  Widget _buildRestTimerBar() {
+  /// Rest countdown, shown at the top of the dock while resting and for a
+  /// moment after ("Go: set 3, 62.5 kg × 8"). Only the readout and the ring
+  /// listen to the per-second tick; the ring sweeps continuously between
+  /// ticks on its own ticker (see [_RestRing]).
+  ///
+  /// The tree is the same in both phases, so the label morphs letter by
+  /// letter from "Rest up" to the Go line. In the last three seconds the
+  /// digits and the ring turn the accent, in step with the 3-2-1 ticks.
+  Widget _buildRestTimerBar(_RestPhase phase) {
+    final go = phase == _RestPhase.go;
     final readout = ValueListenableBuilder<int>(
       valueListenable: _restSecondsRemaining,
       builder: (context, remaining, _) {
         final mins = remaining ~/ 60;
         final secs = remaining % 60;
         final timeStr = '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+        final urgent = !go && remaining > 0 && remaining <= 3;
         // Tabular digits in fixed cells: each second ticks over in place,
         // so the row never shifts.
         return KTickingText(
           timeStr,
           countdown: true,
           semanticsLabel: 'Rest time remaining $mins minutes $secs seconds',
-          style: _WsText.timer.copyWith(color: KColor.textPrimary),
+          style: _WsText.timer.copyWith(color: urgent ? KColor.ember : KColor.textPrimary),
         );
       },
     );
@@ -2242,9 +2314,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     final ring = ValueListenableBuilder<int>(
       valueListenable: _restSecondsRemaining,
       builder: (context, remaining, _) => _RestRing(
-        endsAt: _restEndsAt,
+        endsAt: go ? null : _restEndsAt,
         totalSeconds: _restTotalSeconds,
-        remainingSeconds: remaining,
+        remainingSeconds: go ? 0 : remaining,
+        urgent: !go && remaining > 0 && remaining <= 3,
       ),
     );
 
@@ -2252,44 +2325,37 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                _restLabel(),
-                maxLines: 1,
-                overflow: TextOverflow.fade,
-                softWrap: false,
-                style: _WsText.meta.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
+        _MorphLabel(
+          go ? _restGoLine : _restLabel(),
+          textAlign: TextAlign.start,
+          style: _WsText.meta.copyWith(
+            fontWeight: FontWeight.w600,
+            color: go ? KColor.textPrimary : KColor.textSecondary,
+          ),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: readout,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(Icons.edit_rounded, size: 14, color: KColor.textMuted),
+            readout,
+            if (!go) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.edit_rounded, size: 14, color: KColor.textMuted),
+            ],
           ],
         ),
       ],
     );
-    // Tap the countdown to set this exercise's rest (remembered per exercise).
+    // Tap the countdown to set this exercise's rest (remembered per
+    // exercise); once it is over, a tap clears the Go line.
     final label = Semantics(
+      container: true,
       button: true,
-      hint: 'Change rest length',
+      liveRegion: go,
+      hint: go ? 'Dismiss' : 'Change rest length',
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          onTap: _editRestDuration,
+          onTap: go ? _dismissGo : _editRestDuration,
           borderRadius: KRadius.sm,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
@@ -2324,23 +2390,79 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return LayoutBuilder(
       builder: (context, c) {
         final scale = MediaQuery.textScalerOf(context).scale(1);
-        // Narrow or large text: stack the controls under the countdown.
+        // Narrow or large text: stack the controls under the countdown. Once
+        // the rest is over there is nothing to adjust, so the controls go.
         if (c.maxWidth < 300 * scale) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               label,
-              const SizedBox(height: 6),
-              Align(alignment: AlignmentDirectional.centerEnd, child: buttons),
+              if (!go) ...[
+                const SizedBox(height: 6),
+                Align(alignment: AlignmentDirectional.centerEnd, child: buttons),
+              ],
             ],
           );
         }
         return Row(
           children: [
             Expanded(child: label),
-            const SizedBox(width: 8),
-            buttons,
+            if (!go) ...[
+              const SizedBox(width: 8),
+              buttons,
+            ],
           ],
+        );
+      },
+    );
+  }
+
+  /// The rest while the keyboard is up (the dock folds away for typing): a
+  /// small pill with the ring and the time, so the countdown never vanishes.
+  Widget _buildRestPill() {
+    return ValueListenableBuilder<int>(
+      valueListenable: _restSecondsRemaining,
+      builder: (context, remaining, _) {
+        final go = _restPhase.value == _RestPhase.go;
+        final urgent = !go && remaining > 0 && remaining <= 3;
+        final mins = remaining ~/ 60;
+        final secs = remaining % 60;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 6, 14, 6),
+              decoration: BoxDecoration(
+                color: KColor.isDark ? KColor.surface : KColor.card,
+                borderRadius: KRadius.pill,
+                border: Border.all(color: _hairline()),
+                boxShadow: KShadow.float,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _RestRing(
+                    endsAt: go ? null : _restEndsAt,
+                    totalSeconds: _restTotalSeconds,
+                    remainingSeconds: go ? 0 : remaining,
+                    urgent: urgent,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  KTickingText(
+                    go ? 'Go' : '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}',
+                    countdown: true,
+                    semanticsLabel: go ? 'Rest over' : 'Rest time remaining $mins minutes $secs seconds',
+                    style: _WsText.num.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: urgent ? KColor.ember : KColor.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
@@ -2569,7 +2691,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         if (texts.isEmpty) return const SizedBox.shrink();
         // Confirmation rises just above the dock, never over the readout.
         return Padding(
-          padding: EdgeInsets.only(bottom: _dockHeight + 12),
+          padding: EdgeInsets.only(bottom: _dockHeight.value + 12),
           child: Stack(
           children: [
             for (final data in texts)
@@ -2662,7 +2784,8 @@ class _ExerciseWorkoutPage extends StatefulWidget {
   final Function(double, int, double?, SetType) onInputChange;
   final Function(int) onRemoveSet;
   final VoidCallback onOpenHistory;
-  final double dockHeight;
+  /// The dock's measured height; only the scroll padding listens to it.
+  final ValueListenable<double> dockHeight;
   final double? initialExternalLoad;
   final int? initialDurationSeconds;
   final double? initialDistanceMeters;
@@ -3043,111 +3166,94 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.isSkipped) {
-      if (widget.isWideLayout) {
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 5,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTitleRow(),
-                    const SizedBox(height: 12),
-                    _buildStatsStrip(),
-                    const SizedBox(height: 14),
-                    _buildInsightsSection(),
-                  ],
+    // Every section is built once here. When only the dock's height changes
+    // (a rest bar growing in, the keyboard folding the dock) the builder
+    // re-pads the scroll view and reuses these same widgets, so nothing
+    // inside them rebuilds.
+    final skipped = widget.isSkipped;
+    final wide = widget.isWideLayout;
+    final title = _buildTitleRow();
+    final insights = _buildInsightsSection();
+    final stats = (wide || !skipped) ? _buildStatsStrip() : null;
+    final banner = skipped ? _buildSkippedBanner() : null;
+    final consolePanel = skipped ? null : _buildDialConsolePanel();
+    final journal = skipped ? null : _buildLoggedSetsAndSessionNotesJournal();
+    return ValueListenableBuilder<double>(
+      valueListenable: widget.dockHeight,
+      builder: (context, dock, _) {
+        final bottom = dock + 16.0;
+        if (wide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 5,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      title,
+                      const SizedBox(height: 12),
+                      stats!,
+                      const SizedBox(height: 14),
+                      insights,
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              flex: 5,
-              child: SingleChildScrollView(
-                controller: _scrollController,
-                padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-                child: _buildSkippedBanner(),
+              Expanded(
+                flex: 5,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
+                  child: skipped
+                      ? banner
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            consolePanel!,
+                            const SizedBox(height: 12),
+                            journal!,
+                          ],
+                        ),
+                ),
               ),
-            ),
-          ],
-        );
-      } else {
+            ],
+          );
+        }
+        if (skipped) {
+          return ListView(
+            controller: _scrollController,
+            padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
+            children: [
+              title,
+              const SizedBox(height: 14),
+              banner!,
+              const SizedBox(height: 14),
+              insights,
+            ],
+          );
+        }
+        // Phone: the set you're about to lift comes first, right under the
+        // name. History and Kyno's context follow; nothing important hides
+        // under the dock because the list pads by the dock's measured height.
         return ListView(
           controller: _scrollController,
-          padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
+          padding: EdgeInsets.fromLTRB(16, 8, 16, bottom),
           children: [
-            _buildTitleRow(),
-            const SizedBox(height: 14),
-            _buildSkippedBanner(),
-            const SizedBox(height: 14),
-            _buildInsightsSection(),
+            title,
+            const SizedBox(height: 12),
+            consolePanel!,
+            const SizedBox(height: 16),
+            stats!,
+            const SizedBox(height: 16),
+            journal!,
+            const SizedBox(height: 16),
+            insights,
           ],
         );
-      }
-    }
-
-    final consolePanel = _buildDialConsolePanel();
-    final journal = _buildLoggedSetsAndSessionNotesJournal();
-
-    if (widget.isWideLayout) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 5,
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildTitleRow(),
-                  const SizedBox(height: 12),
-                  _buildStatsStrip(),
-                  const SizedBox(height: 14),
-                  _buildInsightsSection(),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 5,
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  consolePanel,
-                  const SizedBox(height: 12),
-                  journal,
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    // Phone: the set you're about to lift comes first, right under the name.
-    // History and Kyno's context follow; nothing important hides under the
-    // dock because the list pads by the dock's measured height.
-    return ListView(
-      controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(16, 8, 16, widget.dockHeight + 16.0),
-      children: [
-        _buildTitleRow(),
-        const SizedBox(height: 12),
-        consolePanel,
-        const SizedBox(height: 16),
-        _buildStatsStrip(),
-        const SizedBox(height: 16),
-        journal,
-        const SizedBox(height: 16),
-        _buildInsightsSection(),
-      ],
+      },
     );
   }
 
@@ -4541,10 +4647,15 @@ class _BottomDockWidget extends StatelessWidget {
   final VoidCallback onAddExercise;
   final VoidCallback onRemoveExercise;
   final ValueChanged<int> onSelectExercise;
-  final Widget? restBar;
+
+  /// The rest's phase and the bar for it. Only the rest slot listens, so a
+  /// rest starting or ending never rebuilds the rest of the dock.
+  final ValueListenable<_RestPhase> restPhase;
+  final Widget Function(_RestPhase phase) restBar;
 
   const _BottomDockWidget({
-    this.restBar,
+    required this.restPhase,
+    required this.restBar,
     required this.exercises,
     required this.originalSplitExerciseCount,
     required this.sets,
@@ -4630,11 +4741,41 @@ class _BottomDockWidget extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           // 0. Rest timer lives inside the dock, so it never floats over the
-          // page; the page pads by the dock's measured height.
-          if (restBar != null) ...[
-            restBar!,
-            Divider(color: _hairline(), height: 13),
-          ],
+          // page; the page pads by the dock's measured height. It grows in
+          // (size and fade, standard, ease-out) and folds away faster
+          // (quick, accelerating). Reduced motion: it simply appears.
+          ValueListenableBuilder<_RestPhase>(
+            valueListenable: restPhase,
+            builder: (context, phase, _) => AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.standard),
+              reverseDuration: KMotion.of(context, KMotion.quick),
+              switchInCurve: KMotion.easeOut,
+              // The outgoing bar runs backwards (1 to 0), so the accelerate
+              // curve is applied flipped to leave slow-then-fast.
+              switchOutCurve: KMotion.accelerate.flipped,
+              transitionBuilder: (child, animation) => SizeTransition(
+                sizeFactor: animation,
+                axisAlignment: -1,
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [...previous, ?current],
+              ),
+              child: phase == _RestPhase.idle
+                  ? const SizedBox(key: ValueKey('no-rest'), width: double.infinity)
+                  : Column(
+                      // One key for counting down and for "Go", so the bar
+                      // (and its morphing label) carries over between them.
+                      key: const ValueKey('rest'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        restBar(phase),
+                        Divider(color: _hairline(), height: 13),
+                      ],
+                    ),
+            ),
+          ),
           // 2. Where you are: position on the left, previous / next on the
           // right. Names live in the capsules below, so nothing is truncated.
           SizedBox(
@@ -4728,6 +4869,53 @@ class _BottomDockWidget extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Reads the keyboard insets above the session's Scaffold and hands down
+/// only whether the keyboard is up. It rebuilds on every keyboard frame, but
+/// its child is the same widget each time, so only [_KeyboardUp]'s
+/// dependents (the dock slot) rebuild, and only when the answer flips.
+class _KeyboardWatch extends StatelessWidget {
+  const _KeyboardWatch({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      _KeyboardUp(up: MediaQuery.viewInsetsOf(context).bottom > 0, child: child);
+}
+
+class _KeyboardUp extends InheritedWidget {
+  const _KeyboardUp({required this.up, required super.child});
+
+  final bool up;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_KeyboardUp>()?.up ?? false;
+
+  @override
+  bool updateShouldNotify(_KeyboardUp old) => old.up != up;
+}
+
+/// The dock, or with the keyboard up, a small rest pill (only while a rest
+/// runs). The only part of the session that depends on the keyboard, so the
+/// keyboard sliding in rebuilds this slot, not the whole screen.
+class _KeyboardAwareDock extends StatelessWidget {
+  const _KeyboardAwareDock({required this.dock, required this.restPhase, required this.restPill});
+
+  final Widget dock;
+  final ValueListenable<_RestPhase> restPhase;
+  final Widget Function() restPill;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_KeyboardUp.of(context)) return dock;
+    return ValueListenableBuilder<_RestPhase>(
+      valueListenable: restPhase,
+      builder: (context, phase, _) =>
+          phase == _RestPhase.idle ? const SizedBox(width: double.infinity) : restPill(),
     );
   }
 }
@@ -4955,20 +5143,25 @@ class _RollingMeta extends StatelessWidget {
   }
 }
 
-/// Rest countdown ring. The ink arc is the time left; it sweeps continuously
-/// from the rest's end time on its own ticker, so it never jumps once a
-/// second. The ticker runs only while the app is in the foreground, the
-/// route is visible (TickerMode) and ambient motion is allowed; otherwise
-/// the ring steps with the per-second readout. Nothing above it rebuilds.
+/// Rest countdown ring. The ink arc is the time left (the accent in the last
+/// three seconds); it sweeps continuously from the rest's end time on its
+/// own ticker, so it never jumps once a second. The ticker runs only while
+/// the app is in the foreground, the session is the current route (not under
+/// a bottom sheet) and ambient motion is allowed; otherwise the ring steps
+/// with the per-second readout. Nothing above it rebuilds.
 class _RestRing extends StatefulWidget {
   final DateTime? endsAt;
   final int totalSeconds;
   final int remainingSeconds;
+  final bool urgent;
+  final double size;
 
   const _RestRing({
     required this.endsAt,
     required this.totalSeconds,
     required this.remainingSeconds,
+    this.urgent = false,
+    this.size = 30,
   });
 
   @override
@@ -5025,7 +5218,12 @@ class _RestRingState extends State<_RestRing> with SingleTickerProviderStateMixi
   }
 
   void _sync() {
-    _live = _foreground && widget.endsAt != null && KMotion.ambientAllowed(context);
+    // A sheet over the session (rest picker, exercise menu) hides the ring:
+    // pause until the session is the current route again.
+    _live = _foreground &&
+        widget.endsAt != null &&
+        KMotion.ambientAllowed(context) &&
+        (ModalRoute.isCurrentOf(context) ?? true);
     if (_live && !_ticker.isActive) {
       _ticker.start();
     } else if (!_live && _ticker.isActive) {
@@ -5047,11 +5245,11 @@ class _RestRingState extends State<_RestRing> with SingleTickerProviderStateMixi
     return ExcludeSemantics(
       child: RepaintBoundary(
         child: CustomPaint(
-          size: const Size.square(30),
+          size: Size.square(widget.size),
           painter: _RestRingPainter(
             fraction: _fraction,
             track: KColor.fg.withValues(alpha: KColor.isDark ? 0.12 : 0.10),
-            ink: KColor.ink,
+            ink: widget.urgent ? KColor.ember : KColor.ink,
           ),
         ),
       ),
@@ -5363,10 +5561,11 @@ class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderS
 /// on one line, and wraps as plain text when it does not (large text, a
 /// narrow slot), so it is never cut off.
 class _MorphLabel extends StatelessWidget {
-  const _MorphLabel(this.text, {required this.style});
+  const _MorphLabel(this.text, {required this.style, this.textAlign = TextAlign.center});
 
   final String text;
   final TextStyle style;
+  final TextAlign textAlign;
 
   @override
   Widget build(BuildContext context) {
@@ -5381,7 +5580,7 @@ class _MorphLabel extends StatelessWidget {
         final fits = tp.width <= c.maxWidth;
         tp.dispose();
         if (fits) return KTextMorph(text, style: style);
-        return Text(text, style: style, textAlign: TextAlign.center);
+        return Text(text, style: style, textAlign: textAlign);
       },
     );
   }

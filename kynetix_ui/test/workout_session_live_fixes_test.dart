@@ -10,6 +10,8 @@ import 'package:kynetix/screens/workout_session_screen.dart';
 import 'package:kynetix/config/app_theme.dart' show KButton;
 import 'package:kynetix/services/workout_service.dart';
 import 'package:kynetix/widgets/k_success_check.dart';
+import 'package:kynetix/widgets/k_ticking_text.dart';
+import 'package:kynetix/config/app_theme.dart' show KColor;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -428,6 +430,75 @@ void main() {
       expect(find.byKey(const Key('share_workout_button')), findsOneWidget);
       expect(tester.widget(find.byKey(const Key('share_workout_button'))), isA<KButton>());
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('Rest bar', () {
+    const row = Exercise(id: 'rb_row', name: 'Machine Row', muscleGroup: 'Back', type: ExerciseType.cableMachine, defaultTargetSets: 4);
+
+    KTickingText restDigits(WidgetTester tester) => tester
+        .widgetList<KTickingText>(find.byType(KTickingText))
+        .firstWhere((t) => (t.semanticsLabel ?? '').startsWith('Rest time remaining'));
+
+    testWidgets('grows in, turns the accent for the last 3 s, then says the real next set', (tester) async {
+      await pumpSession(tester, const [row], name: 'Rest bar moment');
+      await tester.tap(find.text('Log set 1'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // Mid-entrance: the bar is growing in, not popped in whole.
+      final sizes = find.ancestor(of: find.text('Skip'), matching: find.byType(SizeTransition));
+      expect(sizes.evaluate().any((e) => (e.widget as SizeTransition).sizeFactor.value < 1), isTrue);
+      await tester.pumpAndSettle();
+      expect(restDigits(tester).style.color, KColor.textPrimary);
+
+      // Count down to the last three seconds.
+      for (var i = 0; i < 400 && restDigits(tester).text != '00:03'; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(restDigits(tester).text, '00:03');
+      expect(restDigits(tester).style.color, KColor.ember, reason: 'the last three seconds wear the accent');
+
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.textContaining(RegExp(r'^Go: set 2, .+ × \d+$')), findsOneWidget);
+      expect(find.text('Skip'), findsNothing, reason: 'nothing to adjust once the rest is over');
+
+      await tester.tap(find.textContaining('Go: set 2'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Go: set'), findsNothing, reason: 'a tap clears the Go line');
+    });
+
+    testWidgets('the Go line folds away by itself after a moment', (tester) async {
+      await pumpSession(tester, const [row], name: 'Rest bar hold');
+      await tester.tap(find.text('Log set 1'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 400 && restDigits(tester).text != '00:01'; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.textContaining('Go: set 2'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Go: set'), findsNothing);
+    });
+
+    testWidgets('with the keyboard up the dock folds to a small rest pill', (tester) async {
+      await pumpSession(tester, const [row], name: 'Rest keyboard');
+      await tester.tap(find.text('Log set 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Log set 2'), findsOneWidget);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 700);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pump();
+      expect(find.text('Log set 2'), findsNothing, reason: 'the dock gives the keyboard room');
+      expect(find.text('Skip'), findsNothing);
+      expect(restDigits(tester).text, isNot('00:00'), reason: 'the rest countdown stays on screen');
+
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.text('Log set 2'), findsOneWidget);
     });
   });
 }
