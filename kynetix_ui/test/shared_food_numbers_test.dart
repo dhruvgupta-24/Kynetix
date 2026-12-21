@@ -458,6 +458,23 @@ void main() {
       expect(mixed.items.map((i) => i.name.split(' ').first), ['roti', 'goatlife', 'zorblax', 'rice']);
     });
 
+    test('a curated food beats the list: one account\'s special-atta roti never reaches others', () async {
+      // The list's first "roti" came from an account that makes roti with
+      // high-protein atta. Everyone else must still get a plain roti.
+      await _signIn(_b, prefs);
+      SharedFoodService.instance.seedForTesting('roti', const [
+        SharedFood(key: 'roti', unit: 'serving', kcal: 130, protein: 15, carbs: 15, fat: 0.8),
+      ]);
+      expect(SharedFoodService.instance.lookup('roti', 'serving')?.kcal, 130, reason: 'the list really holds it');
+      for (final q in ['2 roti', '2 chapati', '2 phulka', '2 roti with 1 ladle rice']) {
+        final r = await NutritionPipeline.instance.estimateMeal(q);
+        final roti = r.items.first;
+        expect(roti.calories.mid, closeTo(200, 0.5), reason: q);
+        expect(roti.protein.mid, closeTo(6, 0.5), reason: q);
+        expect(NutritionPipeline.usedSharedNumbers(r, 'roti'), isFalse, reason: q);
+      }
+    });
+
     test('once the new account logs it, it is in their own suggestions', () async {
       await ownerLogsOats();
       await _signIn(_b, prefs);
