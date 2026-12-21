@@ -37,22 +37,32 @@ class BarcodeSheetResult {
   });
 }
 
+/// How long the "Logged" face waits after its check is drawn: only as long
+/// as [KSuccessPill]'s label takes to settle (it lands at 1.2 times the
+/// draw). Duration.zero would push the label's Interval past 1.0.
+const Duration _loggedMomentHold = Duration(milliseconds: 60);
+
 Future<BarcodeSheetResult?> showBarcodeProductSheet(
   BuildContext context, {
   required BarcodeProduct product,
   required DateTime date,
   required MealSection section,
   BarcodeSheetMode mode = BarcodeSheetMode.log,
-}) {
-  return showKSheet<BarcodeSheetResult>(
+}) async {
+  BarcodeSheetResult? logged;
+  final r = await showKSheet<BarcodeSheetResult>(
     context: context,
     builder: (_) => BarcodeProductSheet(
       product: product,
       date: date,
       initialSection: section,
       mode: mode,
+      onLogged: (x) => logged = x,
     ),
   );
+  // A swipe down while "Logged" plays closes the sheet without a value, but
+  // the entry is in the log all the same: report it.
+  return r ?? logged;
 }
 
 class BarcodeProductSheet extends StatefulWidget {
@@ -62,12 +72,16 @@ class BarcodeProductSheet extends StatefulWidget {
     required this.date,
     required this.initialSection,
     this.mode = BarcodeSheetMode.log,
+    this.onLogged,
   });
 
   final BarcodeProduct product;
   final DateTime date;
   final MealSection initialSection;
   final BarcodeSheetMode mode;
+
+  /// Called the moment the entry is logged, before the sheet closes.
+  final ValueChanged<BarcodeSheetResult>? onLogged;
 
   @override
   State<BarcodeProductSheet> createState() => _BarcodeProductSheetState();
@@ -204,13 +218,15 @@ class _BarcodeProductSheetState extends State<BarcodeProductSheet> {
       );
       // Logged. The button turns into its "Logged" face (the commit haptic
       // already fired once on the tap), then the sheet closes as before.
-      setState(() => _loggedResult = BarcodeSheetResult(
+      final logged = BarcodeSheetResult(
         action: action,
         grams: grams,
         section: _section,
         result: entry.result,
         entry: entry,
-      ));
+      );
+      widget.onLogged?.call(logged);
+      setState(() => _loggedResult = logged);
       return;
     }
     Navigator.of(context).pop(BarcodeSheetResult(
@@ -219,6 +235,17 @@ class _BarcodeProductSheetState extends State<BarcodeProductSheet> {
       section: _section,
       result: result,
     ));
+  }
+
+  bool _closing = false;
+
+  /// Ends the "Logged" moment: the sheet closes with the logged entry, once,
+  /// whether the check finished, back was pressed or the sheet was tapped.
+  void _finishLogged() {
+    final r = _loggedResult;
+    if (r == null || _closing || !mounted) return;
+    _closing = true;
+    Navigator.of(context).pop(r);
   }
 
   @override
@@ -232,9 +259,16 @@ class _BarcodeProductSheetState extends State<BarcodeProductSheet> {
         : 'Add $amount to this meal';
 
     return PopScope(
-      // Hold the sheet while the "Logged" moment plays so the caller still
-      // receives the logged entry.
+      // While the "Logged" moment plays, back ends it at once and the sheet
+      // closes with the logged entry, so the caller still receives it.
       canPop: _loggedResult == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _finishLogged();
+      },
+      child: Listener(
+      // Any tap on the sheet ends the moment too.
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _loggedResult == null ? null : (_) => _finishLogged(),
       child: Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -352,10 +386,8 @@ class _BarcodeProductSheetState extends State<BarcodeProductSheet> {
                       ? KSuccessPill(
                           key: const ValueKey('logged'),
                           label: 'Logged',
-                          onFinished: () {
-                            final r = _loggedResult;
-                            if (mounted && r != null) Navigator.of(context).pop(r);
-                          },
+                          hold: _loggedMomentHold,
+                          onFinished: _finishLogged,
                         )
                       : KButton(
                           key: const ValueKey('log'),
@@ -390,6 +422,7 @@ class _BarcodeProductSheetState extends State<BarcodeProductSheet> {
             ],
           ),
         ),
+      ),
       ),
       ),
     );
@@ -538,12 +571,9 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                product.name,
-                style: KText.h2,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
+              // The whole name, wrapping as far as it needs: it is what the
+              // person checks against the pack in their hand.
+              Text(product.name, style: KText.h2),
               if (brand != null && brand.isNotEmpty && brand != product.name) ...[
                 const SizedBox(height: 2),
                 Text(brand, style: KText.caption.copyWith(fontSize: 13)),
@@ -633,6 +663,8 @@ class _AmountChip extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      // excludeSemantics drops the Pressable's own tap: re-expose it.
+      onTap: onTap,
       excludeSemantics: true,
       child: Pressable(
         onTap: onTap,
