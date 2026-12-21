@@ -35,6 +35,7 @@ import '../widgets/workout_session_sheets.dart';
 import '../widgets/k_success_check.dart';
 import '../widgets/k_ticking_text.dart';
 import '../ui/k_rolling.dart';
+import '../ui/k_text_morph.dart';
 import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import '../services/analytics_service.dart';
 import '../services/session_score.dart';
@@ -90,6 +91,16 @@ ShapeBorder _dialogShape() => RoundedRectangleBorder(
       side: BorderSide(color: _hairline(), width: 1),
     );
 
+/// A stored skip reason ("Equipment Busy") as it reads on screen, in
+/// sentence case ("Equipment busy"). The stored value never changes.
+String skipReasonLabel(String stored) => switch (stored) {
+      'Equipment Busy' => 'Equipment busy',
+      'Injury / Pain' => 'Injury or pain',
+      'Time Constraint' => 'Short on time',
+      'Intentional Deload' => 'Planned deload',
+      _ => stored,
+    };
+
 class WorkoutSessionScreen extends StatefulWidget {
   final SplitDay splitDay;
   final DateTime date;
@@ -106,9 +117,19 @@ class WorkoutSessionScreen extends StatefulWidget {
     this.draftSession,
   });
 
+  /// Wall clock for the rest countdown. Tests swap it to step over time the
+  /// way a frozen, pocketed phone does.
+  @visibleForTesting
+  static DateTime Function() debugClock = DateTime.now;
+
   @override
   State<WorkoutSessionScreen> createState() => _WorkoutSessionScreenState();
 }
+
+DateTime _clock() => WorkoutSessionScreen.debugClock();
+
+/// Where the rest is: none, counting down, or just over ("Go: set 3 ...").
+enum _RestPhase { idle, resting, go }
 
 class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with WidgetsBindingObserver {
   late final PageController _pageController;
@@ -171,7 +192,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return _pageController.animateToPage(index, duration: d, curve: KMotion.emphasizedCurve);
   }
 
-  double _dockHeight = 160.0;
+  /// Height of whatever the dock shows (the full dock, the small rest pill
+  /// above the keyboard, or nothing). Pages pad by it; a change rebuilds
+  /// only their padding.
+  final ValueNotifier<double> _dockHeight = ValueNotifier<double>(160.0);
 
   // Active exercises
   late List<Exercise> _sessionExercises;
@@ -224,6 +248,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
               if (e.exercise.id == exerciseId) ...e.sets,
       ];
 
+  /// Per exercise, how many sets the Log button has logged this session. The
+  /// set-logged moment (button morph, console pulse) keys off this, never off
+  /// the set count, so an Undo that puts a set back is not a new log.
+  final Map<String, int> _logEpochs = {};
+
   /// Warm-up ramps queued from the exercise menu: the head of each list is
   /// loaded in the dials; logging a warm-up advances to the next step.
   final Map<String, List<WarmUpStep>> _warmUpPlans = {};
@@ -246,14 +275,20 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   final ValueNotifier<SessionScoreBreakdown> _scoreNotifier = ValueNotifier(SessionScoreBreakdown.zero);
 
   // Rest Timer State
-  // The per-second countdown lives in a ValueNotifier: a tick rebuilds only the
-  // timer readout (ValueListenableBuilder), never this whole session tree.
-  // `_isRestTimerActive` changes only on start/stop, so setState runs twice per
-  // rest period instead of once per second.
+  // The per-second countdown and the rest's phase live in ValueNotifiers: a
+  // tick rebuilds only the readout and ring, and starting or ending a rest
+  // rebuilds only the dock's rest slot, never this whole session tree.
   final ValueNotifier<int> _restSecondsRemaining = ValueNotifier<int>(0);
+  final ValueNotifier<_RestPhase> _restPhase = ValueNotifier<_RestPhase>(_RestPhase.idle);
   Timer? _restTimer;
-  bool _isRestTimerActive = false;
+  bool get _isRestTimerActive => _restPhase.value == _RestPhase.resting;
   int? _lastCountdownHapticSec;
+
+  /// "Go: set 3, 62.5 kg × 8", shown for a moment when a rest runs out.
+  String _restGoLine = '';
+
+  /// Collapses the "Go" line after its hold.
+  Timer? _goTimer;
   // Wall-clock anchors: the countdown is derived from these, so a tick that
   // arrives late (app backgrounded, a janky frame) never drifts the rest.
   int _restTotalSeconds = 0;
@@ -270,11 +305,17 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   int _restRemainingNow() {
     final end = _restEndsAt;
     if (end == null) return 0;
-    final ms = end.difference(DateTime.now()).inMilliseconds;
+    final ms = end.difference(_clock()).inMilliseconds;
     return ms <= 0 ? 0 : (ms / 1000).ceil();
   }
 
-  void _startRestTimer({required Exercise forExercise, int? durationSeconds}) {
+  void _startRestTimer({required Exercise forExercise, int? durationSeconds}) =>
+      _beginRest(forExercise: forExercise, durationSeconds: durationSeconds);
+
+  /// Starts the rest. It needs no rebuild of the session: the dock's rest
+  /// slot listens to [_restPhase], so a caller inside a setState (logging a
+  /// set) still changes everything in one frame.
+  void _beginRest({required Exercise forExercise, int? durationSeconds}) {
     final seconds = durationSeconds ?? RestTimerPrefs.instance.durationFor(forExercise);
     debugPrint('[WORKOUT_TIMER] Started rest timer: ${seconds}s');
     _restTimer?.cancel();
@@ -282,11 +323,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _lastCountdownHapticSec = null;
     _restExerciseId = forExercise.id;
     _restTotalSeconds = seconds;
-    _restEndsAt = DateTime.now().add(Duration(seconds: seconds));
+    _restEndsAt = _clock().add(Duration(seconds: seconds));
     _restSecondsRemaining.value = seconds;
-    setState(() {
-      _isRestTimerActive = true;
-    });
+    _goTimer?.cancel();
+    _goTimer = null;
+    _restPhase.value = _RestPhase.resting;
     // First rest of the account: ask for notifications once, without waiting.
     unawaited(RestTimerNotifications.instance.requestPermissionOnce());
     // One tick a second. The count is resynced from the wall-clock end time
@@ -302,9 +343,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         timer.cancel();
         _restTimer = null;
         _restSecondsRemaining.value = 0;
-        setState(() {
-          _isRestTimerActive = false;
-        });
         _onRestOver();
         return;
       }
@@ -316,21 +354,35 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     });
   }
 
-  /// Rest is over: felt (a strong three-pulse pattern), heard (a short system
-  /// sound) and, when the phone is in a pocket, seen as a notification naming
-  /// the next set.
+  /// Rest is over: felt (a strong three-pulse pattern), heard (a short
+  /// click) and, when the phone is in a pocket, seen as a notification naming
+  /// the next set. (SystemSoundType.alert plays nothing on Android or iOS.)
+  ///
+  /// In the app, the bar's label morphs to the real next set ("Go: set 3,
+  /// 62.5 kg × 8") and holds for 2.5 s (or until a tap), then collapses.
   void _onRestOver() {
     debugPrint('[WORKOUT_TIMER] Rest timer completed');
     _restEndsAt = null;
     if (_appInForeground) {
       _cancelRestOverPulses();
       _restOverPulses.addAll(KHaptics.restOver());
-      SystemSound.play(SystemSoundType.alert);
       SystemSound.play(SystemSoundType.click);
       unawaited(RestTimerNotifications.instance.cancelPending());
+      _restGoLine = _goLine();
+      _restPhase.value = _RestPhase.go;
+      _goTimer?.cancel();
+      _goTimer = Timer(const Duration(milliseconds: 2500), _dismissGo);
     } else {
       unawaited(RestTimerNotifications.instance.showRestOver(nextLine: _restNextLine()));
+      _restPhase.value = _RestPhase.idle;
     }
+  }
+
+  /// Ends the "Go" moment (its hold ran out, or the bar was tapped).
+  void _dismissGo() {
+    _goTimer?.cancel();
+    _goTimer = null;
+    if (_restPhase.value == _RestPhase.go) _restPhase.value = _RestPhase.idle;
   }
 
   void _cancelRestOverPulses() {
@@ -340,9 +392,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _restOverPulses.clear();
   }
 
-  /// "Next: Bench Press set 3, target 62.5 kg × 8" for the notification.
-  String _restNextLine() {
-    if (_sessionExercises.isEmpty) return 'Time for your next set.';
+  /// The set a finished rest leads to: the exercise in view, or the next
+  /// unfinished one when it is done, with the dials' load and reps. Null with
+  /// no exercises.
+  ({Exercise ex, int setNumber, double? weight, int? reps})? _nextSet() {
+    if (_sessionExercises.isEmpty) return null;
     var idx = _selectedIndex.clamp(0, _sessionExercises.length - 1);
     // If the page in view is finished, point at the next unfinished one.
     for (var i = idx; i < _sessionExercises.length; i++) {
@@ -362,20 +416,49 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         (_externalLoadSelections[ex.id] ?? 0) > 0 ? _externalLoadSelections[ex.id] : null,
       _ => null,
     };
-    return restNextLine(
-      exerciseName: ex.name,
+    return (
+      ex: ex,
       setNumber: done + 1,
       weight: weight,
       reps: mode == ExerciseExecutionMode.timed || mode == ExerciseExecutionMode.cardio ? null : _repsSelections[ex.id],
+    );
+  }
+
+  /// "Next: Bench Press set 3, target 62.5 kg × 8" for the notification.
+  String _restNextLine() {
+    final next = _nextSet();
+    if (next == null) return 'Time for your next set.';
+    return restNextLine(
+      exerciseName: next.ex.name,
+      setNumber: next.setNumber,
+      weight: next.weight,
+      reps: next.reps,
       fmt: amount,
     );
+  }
+
+  /// "Go: set 3, 62.5 kg × 8" (or "BW + 10 kg × 8", or just "Go: set 2"
+  /// for holds and cardio) for the rest bar when the rest runs out.
+  String _goLine() {
+    final next = _nextSet();
+    if (next == null) return 'Go';
+    final mode = next.ex.effectiveExecutionMode;
+    final bodyweight =
+        mode == ExerciseExecutionMode.bodyweightReps || mode == ExerciseExecutionMode.weightedBodyweight;
+    final w = next.weight;
+    final load = bodyweight
+        ? (w != null && w > 0 ? 'BW + ${amount(w)} kg' : 'BW')
+        : (w != null && w > 0 ? '${amount(w)} kg' : null);
+    final reps = next.reps;
+    if (reps == null) return 'Go: set ${next.setNumber}';
+    return load == null ? 'Go: set ${next.setNumber}, $reps reps' : 'Go: set ${next.setNumber}, $load × $reps';
   }
 
   void _adjustRestTimer(int deltaSeconds) {
     if (!_isRestTimerActive || _restEndsAt == null) return;
     final next = (_restSecondsRemaining.value + deltaSeconds).clamp(5, 600);
     _restTotalSeconds += next - _restSecondsRemaining.value;
-    _restEndsAt = DateTime.now().add(Duration(seconds: next));
+    _restEndsAt = _clock().add(Duration(seconds: next));
     _restSecondsRemaining.value = next;
     _lastCountdownHapticSec = null;
     KHaptics.select();
@@ -401,7 +484,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       final elapsed = _restTotalSeconds - _restSecondsRemaining.value;
       final next = (picked - elapsed).clamp(1, 600);
       _restTotalSeconds = picked;
-      _restEndsAt = DateTime.now().add(Duration(seconds: next));
+      _restEndsAt = _clock().add(Duration(seconds: next));
       _restSecondsRemaining.value = next;
     }
     _spawnFloatingText('Rest for ${ex.name}: ${restLabel(picked)}');
@@ -413,19 +496,23 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     KHaptics.commit();
   }
 
-  void _cancelRestTimer() {
+  void _cancelRestTimer() => _endRest();
+
+  /// Stops the rest (and any "Go" moment). Only the dock's rest slot
+  /// rebuilds (see [_beginRest]).
+  void _endRest() {
     debugPrint('[WORKOUT_TIMER] Cancelled rest timer');
     _restTimer?.cancel();
     _restTimer = null;
+    _goTimer?.cancel();
+    _goTimer = null;
     _lastCountdownHapticSec = null;
     _restEndsAt = null;
     // Also drops the scheduled "Rest over" alarm.
     unawaited(RestTimerNotifications.instance.cancelPending());
-    if (_isRestTimerActive) {
+    if (_restPhase.value != _RestPhase.idle) {
       _restSecondsRemaining.value = 0;
-      setState(() {
-        _isRestTimerActive = false;
-      });
+      _restPhase.value = _RestPhase.idle;
     }
   }
 
@@ -539,11 +626,20 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   Timer? _debounceTimer;
 
-  void _queueRecoverySave() {
+  /// A note changed since the last draft write (dial and scroll changes only
+  /// touch the recovery copy).
+  bool _draftDirty = false;
+
+  /// Debounced save. Dial detents, scroll stops and page changes write only
+  /// the small recovery copy; [draft] (notes) also writes the draft. Sets and
+  /// the exercise list call [_saveRecoveryState] directly.
+  void _queueRecoverySave({bool draft = false}) {
+    if (draft) _draftDirty = true;
     _debounceTimer?.cancel();
     if (_finished) return;
     _debounceTimer = Timer(const Duration(milliseconds: 500), () {
-      _saveRecoveryState();
+      _debounceTimer = null;
+      _saveRecoveryState(draft: _draftDirty);
     });
   }
 
@@ -553,9 +649,12 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _service.removeListener(_onServiceChanged);
     _cancelPendingAutoAdvance();
     _restTimer?.cancel();
+    _goTimer?.cancel();
     _cancelRestOverPulses();
     unawaited(RestTimerNotifications.instance.cancelAll());
     _restSecondsRemaining.dispose();
+    _restPhase.dispose();
+    _dockHeight.dispose();
     _prToastTimer?.cancel();
     WakelockService.instance.disable();
     _pageController.dispose();
@@ -590,7 +689,15 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       // Back in the app: the in-app bar takes over again.
       unawaited(RestTimerNotifications.instance.cancelAll());
       if (_isRestTimerActive && _restEndsAt != null) {
-        _restSecondsRemaining.value = max(1, _restRemainingNow());
+        final left = _restRemainingNow();
+        if (left > 0) {
+          _restSecondsRemaining.value = left;
+        } else {
+          // Frozen past the end: the alarm already rang in the pocket. End
+          // the rest quietly rather than restart a 1 s countdown that would
+          // buzz a second time.
+          _cancelRestTimer();
+        }
       }
     }
   }
@@ -619,26 +726,26 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   void _measureDock() {
     if (!mounted) return;
-    // The dock is not mounted while the keyboard is up; keep the last height.
-    if (MediaQuery.viewInsetsOf(this.context).bottom > 0) return;
+    // Measures what the dock shows right now, so with the keyboard up (and
+    // the dock folded away) pages pad by the small rest pill or nothing.
     final context = _dockKey.currentContext;
     if (context != null) {
       final renderBox = context.findRenderObject() as RenderBox?;
       if (renderBox != null && renderBox.hasSize) {
         final height = renderBox.size.height;
-        if ((height - _dockHeight).abs() > 1.0) {
-          setState(() {
-            _dockHeight = height;
-          });
-        }
+        if ((height - _dockHeight.value).abs() > 1.0) _dockHeight.value = height;
       }
     }
   }
 
   // ── Recovery Persistence ─────────────────────────────────────────────────
 
-  Future<void> _saveRecoveryState() async {
+  /// Writes the recovery copy (dials, notes, scroll, page) and, with
+  /// [draft], the draft session too (sets, notes, exercise list). [announce]
+  /// tells the rest of the app the draft changed (on leaving the screen).
+  Future<void> _saveRecoveryState({bool draft = true, bool announce = false}) async {
     if (_finished) return;
+    if (draft) _draftDirty = false;
     final prefs = await SharedPreferences.getInstance();
     if (_finished) return;
     final recoveryData = <String, dynamic>{
@@ -664,7 +771,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       'distanceSelections': _distanceSelections,
     };
     await prefs.setString(WorkoutService.instance.recoveryPrefKey, jsonEncode(recoveryData));
-    _saveDraftSessionState();
+    if (draft) _saveDraftSessionState(announce: announce);
   }
 
   Future<void> _restoreState() async {
@@ -811,7 +918,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     }
   }
 
-  void _saveDraftSessionState() {
+  void _saveDraftSessionState({bool announce = false}) {
     if (_isSaving || _isDiscarding || _finished) return;
     final entries = _sessionExercises
         .map((ex) => ExerciseEntry(
@@ -838,7 +945,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       notes: _sessionNotes,
       lastExerciseIndex: _selectedIndex,
     );
-    _service.saveDraftSession(draft, startedAt: _startTime);
+    _service.saveDraftSession(draft, startedAt: _startTime, announce: announce);
   }
 
   // ── Execution Handling Operations ────────────────────────────────────────
@@ -1255,7 +1362,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   // ── Logging Operations ───────────────────────────────────────────────────
 
-  Future<void> _logSet() async {
+  void _logSet() {
     final ex = _currentExercise;
     final mode = ex.effectiveExecutionMode;
     // Holds and cardio have no weight or reps dial: their sets carry no
@@ -1316,63 +1423,57 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     );
     final isPr = prResult.isPr;
 
+    // Everything the tap changes lands in one frame: the set, the rest it
+    // starts (or the rest a superset round skips) and the record strip. The
+    // haptic fires in this same handler and storage is written after the
+    // frame, so nothing felt or seen waits for a disk write.
+    late final SupersetStep supersetStep;
     setState(() {
       (_sets[ex.id] ??= []).add(newSet);
+      _logEpochs[ex.id] = (_logEpochs[ex.id] ?? 0) + 1;
       _advanceWarmUpPlan(ex, newSet);
+
+      // Superset: mid-round, go straight to the partner exercise with no
+      // rest; the rest runs once the round closes.
+      supersetStep = SupersetAdvance.afterSet(
+        logged: ex,
+        allExercises: _sessionExercises,
+        entriesMap: {for (final e in _sessionExercises) e.id: buildEntry(e)},
+      );
+
+      // Rest on set completion, unless the next set is a drop (straight into
+      // it) or the superset round is still going.
+      final nextType = _setTypeSelections[ex.id] ?? SetType.normal;
+      if (!supersetStep.skipRest && RestTimerPrefs.shouldStartRest(nextSetType: nextType)) {
+        final remembered = RestTimerPrefs.instance.durationFor(ex);
+        _beginRest(
+          forExercise: ex,
+          // Warm-ups are light: cap their rest at a minute.
+          durationSeconds: type == SetType.warmUp ? min(remembered, 60) : remembered,
+        );
+      } else if (_isRestTimerActive) {
+        _endRest();
+      }
+
+      if (isPr) _showPr(prResult, ex.name);
     });
-
-    _updateLiveScore();
-    await _saveRecoveryState();
-
-    String floatMsg;
-    if (mode == ExerciseExecutionMode.timed) {
-      floatMsg = 'Set logged. Breathe.\n${duration ?? 0}s hold';
-    } else if (mode == ExerciseExecutionMode.cardio) {
-      final distStr = (distance ?? 0) >= 1000
-          ? '${((distance ?? 0) / 1000).toStringAsFixed(1)}km'
-          : '${(distance ?? 0).toStringAsFixed(0)}m';
-      floatMsg = 'Set logged. Breathe.\n$distStr';
-    } else if (mode == ExerciseExecutionMode.bodyweightReps || mode == ExerciseExecutionMode.weightedBodyweight) {
-      final ext = externalLoad ?? 0.0;
-      floatMsg = ext > 0
-          ? 'Set logged. Breathe.\nBW + ${ext.toStringAsFixed(1)}kg × $r'
-          : 'Set logged. Breathe.\nBW × $r';
-    } else {
-      floatMsg = 'Set logged. Breathe.\n+${(w * r).toStringAsFixed(0)} kg';
-    }
-
-    _spawnFloatingText(floatMsg);
 
     // Exactly one haptic per logged set: a PR is the milestone, otherwise the
     // set itself is a commit. Never both.
     if (isPr) {
       KHaptics.milestone();
-      _triggerPRNotification(prResult, ex.name);
     } else {
       KHaptics.commit();
     }
 
-    // Superset: mid-round, go straight to the partner exercise with no rest;
-    // the rest runs once the round closes.
-    final supersetStep = SupersetAdvance.afterSet(
-      logged: ex,
-      allExercises: _sessionExercises,
-      entriesMap: {for (final e in _sessionExercises) e.id: buildEntry(e)},
-    );
+    _updateLiveScore();
+    // The draft (sets, notes, exercise list) is written after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _saveRecoveryState();
+    });
 
-    // Rest on set completion, unless the next set is a drop (straight into
-    // it) or the superset round is still going.
-    final nextType = _setTypeSelections[ex.id] ?? SetType.normal;
-    if (!supersetStep.skipRest && RestTimerPrefs.shouldStartRest(nextSetType: nextType)) {
-      final remembered = RestTimerPrefs.instance.durationFor(ex);
-      _startRestTimer(
-        forExercise: ex,
-        // Warm-ups are light: cap their rest at a minute.
-        durationSeconds: type == SetType.warmUp ? min(remembered, 60) : remembered,
-      );
-    } else if (_isRestTimerActive) {
-      _cancelRestTimer();
-    }
+    // No floating pill: the Log button itself says "Set 3 logged" (see
+    // _LogSetButton), so one tap gives one clear confirmation.
 
     final nextEx = supersetStep.goTo;
     if (nextEx != null) {
@@ -1428,15 +1529,20 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     });
   }
 
-  void _triggerPRNotification(PrResult result, String exerciseName) {
+  /// A tap on the record strip closes it early.
+  void _dismissPr() {
+    _prToastTimer?.cancel();
+    if (_showPrToast) setState(() => _showPrToast = false);
+  }
+
+  /// Opens the record strip. Called inside the set's own setState.
+  void _showPr(PrResult result, String exerciseName) {
     _prToastTimer?.cancel();
     final copy = prBannerCopy(result, exerciseName: exerciseName);
-    setState(() {
-      _showPrToast = true;
-      _prToastTitle = copy.title;
-      _prToastMsg = copy.detail;
-      _prEpoch++;
-    });
+    _showPrToast = true;
+    _prToastTitle = copy.title;
+    _prToastMsg = copy.detail;
+    _prEpoch++;
     _prToastTimer = Timer(const Duration(milliseconds: 4500), () {
       if (mounted) {
         setState(() => _showPrToast = false);
@@ -1620,28 +1726,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         _saveRecoveryState();
       },
     ).ignore();
-  }
-
-  void _duplicateLastSet() {
-    final exId = _currentExercise.id;
-    final setsList = _sets[exId];
-    if (setsList == null || setsList.isEmpty) return;
-    final last = setsList.last;
-
-    setState(() {
-      setsList.add(
-        SetEntry(
-          weight: last.weight,
-          reps: last.reps,
-          rpe: last.rpe,
-          setType: last.setType,
-        ),
-      );
-    });
-    _spawnFloatingText('Set added\n+${last.volume.toStringAsFixed(0)} kg');
-    KHaptics.commit();
-    _updateLiveScore();
-    _saveRecoveryState();
   }
 
   // ── Completion Screen & Finish ───────────────────────────────────────────
@@ -1839,7 +1923,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     } else if (result == 'save') {
       _cancelRestTimer();
       WakelockService.instance.disable();
-      _saveRecoveryState();
+      _debounceTimer?.cancel();
+      // Mid-workout draft writes stay quiet; leaving hands the draft back so
+      // the Train tab's card shows what was done.
+      _saveRecoveryState(announce: true);
       Navigator.of(context).pop();
     }
   }
@@ -1887,55 +1974,69 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     _saveRecoveryState();
   }
 
-  Future<void> _removeExerciseFromSession(int index) async {
+  /// "Remove from today" in the exercise menu. A soft delete: the exercise
+  /// and everything logged for it leave at once, and the toast's Undo puts
+  /// it back whole at its own place (no confirmation dialog in the way).
+  void _removeExerciseFromSession(int index) {
     if (index < 0 || index >= _sessionExercises.length) return;
     final ex = _sessionExercises[index];
-    final hasSets = (_sets[ex.id] ?? []).isNotEmpty;
-
-    if (hasSets) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (_) => AlertDialog(
-          backgroundColor: KColor.surface,
-          shape: _dialogShape(),
-          actionsOverflowDirection: VerticalDirection.down,
-          title: Text('Remove exercise?', style: _WsText.dialogTitle),
-          content: Text(
-            'You\'ve logged sets for ${ex.name}. Removing it drops those sets from today.',
-            style: _WsText.dialogBody,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text('Cancel', style: _WsText.button.copyWith(color: KColor.textSecondary)),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text('Remove exercise', style: _WsText.button.copyWith(color: KColor.danger)),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
+    final id = ex.id;
+    final sets = _sets[id];
+    final weight = _weightSelections[id];
+    final reps = _repsSelections[id];
+    final rpe = _rpeSelections[id];
+    final setType = _setTypeSelections[id];
+    final wasSelected = _selectedIndex == index;
 
     setState(() {
       _sessionExercises.removeAt(index);
-      _sets.remove(ex.id);
-      _weightSelections.remove(ex.id);
-      _repsSelections.remove(ex.id);
-      _rpeSelections.remove(ex.id);
-      _setTypeSelections.remove(ex.id);
+      _sets.remove(id);
+      _weightSelections.remove(id);
+      _repsSelections.remove(id);
+      _rpeSelections.remove(id);
+      _setTypeSelections.remove(id);
+      if (_selectedIndex > index) _selectedIndex--;
       _selectedIndex = _sessionExercises.isEmpty ? 0 : _selectedIndex.clamp(0, _sessionExercises.length - 1);
-    });    _updateLiveScore();
+    });
+    KHaptics.commit();
+    _updateLiveScore();
+    _jumpToSelectedAfterFrame();
+    _saveRecoveryState();
 
+    showKToast(
+      context,
+      '${ex.name} removed',
+      actionLabel: 'Undo',
+      onAction: () {
+        if (!mounted || _sessionExercises.any((e) => e.id == id)) return;
+        final at = index.clamp(0, _sessionExercises.length);
+        setState(() {
+          _sessionExercises.insert(at, ex);
+          _sets[id] = sets ?? [];
+          if (weight != null) _weightSelections[id] = weight;
+          if (reps != null) _repsSelections[id] = reps;
+          _rpeSelections[id] = rpe;
+          _setTypeSelections[id] = setType ?? SetType.normal;
+          if (wasSelected) {
+            _selectedIndex = at;
+          } else if (_selectedIndex >= at) {
+            _selectedIndex++;
+          }
+        });
+        KHaptics.commit();
+        _updateLiveScore();
+        _jumpToSelectedAfterFrame();
+        _saveRecoveryState();
+      },
+    ).ignore();
+  }
 
+  void _jumpToSelectedAfterFrame() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_pageController.hasClients && _sessionExercises.isNotEmpty) {
+      if (mounted && _pageController.hasClients && _sessionExercises.isNotEmpty) {
         _pageController.jumpToPage(_selectedIndex);
       }
     });
-    _saveRecoveryState();
   }
 
   void _openHistory(Exercise ex) {
@@ -1952,9 +2053,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
   @override
   Widget build(BuildContext context) {
-    // Computed once per build and shared by the glow and the progress bar.
+    // Computed once per build for the progress bar.
     final progress = _completionProgress;
-    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // No keyboard insets are read here: only the dock slot listens to them
+    // (see _KeyboardAwareDock), so the keyboard sliding in never rebuilds
+    // the whole session.
 
     return PopScope(
       canPop: false,
@@ -1968,18 +2071,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         }
         _confirmDiscard();
       },
-      child: Scaffold(
+      // The Scaffold strips the keyboard insets from its body, so they are
+      // read up here and handed down only as "keyboard up or not".
+      child: _KeyboardWatch(
+        child: Scaffold(
         backgroundColor: KColor.bg,
         body: Stack(
           children: [
-            // Quiet ambient light. Painted once per progress stage from plain
-            // radial gradients (no blur, no loop), isolated in its own layer.
-            Positioned.fill(
-              child: RepaintBoundary(
-                child: _AmbientBackgroundGlow(progress: progress, isDark: KColor.isDark),
-              ),
-            ),
-
             SafeArea(
               child: Column(
                 children: [
@@ -1991,6 +2089,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     title: _prToastTitle,
                     message: _prToastMsg,
                     epoch: _prEpoch,
+                    onDismiss: _dismissPr,
                   ),
                   _buildWorkoutProgressBar(progress),
                   Expanded(
@@ -2008,7 +2107,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               return;
                             }
                             _cancelPendingAutoAdvance();
-                            _cancelRestTimer();
+                            // The rest keeps running: it belongs to the
+                            // session, not the page in view.
                             // A swipe ticks here; a chip / chevron / auto
                             // advance already gave its feedback (once).
                             if (!_isPageAnimating) KHaptics.select();
@@ -2060,17 +2160,18 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               isWideLayout: isWide,
                               initialNotes: _exerciseNotes[ex.id] ?? '',
                               onNotesChange: (notes) {
+                                if (_exerciseNotes[ex.id] == notes) return;
                                 _exerciseNotes[ex.id] = notes;
-                                _queueRecoverySave();
+                                _queueRecoverySave(draft: true);
                               },
-                              dockHeight: keyboardUp ? 0.0 : _dockHeight,
+                              dockHeight: _dockHeight,
                               sessionNotes: _sessionNotes,
                               onSessionNotesChange: (notes) {
                                 // Read only when pages mount and on save, so a
                                 // keystroke needs no rebuild of the session.
                                 if (_sessionNotes == notes) return;
                                 _sessionNotes = notes;
-                                _queueRecoverySave();
+                                _queueRecoverySave(draft: true);
                               },
                               initialScrollOffset: _scrollOffsets[ex.id] ?? 0.0,
                               onScrollOffsetChange: (offset) {
@@ -2083,7 +2184,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               onRemoveSet: (setIdx) {
                                 _removeSet(ex.id, setIdx);
                               },
-                              onDuplicateSets: _duplicateLastSet,
                               onOpenHistory: () => _openHistory(ex),
                               isSkipped: _skippedExercises[ex.id] ?? false,
                               skipReason: _skipReasons[ex.id],
@@ -2106,6 +2206,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               onReplacePermanently: () => _replaceExercisePermanently(ex, replacementEx!),
                               onRemovePermanently: () => _removeExercisePermanently(ex),
                               onApplyReorder: () => _applyReorderPermanently(reorderOrder!),
+                              // Looked up at tap time: the list may have moved.
+                              onRemoveFromSession: () =>
+                                  _removeExerciseFromSession(_sessionExercises.indexWhere((e) => e.id == ex.id)),
                               warmUpPlan: _warmUpPlans[ex.id],
                               onAddWarmUps: () => _addWarmUpSets(ex),
                               onLogAllWarmUps: () => _logAllWarmUps(ex),
@@ -2114,6 +2217,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                               onEditRest: () => _editRestDuration(forExercise: ex),
                               onCopyPrevious: (prev) => _copyPreviousSet(ex, prev),
                               onSwapSuggested: (replacement) => _replaceExercise(ex.id, replacement),
+                              logEpoch: _logEpochs[ex.id] ?? 0,
                             );
                           },
                         );
@@ -2126,8 +2230,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
 
             // Pinned Bottom Command Center Dock. It reports its own size
             // changes, so it is re-measured only when it actually resizes.
-            if (!keyboardUp)
-              Positioned(
+            // With the keyboard up it folds to a small rest pill (or nothing).
+            Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
@@ -2139,11 +2243,16 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                   child: SizeChangedLayoutNotifier(
                     child: KeyedSubtree(
                       key: _dockKey,
-                      child: _BottomDockWidget(
-                    restBar: _isRestTimerActive ? _buildRestTimerBar() : null,
+                      child: _KeyboardAwareDock(
+                        restPhase: _restPhase,
+                        restPill: _buildRestPill,
+                        dock: _BottomDockWidget(
+                    restPhase: _restPhase,
+                    restBar: _buildRestTimerBar,
                     exercises: _sessionExercises,
                     originalSplitExerciseCount: widget.splitDay.exercises.length,
                     sets: _sets,
+                    logEpochs: _logEpochs,
                     skippedExercises: _skippedExercises,
                     substitutedExercises: _substitutedExercises,
                     temporaryAdditions: _temporaryAdditions,
@@ -2153,9 +2262,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                     onNext: () => _navigateToExercise(_selectedIndex + 1),
                     onLogSet: _logSet,
                     onAddExercise: _addExerciseToSession,
-                    onRemoveExercise: () => _removeExerciseFromSession(_selectedIndex),
                     onSelectExercise: (index) => _navigateToExercise(index),
                   ),
+                      ),
                     ),
                   ),
                 ),
@@ -2184,6 +2293,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -2196,23 +2306,30 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return ex.targetSets - done == 1 ? 'Last set, make it count' : 'Rest up';
   }
 
-  /// Rest countdown, shown at the top of the dock while resting. Only the
-  /// readout and the ring listen to the per-second tick; the ring sweeps
-  /// continuously between ticks on its own ticker (see [_RestRing]).
-  Widget _buildRestTimerBar() {
+  /// Rest countdown, shown at the top of the dock while resting and for a
+  /// moment after ("Go: set 3, 62.5 kg × 8"). Only the readout and the ring
+  /// listen to the per-second tick; the ring sweeps continuously between
+  /// ticks on its own ticker (see [_RestRing]).
+  ///
+  /// The tree is the same in both phases, so the label morphs letter by
+  /// letter from "Rest up" to the Go line. In the last three seconds the
+  /// digits and the ring turn the accent, in step with the 3-2-1 ticks.
+  Widget _buildRestTimerBar(_RestPhase phase) {
+    final go = phase == _RestPhase.go;
     final readout = ValueListenableBuilder<int>(
       valueListenable: _restSecondsRemaining,
       builder: (context, remaining, _) {
         final mins = remaining ~/ 60;
         final secs = remaining % 60;
         final timeStr = '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+        final urgent = !go && remaining > 0 && remaining <= 3;
         // Tabular digits in fixed cells: each second ticks over in place,
         // so the row never shifts.
         return KTickingText(
           timeStr,
           countdown: true,
           semanticsLabel: 'Rest time remaining $mins minutes $secs seconds',
-          style: _WsText.timer.copyWith(color: KColor.textPrimary),
+          style: _WsText.timer.copyWith(color: urgent ? KColor.ember : KColor.textPrimary),
         );
       },
     );
@@ -2220,9 +2337,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     final ring = ValueListenableBuilder<int>(
       valueListenable: _restSecondsRemaining,
       builder: (context, remaining, _) => _RestRing(
-        endsAt: _restEndsAt,
+        endsAt: go ? null : _restEndsAt,
         totalSeconds: _restTotalSeconds,
-        remainingSeconds: remaining,
+        remainingSeconds: go ? 0 : remaining,
+        urgent: !go && remaining > 0 && remaining <= 3,
       ),
     );
 
@@ -2230,44 +2348,37 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                _restLabel(),
-                maxLines: 1,
-                overflow: TextOverflow.fade,
-                softWrap: false,
-                style: _WsText.meta.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
+        _MorphLabel(
+          go ? _restGoLine : _restLabel(),
+          textAlign: TextAlign.start,
+          style: _WsText.meta.copyWith(
+            fontWeight: FontWeight.w600,
+            color: go ? KColor.textPrimary : KColor.textSecondary,
+          ),
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: readout,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(Icons.edit_rounded, size: 14, color: KColor.textMuted),
+            readout,
+            if (!go) ...[
+              const SizedBox(width: 6),
+              Icon(Icons.edit_rounded, size: 14, color: KColor.textMuted),
+            ],
           ],
         ),
       ],
     );
-    // Tap the countdown to set this exercise's rest (remembered per exercise).
+    // Tap the countdown to set this exercise's rest (remembered per
+    // exercise); once it is over, a tap clears the Go line.
     final label = Semantics(
+      container: true,
       button: true,
-      hint: 'Change rest length',
+      liveRegion: go,
+      hint: go ? 'Dismiss' : 'Change rest length',
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
-          onTap: _editRestDuration,
+          onTap: go ? _dismissGo : _editRestDuration,
           borderRadius: KRadius.sm,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
@@ -2302,23 +2413,79 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
     return LayoutBuilder(
       builder: (context, c) {
         final scale = MediaQuery.textScalerOf(context).scale(1);
-        // Narrow or large text: stack the controls under the countdown.
+        // Narrow or large text: stack the controls under the countdown. Once
+        // the rest is over there is nothing to adjust, so the controls go.
         if (c.maxWidth < 300 * scale) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               label,
-              const SizedBox(height: 6),
-              Align(alignment: AlignmentDirectional.centerEnd, child: buttons),
+              if (!go) ...[
+                const SizedBox(height: 6),
+                Align(alignment: AlignmentDirectional.centerEnd, child: buttons),
+              ],
             ],
           );
         }
         return Row(
           children: [
             Expanded(child: label),
-            const SizedBox(width: 8),
-            buttons,
+            if (!go) ...[
+              const SizedBox(width: 8),
+              buttons,
+            ],
           ],
+        );
+      },
+    );
+  }
+
+  /// The rest while the keyboard is up (the dock folds away for typing): a
+  /// small pill with the ring and the time, so the countdown never vanishes.
+  Widget _buildRestPill() {
+    return ValueListenableBuilder<int>(
+      valueListenable: _restSecondsRemaining,
+      builder: (context, remaining, _) {
+        final go = _restPhase.value == _RestPhase.go;
+        final urgent = !go && remaining > 0 && remaining <= 3;
+        final mins = remaining ~/ 60;
+        final secs = remaining % 60;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Center(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 6, 14, 6),
+              decoration: BoxDecoration(
+                color: KColor.isDark ? KColor.surface : KColor.card,
+                borderRadius: KRadius.pill,
+                border: Border.all(color: _hairline()),
+                boxShadow: KShadow.float,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _RestRing(
+                    endsAt: go ? null : _restEndsAt,
+                    totalSeconds: _restTotalSeconds,
+                    remainingSeconds: go ? 0 : remaining,
+                    urgent: urgent,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  KTickingText(
+                    go ? 'Go' : '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}',
+                    countdown: true,
+                    semanticsLabel: go ? 'Rest over' : 'Rest time remaining $mins minutes $secs seconds',
+                    style: _WsText.num.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: urgent ? KColor.ember : KColor.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
@@ -2488,7 +2655,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
                           showSessionScoreSheet(context, _scoreNotifier.value);
                         },
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 32),
+                          constraints: const BoxConstraints(minHeight: 48),
                           child: Center(
                             widthFactor: 1,
                             child: _RollingMeta(
@@ -2526,12 +2693,19 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
               height: 6,
               // Ink throughout; done is marked by the check glyph and 100% above,
               // so colour is never the only signal.
-              child: LinearProgressIndicator(
-                key: const Key('workout_progress_bar'),
-                value: progress,
-                minHeight: 6,
-                backgroundColor: KColor.fg.withValues(alpha: KColor.isDark ? 0.08 : 0.07),
-                valueColor: AlwaysStoppedAnimation<Color>(KColor.ink),
+              // Glides to each new value (standard, ease-out) instead of
+              // jumping; under reduced motion it simply lands there.
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: progress),
+                duration: KMotion.of(context, KMotion.standard),
+                curve: KMotion.easeOut,
+                builder: (context, value, _) => LinearProgressIndicator(
+                  key: const Key('workout_progress_bar'),
+                  value: value,
+                  minHeight: 6,
+                  backgroundColor: KColor.fg.withValues(alpha: KColor.isDark ? 0.08 : 0.07),
+                  valueColor: AlwaysStoppedAnimation<Color>(KColor.ink),
+                ),
               ),
             ),
           ),
@@ -2547,7 +2721,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         if (texts.isEmpty) return const SizedBox.shrink();
         // Confirmation rises just above the dock, never over the readout.
         return Padding(
-          padding: EdgeInsets.only(bottom: _dockHeight + 12),
+          padding: EdgeInsets.only(bottom: _dockHeight.value + 12),
           child: Stack(
           children: [
             for (final data in texts)
@@ -2619,60 +2793,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
   }
 }
 
-// ─── Ambient Glow Background ──────────────────────────────────────────────
-
-/// The session ground. Graphite is flat: it paints the base colour only, no
-/// light field, no glow. Repaints only when the progress stage changes.
-class _AmbientBackgroundGlow extends StatelessWidget {
-  final double progress;
-  final bool isDark;
-  const _AmbientBackgroundGlow({required this.progress, required this.isDark});
-
-  @override
-  Widget build(BuildContext context) {
-    // 0..4 stages; repaint only when the stage changes.
-    final stage = (progress.clamp(0.0, 1.0) * 4).floor();
-    return CustomPaint(
-      painter: _AmbientGlowPainter(
-        stage: stage,
-        isDark: isDark,
-        base: KColor.bg,
-        keyLight: KColor.bg,
-        bounce: KColor.bg,
-      ),
-      isComplex: false,
-      willChange: false,
-    );
-  }
-}
-
-class _AmbientGlowPainter extends CustomPainter {
-  _AmbientGlowPainter({
-    required this.stage,
-    required this.isDark,
-    required this.base,
-    required this.keyLight,
-    required this.bounce,
-  });
-
-  final int stage;
-  final bool isDark;
-  final Color base, keyLight, bounce;
-
-  final Paint _base = Paint();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // Graphite: a flat ground, no light field.
-    _base.color = base;
-    canvas.drawRect(Offset.zero & size, _base);
-  }
-
-  @override
-  bool shouldRepaint(covariant _AmbientGlowPainter old) =>
-      old.stage != stage || old.isDark != isDark || old.base != base || old.keyLight != keyLight || old.bounce != bounce;
-}
-
 // ─── Single Page Exercise View ──────────────────────────────────────────────
 
 class _ExerciseWorkoutPage extends StatefulWidget {
@@ -2693,9 +2813,9 @@ class _ExerciseWorkoutPage extends StatefulWidget {
   final Function(double) onScrollOffsetChange;
   final Function(double, int, double?, SetType) onInputChange;
   final Function(int) onRemoveSet;
-  final VoidCallback onDuplicateSets;
   final VoidCallback onOpenHistory;
-  final double dockHeight;
+  /// The dock's measured height; only the scroll padding listens to it.
+  final ValueListenable<double> dockHeight;
   final double? initialExternalLoad;
   final int? initialDurationSeconds;
   final double? initialDistanceMeters;
@@ -2728,6 +2848,9 @@ class _ExerciseWorkoutPage extends StatefulWidget {
   final VoidCallback onRemovePermanently;
   final VoidCallback onApplyReorder;
 
+  /// Takes this exercise out of today's session (with Undo).
+  final VoidCallback onRemoveFromSession;
+
   // Warm-up ramp, rest length and last-session ghost values.
   final List<WarmUpStep>? warmUpPlan;
   final VoidCallback onAddWarmUps;
@@ -2739,6 +2862,10 @@ class _ExerciseWorkoutPage extends StatefulWidget {
 
   /// Swap this exercise for Kyno's suggestion, for today's session.
   final ValueChanged<Exercise>? onSwapSuggested;
+
+  /// Rises each time the Log button logs a set on this exercise (an Undo or
+  /// "Log all" leaves it alone), so only a real log pulses the console.
+  final int logEpoch;
 
   const _ExerciseWorkoutPage({
     super.key,
@@ -2759,7 +2886,6 @@ class _ExerciseWorkoutPage extends StatefulWidget {
     required this.onScrollOffsetChange,
     required this.onInputChange,
     required this.onRemoveSet,
-    required this.onDuplicateSets,
     required this.onOpenHistory,
     required this.dockHeight,
     this.initialExternalLoad,
@@ -2789,6 +2915,7 @@ class _ExerciseWorkoutPage extends StatefulWidget {
     required this.onReplacePermanently,
     required this.onRemovePermanently,
     required this.onApplyReorder,
+    required this.onRemoveFromSession,
     this.warmUpPlan,
     required this.onAddWarmUps,
     required this.onLogAllWarmUps,
@@ -2797,6 +2924,7 @@ class _ExerciseWorkoutPage extends StatefulWidget {
     required this.onEditRest,
     required this.onCopyPrevious,
     this.onSwapSuggested,
+    this.logEpoch = 0,
   });
 
   @override
@@ -2819,22 +2947,46 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
   }
   late int _selectedReps;
 
+  /// Hold and cardio console values, kept here like weight and reps so a
+  /// stepper tap moves the number at once (only the console rebuilds).
+  int? _durationSeconds;
+  double? _distanceMeters;
+
+  /// The list offset last handed to the session.
+  double _reportedOffset = 0;
+
+  /// This page's own list came to rest (not a wheel or chip row inside it):
+  /// remember where, once per scroll.
+  bool _onScrollEnd(ScrollEndNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical || !_scrollController.hasClients) return false;
+    final offset = _scrollController.offset;
+    if (offset != _reportedOffset) {
+      _reportedOffset = offset;
+      widget.onScrollOffsetChange(offset);
+    }
+    return false;
+  }
+
+  /// A finger is driving a wheel: the readout follows it at once (no roll
+  /// trailing behind the wheel). Stepper taps and loads from the ghost
+  /// chips roll instead.
+  bool _wheelDriven = false;
+
   /// Bumped on every weight/reps dial change. Only the dial readout, the plate
   /// stack and the input view listen, so spinning a wheel (one callback per
   /// detent) no longer rebuilds the hero, journal and cues of this page.
   final ValueNotifier<int> _dialTick = ValueNotifier<int>(0);
   double? _selectedRpe;
   late SetType _selectedSetType;
-  /// Bumped each time a set lands; keys the console's one-shot jade pulse.
+  /// Bumped each time the Log button logs a set here (never for an Undo or
+  /// "Log all"); keys the console's one-shot pulse.
   int _pulseEpoch = 0;
 
-  /// The session appends to the same list instance, so `oldWidget.sets` is
-  /// this list too: remember the counts to notice a set landing.
-  int _seenSetCount = 0;
-  int _seenGroupCount = 0;
-
-  /// Journal row that just appeared (rises in once), keyed by [_pulseEpoch].
-  int? _enteringGroup;
+  /// The rows the journal shows, in order. Each new list of sets is diffed
+  /// against them by set identity, so a logged, restored or removed row
+  /// animates at its own index (never just "the last row").
+  final GlobalKey<AnimatedListState> _journalKey = GlobalKey<AnimatedListState>();
+  List<LogicalSetGroup> _rows = const [];
   bool _showCues = false;
   late KynoProgressionAdvice _progressionAdvice;
 
@@ -2854,15 +3006,14 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     _selectedReps = widget.initialReps;
     _selectedRpe = widget.initialRpe;
     _selectedSetType = widget.initialSetType;
-    _seenSetCount = widget.sets.length;
-    _seenGroupCount = groupLegacyFlatSets(widget.sets).length;
+    _durationSeconds = widget.initialDurationSeconds;
+    _distanceMeters = widget.initialDistanceMeters;
+    _rows = groupLegacyFlatSets(widget.sets);
 
+    // The offset is reported when a scroll comes to rest (see _onScrollEnd),
+    // not on every scroll frame, which re-armed the save timer each frame.
     _scrollController = ScrollController(initialScrollOffset: widget.initialScrollOffset);
-    _scrollController.addListener(() {
-      if (_scrollController.hasClients) {
-        widget.onScrollOffsetChange(_scrollController.offset);
-      }
-    });
+    _reportedOffset = widget.initialScrollOffset;
 
     _notesController = TextEditingController(text: widget.initialNotes);
     _notesController.addListener(() {
@@ -2885,6 +3036,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       _selectedReps = widget.initialReps;
       _selectedRpe = widget.initialRpe;
       _selectedSetType = widget.initialSetType;
+      _durationSeconds = widget.initialDurationSeconds;
+      _distanceMeters = widget.initialDistanceMeters;
 
       _notesController.text = widget.initialNotes;
       _sessionNotesController.text = widget.sessionNotes;
@@ -2900,6 +3053,12 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       if (oldWidget.initialExternalLoad != widget.initialExternalLoad) {
         _externalLoad = widget.initialExternalLoad;
       }
+      if (oldWidget.initialDurationSeconds != widget.initialDurationSeconds) {
+        _durationSeconds = widget.initialDurationSeconds;
+      }
+      if (oldWidget.initialDistanceMeters != widget.initialDistanceMeters) {
+        _distanceMeters = widget.initialDistanceMeters;
+      }
       if (_selectedReps != widget.initialReps) {
         _selectedReps = widget.initialReps;
       }
@@ -2909,26 +3068,75 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       if (_selectedSetType != widget.initialSetType) {
         _selectedSetType = widget.initialSetType;
       }
-      if (_scrollController.hasClients && _scrollController.offset != widget.initialScrollOffset) {
+      // Only an offset that came from outside (a restore) moves the list; a
+      // rebuild mid-scroll must not pull it back to the last resting point.
+      if (_scrollController.hasClients &&
+          widget.initialScrollOffset != oldWidget.initialScrollOffset &&
+          widget.initialScrollOffset != _reportedOffset) {
         _scrollController.jumpTo(widget.initialScrollOffset);
+        _reportedOffset = widget.initialScrollOffset;
       }
     }
 
-    final setCount = widget.sets.length;
     if (oldWidget.exercise.id != widget.exercise.id) {
-      _enteringGroup = null;
-    } else if (setCount > _seenSetCount) {
-      // didUpdateWidget is always followed by build, so no setState is needed.
-      // The new epoch re-keys a one-shot tween (no timers).
-      _pulseEpoch++;
-      final groups = groupLegacyFlatSets(widget.sets).length;
-      // A new working / warm-up row rises in; a drop set joins its parent.
-      _enteringGroup = groups > _seenGroupCount ? groups - 1 : null;
+      // Another exercise in this slot: a fresh journal, no entrance.
+      _rows = groupLegacyFlatSets(widget.sets);
+      return;
     }
-    if (setCount != _seenSetCount) {
-      _seenSetCount = setCount;
-      _seenGroupCount = groupLegacyFlatSets(widget.sets).length;
+    // Only the Log button pulses the console; an Undo or "Log all" just
+    // brings its rows in. didUpdateWidget is always followed by build, and
+    // the new epoch re-keys a one-shot tween (no timers).
+    if (widget.logEpoch > oldWidget.logEpoch) _pulseEpoch++;
+    _syncRows();
+  }
+
+  /// Diffs the journal against the session's sets by identity and animates
+  /// only what changed: removals leave first (from the end, so indices hold),
+  /// then new rows enter at their own index.
+  void _syncRows() {
+    final next = groupLegacyFlatSets(widget.sets);
+    final list = _journalKey.currentState;
+    final keep = Set<SetEntry>.identity()..addAll(next.map((g) => g.mainSet));
+    final rows = List<LogicalSetGroup>.of(_rows);
+    for (var i = rows.length - 1; i >= 0; i--) {
+      if (keep.contains(rows[i].mainSet)) continue;
+      final gone = rows.removeAt(i);
+      list?.removeItem(
+        i,
+        (context, animation) => _rowOut(animation, _buildJournalRow(gone, i, removing: true)),
+        duration: KMotion.of(context, KMotion.quick),
+      );
     }
+    final had = Set<SetEntry>.identity()..addAll(rows.map((g) => g.mainSet));
+    for (var j = 0; j < next.length; j++) {
+      if (!had.contains(next[j].mainSet)) {
+        list?.insertItem(j, duration: KMotion.of(context, KMotion.standard));
+      }
+    }
+    _rows = next;
+  }
+
+  /// A row entering: size, fade and an 8 px rise, ease-out.
+  Widget _rowIn(Animation<double> animation, Widget child) {
+    final a = animation.drive(CurveTween(curve: KMotion.easeOut));
+    return SizeTransition(
+      sizeFactor: a,
+      axisAlignment: -1,
+      child: FadeTransition(opacity: a, child: _RiseBy(animation: a, distance: 8, child: child)),
+    );
+  }
+
+  /// A row leaving: size and fade, accelerating away. The list runs the
+  /// removal backwards (1 to 0), so the exit curve is applied flipped.
+  Widget _rowOut(Animation<double> animation, Widget child) {
+    final a = animation.drive(CurveTween(curve: KMotion.accelerate.flipped));
+    return IgnorePointer(
+      child: SizeTransition(
+        sizeFactor: a,
+        axisAlignment: -1,
+        child: FadeTransition(opacity: a, child: child),
+      ),
+    );
   }
 
   @override
@@ -2958,6 +3166,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         onAddWarmUps: widget.onAddWarmUps,
         restSeconds: widget.restSeconds,
         onEditRest: widget.onEditRest,
+        loggedSets: widget.sets.length,
+        onRemove: widget.onRemoveFromSession,
       ),
     );
   }
@@ -2990,7 +3200,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           Text(
             isSub
                 ? 'Another exercise took its place today.'
-                : 'Reason: ${widget.skipReason ?? "none given"}',
+                : 'Reason: ${widget.skipReason == null ? 'none given' : skipReasonLabel(widget.skipReason!)}',
             textAlign: TextAlign.center,
             style: _WsText.body.copyWith(color: KColor.textMuted),
           ),
@@ -3015,119 +3225,110 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.isSkipped) {
-      if (widget.isWideLayout) {
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              flex: 5,
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTitleRow(),
-                    const SizedBox(height: 12),
-                    _buildStatsStrip(),
-                    const SizedBox(height: 14),
-                    _buildInsightsSection(),
-                  ],
+    // Every section is built once here. When only the dock's height changes
+    // (a rest bar growing in, the keyboard folding the dock) the builder
+    // re-pads the scroll view and reuses these same widgets, so nothing
+    // inside them rebuilds.
+    final skipped = widget.isSkipped;
+    final wide = widget.isWideLayout;
+    final title = _buildTitleRow();
+    final insights = _buildInsightsSection();
+    final stats = (wide || !skipped) ? _buildStatsStrip() : null;
+    final banner = skipped ? _buildSkippedBanner() : null;
+    final consolePanel = skipped ? null : _buildDialConsolePanel();
+    final journal = skipped ? null : _buildLoggedSetsAndSessionNotesJournal();
+    return NotificationListener<ScrollEndNotification>(
+      onNotification: _onScrollEnd,
+      child: ValueListenableBuilder<double>(
+      valueListenable: widget.dockHeight,
+      builder: (context, dock, _) {
+        final bottom = dock + 16.0;
+        if (wide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 5,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      title,
+                      const SizedBox(height: 12),
+                      stats!,
+                      const SizedBox(height: 14),
+                      insights,
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              flex: 5,
-              child: SingleChildScrollView(
-                controller: _scrollController,
-                padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-                child: _buildSkippedBanner(),
+              Expanded(
+                flex: 5,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
+                  child: skipped
+                      ? banner
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            consolePanel!,
+                            const SizedBox(height: 12),
+                            journal!,
+                          ],
+                        ),
+                ),
               ),
-            ),
-          ],
-        );
-      } else {
+            ],
+          );
+        }
+        if (skipped) {
+          return ListView(
+            controller: _scrollController,
+            padding: EdgeInsets.fromLTRB(16, 12, 16, bottom),
+            children: [
+              title,
+              const SizedBox(height: 14),
+              banner!,
+              const SizedBox(height: 14),
+              insights,
+            ],
+          );
+        }
+        // Phone: the set you're about to lift comes first, right under the
+        // name. History and Kyno's context follow; nothing important hides
+        // under the dock because the list pads by the dock's measured height.
         return ListView(
           controller: _scrollController,
-          padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
+          padding: EdgeInsets.fromLTRB(16, 8, 16, bottom),
           children: [
-            _buildTitleRow(),
-            const SizedBox(height: 14),
-            _buildSkippedBanner(),
-            const SizedBox(height: 14),
-            _buildInsightsSection(),
+            title,
+            const SizedBox(height: 12),
+            consolePanel!,
+            const SizedBox(height: 16),
+            stats!,
+            const SizedBox(height: 16),
+            journal!,
+            const SizedBox(height: 16),
+            insights,
           ],
         );
-      }
-    }
-
-    final consolePanel = _buildDialConsolePanel();
-    final journal = _buildLoggedSetsAndSessionNotesJournal();
-
-    if (widget.isWideLayout) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 5,
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildTitleRow(),
-                  const SizedBox(height: 12),
-                  _buildStatsStrip(),
-                  const SizedBox(height: 14),
-                  _buildInsightsSection(),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 5,
-            child: SingleChildScrollView(
-              controller: _scrollController,
-              padding: EdgeInsets.fromLTRB(16, 12, 16, widget.dockHeight + 16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  consolePanel,
-                  const SizedBox(height: 12),
-                  journal,
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    // Phone: the set you're about to lift comes first, right under the name.
-    // History and Kyno's context follow; nothing important hides under the
-    // dock because the list pads by the dock's measured height.
-    return ListView(
-      controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(16, 8, 16, widget.dockHeight + 16.0),
-      children: [
-        _buildTitleRow(),
-        const SizedBox(height: 12),
-        consolePanel,
-        const SizedBox(height: 16),
-        _buildStatsStrip(),
-        const SizedBox(height: 16),
-        journal,
-        const SizedBox(height: 16),
-        _buildInsightsSection(),
-      ],
+      },
+    ),
     );
   }
 
+  /// Best set before today, looked up once per journal build for every row.
+  SetEntry? _previousBest;
+
   Widget _buildLoggedSetsAndSessionNotesJournal() {
-    final groups = groupLegacyFlatSets(widget.sets);
+    final groups = _rows;
     final workingSetsCount = groups.where((g) => g.isWorkingSet).length;
     final totalVol = groups.fold(0.0, (s, g) => s + g.totalVolume);
     final dropVol = groups.where((g) => g.isWorkingSet).fold(0.0, (s, g) => s + g.subSetsVolume);
+    // Same answer for every row: look it up once, not per set.
+    _previousBest = WorkoutService.instance.bestSetBefore(widget.exercise.id, DateTime.now());
 
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
@@ -3171,228 +3372,18 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   style: _WsText.body.copyWith(color: KColor.textMuted),
                 ),
               ),
-            )
-          else ...[
-            Builder(builder: (context) {
-            // Same answer for every row: look it up once, not per set.
-            final previousBest = WorkoutService.instance.bestSetBefore(widget.exercise.id, DateTime.now());
-            return ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: groups.length,
-              separatorBuilder: (context, index) => Divider(color: _hairline(), height: 1),
-              itemBuilder: (context, groupIdx) {
-                final group = groups[groupIdx];
-                final mainSet = group.mainSet;
-                final isPr = WorkoutService.beatsPreviousBest(mainSet, previousBest);
-                final mainFlatIdx = widget.sets.indexOf(mainSet);
-
-                final isWarmUp = mainSet.setType == SetType.warmUp;
-                // Same set last session (matched by type and order), as a hint.
-                final prevForRow = PreviousSetLookup.forLoggedSet(
-                  previousSets: widget.lastEntry?.sets ?? const [],
-                  todaySets: widget.sets,
-                  indexInToday: mainFlatIdx,
-                );
-                final trend = SetProgressionTrend.evaluate(
-                  current: mainSet,
-                  previous: prevForRow,
-                );
-                // Completed working sets in ink; PRs wear the accent (with the PR
-                // label); warm-ups stay quiet.
-                final badgeColor = isPr ? KColor.ember : (isWarmUp ? KColor.textSecondary : KColor.ink);
-
-                final row = Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          // Set number badge with an ink (or accent PR) ring
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: badgeColor.withValues(alpha: KColor.isDark ? 0.14 : 0.10),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: badgeColor.withValues(alpha: 0.55), width: 1),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              '${groupIdx + 1}',
-                              style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w700, color: badgeColor),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          // Weight x Reps
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
-                                        style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
-                                        // Wraps at large text: the reps must never be cut off.
-                                      ),
-                                    ),
-                                    if (trend != null) ...[
-                                      const SizedBox(width: 8),
-                                      SetProgressionBadge(trend: trend),
-                                    ],
-                                  ],
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  [
-                                    if (mainSet.setType == SetType.warmUp) 'Warm-up set',
-                                    if (mainSet.setType == SetType.dropSet) 'Drop set',
-                                    if (widget.enableRpeTracking && mainSet.rpe != null) 'RPE ${amount(mainSet.rpe!)}',
-                                    '${whole(mainSet.volume)} kg volume',
-                                    if (prevForRow != null) 'last ${PreviousSetLookup.format(prevForRow)}',
-                                  ].join(', '),
-                                  style: _WsText.bodySmall.copyWith(
-                                    fontSize: 13,
-                                    color: mainSet.setType == SetType.normal ? KColor.textSecondary : _setTypeColor(mainSet.setType),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (isPr) ...[
-                            Semantics(
-                              label: 'Personal record',
-                              excludeSemantics: true,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  KIcon(KIcons.record, size: KIcons.sm, color: KColor.ember),
-                                  const SizedBox(width: 3),
-                                  Text('PR', style: _WsText.chip.copyWith(color: KColor.ember, fontWeight: FontWeight.w700)),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Semantics(
-                            button: true,
-                            label: 'Remove set ${groupIdx + 1}',
-                            excludeSemantics: true,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () {
-                                if (mainFlatIdx != -1) {
-                                  widget.onRemoveSet(mainFlatIdx);
-                                }
-                              },
-                              child: SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: Center(
-                                  child: Icon(Icons.remove_circle_rounded, color: KColor.textMuted, size: 22),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      // Child Drop Sets Nested Under Parent Set
-                      if (group.subSets.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        for (int d = 0; d < group.subSets.length; d++) ...[
-                          Builder(
-                            builder: (context) {
-                              final drop = group.subSets[d];
-                              final dropFlatIdx = widget.sets.indexOf(drop);
-                              final prevDrop = PreviousSetLookup.forLoggedSet(
-                                previousSets: widget.lastEntry?.sets ?? const [],
-                                todaySets: widget.sets,
-                                indexInToday: dropFlatIdx,
-                              );
-                              final dropTrend = SetProgressionTrend.evaluate(
-                                current: drop,
-                                previous: prevDrop,
-                              );
-                              return Padding(
-                                padding: const EdgeInsets.only(left: 20, top: 4, bottom: 4),
-                                child: Container(
-                                  padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
-                                  decoration: BoxDecoration(
-                                    color: KColor.fg.withValues(alpha: KColor.isDark ? 0.04 : 0.03),
-                                    borderRadius: KRadius.sm,
-                                    border: Border(left: BorderSide(color: KColor.fat, width: 2)),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Text(
-                                        '↳',
-                                        style: KText.bodyMedium.copyWith(color: KColor.textSecondary, fontSize: 14, fontWeight: FontWeight.w700),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        group.subSets.length > 1 ? 'Drop set ${d + 1}' : 'Drop set',
-                                        style: _WsText.chip.copyWith(color: KColor.textSecondary),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
-                                                style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
-                                              ),
-                                            ),
-                                            if (dropTrend != null) ...[
-                                              const SizedBox(width: 6),
-                                              SetProgressionBadge(trend: dropTrend),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                      Semantics(
-                                        button: true,
-                                        label: 'Remove drop set',
-                                        excludeSemantics: true,
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () {
-                                            if (dropFlatIdx != -1) {
-                                              widget.onRemoveSet(dropFlatIdx);
-                                            }
-                                          },
-                                          child: SizedBox(
-                                            width: 48,
-                                            height: 48,
-                                            child: Center(
-                                              child: Icon(Icons.close_rounded, color: KColor.textMuted, size: 18),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                );
-                return groupIdx == _enteringGroup
-                    ? _RiseIn(key: ValueKey('set-rise-$_pulseEpoch'), child: row)
-                    : row;
-              },
-            );
-            }),
-            const SizedBox(height: 12),
-          ],
+            ),
+          // Always mounted, even empty, so the last row can animate out.
+          AnimatedList(
+            key: _journalKey,
+            shrinkWrap: true,
+            padding: EdgeInsets.zero,
+            physics: const NeverScrollableScrollPhysics(),
+            initialItemCount: groups.length,
+            itemBuilder: (context, index, animation) =>
+                _rowIn(animation, _buildJournalRow(_rows[index], index)),
+          ),
+          if (groups.isNotEmpty) const SizedBox(height: 12),
 
           Divider(color: _hairline(), height: 1),
           const SizedBox(height: 12),
@@ -3426,6 +3417,207 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// One journal row: the set badge, what was lifted, the trend and the
+  /// remove button, with its drop sets nested under it.
+  Widget _buildJournalRow(LogicalSetGroup group, int groupIdx, {bool removing = false}) {
+    final mainSet = group.mainSet;
+    final isPr = WorkoutService.beatsPreviousBest(mainSet, _previousBest);
+    // A row on its way out no longer has a place in today's list.
+    final mainFlatIdx = removing ? -1 : widget.sets.indexOf(mainSet);
+
+    final isWarmUp = mainSet.setType == SetType.warmUp;
+    // Same set last session (matched by type and order), as a hint.
+    final prevForRow = PreviousSetLookup.forLoggedSet(
+      previousSets: widget.lastEntry?.sets ?? const [],
+      todaySets: widget.sets,
+      indexInToday: mainFlatIdx,
+    );
+    final trend = SetProgressionTrend.evaluate(
+      current: mainSet,
+      previous: prevForRow,
+    );
+    // Completed working sets in ink; PRs wear the accent (with the PR
+    // label); warm-ups stay quiet.
+    final badgeColor = isPr ? KColor.ember : (isWarmUp ? KColor.textSecondary : KColor.ink);
+
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              // Set number badge with an ink (or accent PR) ring
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: KColor.isDark ? 0.14 : 0.10),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: badgeColor.withValues(alpha: 0.55), width: 1),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '${groupIdx + 1}',
+                  style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w700, color: badgeColor),
+                ),
+              ),
+              const SizedBox(width: 12),
+              // Weight x Reps
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${mainSet.loadLabel}  ×  ${plural(mainSet.reps, 'rep')}',
+                            style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                            // Wraps at large text: the reps must never be cut off.
+                          ),
+                        ),
+                        if (trend != null) ...[
+                          const SizedBox(width: 8),
+                          SetProgressionBadge(trend: trend),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        if (mainSet.setType == SetType.warmUp) 'Warm-up set',
+                        if (mainSet.setType == SetType.dropSet) 'Drop set',
+                        if (widget.enableRpeTracking && mainSet.rpe != null) 'RPE ${amount(mainSet.rpe!)}',
+                        '${whole(mainSet.volume)} kg volume',
+                        if (prevForRow != null) 'last ${PreviousSetLookup.format(prevForRow)}',
+                      ].join(', '),
+                      style: _WsText.bodySmall.copyWith(
+                        fontSize: 13,
+                        color: mainSet.setType == SetType.normal ? KColor.textSecondary : _setTypeColor(mainSet.setType),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (isPr) ...[
+                Semantics(
+                  label: 'Personal record',
+                  excludeSemantics: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      KIcon(KIcons.record, size: KIcons.sm, color: KColor.ember),
+                      const SizedBox(width: 3),
+                      Text('PR', style: _WsText.chip.copyWith(color: KColor.ember, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
+              // Squashes on finger-down; Pressable speaks as a button and keeps
+              // the tap reachable for screen readers.
+              Pressable(
+                semanticLabel: 'Remove set ${groupIdx + 1}',
+                borderRadius: KRadius.pill,
+                onTap: mainFlatIdx == -1 ? null : () => widget.onRemoveSet(mainFlatIdx),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: Center(
+                    child: Icon(Icons.remove_circle_rounded, color: KColor.textMuted, size: 22),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Child Drop Sets Nested Under Parent Set
+          if (group.subSets.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (int d = 0; d < group.subSets.length; d++) ...[
+              Builder(
+                builder: (context) {
+                  final drop = group.subSets[d];
+                  final dropFlatIdx = removing ? -1 : widget.sets.indexOf(drop);
+                  final prevDrop = PreviousSetLookup.forLoggedSet(
+                    previousSets: widget.lastEntry?.sets ?? const [],
+                    todaySets: widget.sets,
+                    indexInToday: dropFlatIdx,
+                  );
+                  final dropTrend = SetProgressionTrend.evaluate(
+                    current: drop,
+                    previous: prevDrop,
+                  );
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 20, top: 4, bottom: 4),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 0, 0),
+                      decoration: BoxDecoration(
+                        color: KColor.fg.withValues(alpha: KColor.isDark ? 0.04 : 0.03),
+                        borderRadius: KRadius.sm,
+                        border: Border(left: BorderSide(color: KColor.fat, width: 2)),
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            '↳',
+                            style: KText.bodyMedium.copyWith(color: KColor.textSecondary, fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            group.subSets.length > 1 ? 'Drop set ${d + 1}' : 'Drop set',
+                            style: _WsText.chip.copyWith(color: KColor.textSecondary),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    '${drop.loadLabel}  ×  ${plural(drop.reps, 'rep')}  (${drop.volume.toStringAsFixed(0)} kg)',
+                                    style: _WsText.num.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                if (dropTrend != null) ...[
+                                  const SizedBox(width: 6),
+                                  SetProgressionBadge(trend: dropTrend),
+                                ],
+                              ],
+                            ),
+                          ),
+                          Pressable(
+                            semanticLabel: 'Remove drop set',
+                            borderRadius: KRadius.pill,
+                            onTap: dropFlatIdx == -1 ? null : () => widget.onRemoveSet(dropFlatIdx),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Center(
+                                child: Icon(Icons.close_rounded, color: KColor.textMuted, size: 18),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+    // Rows after the first carry their own hairline, so a row that enters
+    // or leaves takes its divider with it.
+    if (groupIdx == 0) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [Divider(color: _hairline(), height: 1), row],
     );
   }
 
@@ -3642,7 +3834,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.isRecurringAddition && widget.isTemporaryAddition) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.ink,
             title: 'You keep adding this',
             body: 'You\'ve added ${widget.exercise.name} to your last few ${widget.splitDayName} sessions. Make it part of the split?',
             actionLabel: 'Add to split',
@@ -3653,7 +3844,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.recurringSubstitutionReplacement != null) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.textSecondary,
             title: 'You keep swapping this',
             body: 'You keep doing ${widget.recurringSubstitutionReplacement!.name} instead of ${widget.exercise.name}. Swap it in your split?',
             actionLabel: 'Swap in split',
@@ -3664,7 +3854,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.isRecurringSkip) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.danger,
             destructive: true,
             title: 'You often skip this',
             body: '${widget.exercise.name} keeps getting skipped. Drop it from this split?',
@@ -3676,7 +3865,6 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         if (widget.reorderRecommendation != null && widget.exercise.id == widget.reorderRecommendation!.first.id) ...[
           const SizedBox(height: 8),
           _buildPromptCard(
-            tone: KColor.textSecondary,
             title: 'Your order has changed',
             body: 'You\'ve been training in a different order. Save it to your split?',
             actionLabel: 'Update order',
@@ -3687,11 +3875,10 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     );
   }
 
-  /// Kyno's contextual suggestion card: tinted surface, sparkle glyph, eyebrow
-  /// title, one sentence and a single tonal action. The tone is paired with a
-  /// distinct title, so colour is never the only signal.
+  /// Kyno's contextual suggestion card: Kyno's mark, a title, one sentence
+  /// and a single action. A destructive action says so in its own words and
+  /// outline, so colour is never the only signal.
   Widget _buildPromptCard({
-    required Color tone,
     bool destructive = false,
     required String title,
     required String body,
@@ -3711,7 +3898,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         children: [
           Row(
             children: [
-              Icon(Icons.auto_awesome_rounded, color: tone, size: 16),
+              const KynoMark(size: 16),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -3834,7 +4021,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   onTap: () => widget.onCopyPrevious(prev),
                   borderRadius: KRadius.pill,
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
+                    constraints: const BoxConstraints(minHeight: 48),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       borderRadius: KRadius.pill,
@@ -3882,7 +4069,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                   )),
                   borderRadius: KRadius.pill,
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
+                    constraints: const BoxConstraints(minHeight: 48),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       borderRadius: KRadius.pill,
@@ -3965,6 +4152,145 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
     );
   }
 
+  /// The set you are about to lift, as big as the console allows. Each
+  /// number sits in a fixed slot sized for its widest value ("888.5" kg,
+  /// "888" reps), so nothing reflows or shrinks as digits come and go. One
+  /// line when "888.5 kg × 888 reps" fits at this width and text size, two
+  /// lines (weight, then reps) when it doesn't. Only at the largest text
+  /// sizes on a narrow phone do the hero digits cap their own growth so a
+  /// line still fits; the units keep the user's size.
+  Widget _buildReadout() {
+    // A driven wheel (or reduced motion) shows plain digits that follow it
+    // frame for frame; stepper taps and ghost-chip loads roll (quick).
+    final roll = !_wheelDriven && !KMotion.reduced(context);
+    final heroBase = _WsText.numHero;
+    final unit = _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary);
+    final plus = _WsText.num.copyWith(fontSize: 22, fontWeight: FontWeight.w600, color: KColor.textSecondary);
+    final times = KText.h2.copyWith(color: KColor.textMuted, fontSize: 24);
+    const gap = 12.0;
+    final load = _externalLoad ?? 0;
+    return Semantics(
+      label: _isBodyweight
+          ? 'Next set: bodyweight${load > 0 ? ' plus ${amount(load)} kilograms' : ''} for ${plural(_selectedReps, 'rep')}'
+          : 'Next set: ${amount(_selectedWeight)} kilograms for ${plural(_selectedReps, 'rep')}',
+      excludeSemantics: true,
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final base = DefaultTextStyle.of(context).style;
+          final scaler = MediaQuery.textScalerOf(context);
+          double width(String text, TextStyle style) {
+            final tp = TextPainter(
+              text: TextSpan(
+                text: text,
+                style: base.merge(style.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+              ),
+              textDirection: TextDirection.ltr,
+              textScaler: scaler,
+              maxLines: 1,
+            )..layout();
+            final w = tp.width;
+            tp.dispose();
+            return w;
+          }
+
+          // Widest values: the hero part scales with the digits, the rest
+          // (units, "×", "BW +") stays at the user's text size.
+          final weightDigits = width('888.5', heroBase) + 2;
+          final repsDigits = width('888', heroBase) + 2;
+          final bw = _isBodyweight ? width('BW', heroBase) : 0.0;
+          final lead = _isBodyweight ? width(' + ', plus) : 0.0;
+          final kg = width(' kg', unit);
+          final repsUnit = width(' reps', unit);
+          final timesW = width('×', times) + gap * 2;
+          final line1Hero = bw + weightDigits, line1Rest = lead + kg;
+          final line2Hero = repsDigits, line2Rest = timesW - gap + repsUnit;
+          final oneLine = line1Hero + line1Rest + timesW + repsDigits + repsUnit <= c.maxWidth;
+          var k = 1.0;
+          if (!oneLine) {
+            for (final (hero, rest) in [(line1Hero, line1Rest), (line2Hero, line2Rest)]) {
+              if (hero + rest > c.maxWidth && hero > 0) k = min(k, (c.maxWidth - rest) / hero);
+            }
+            k = k.clamp(0.05, 1.0);
+          }
+          final hero = k < 1 ? heroBase.copyWith(fontSize: heroBase.fontSize! * k) : heroBase;
+
+          Widget slot(double w, String text) => SizedBox(
+                width: w * k,
+                child: roll
+                    ? KRollingNumber(text, style: hero, duration: KMotion.quick)
+                    : Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Text(
+                          text,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: hero.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                        ),
+                      ),
+              );
+          final weightGroup = Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              // Bodyweight lifts read "BW", plus the belt load when there is one.
+              if (_isBodyweight) ...[
+                Text('BW', style: hero),
+                if (load > 0) ...[
+                  Text(' + ', style: plus),
+                  slot(weightDigits, amount(load)),
+                  Text(' kg', style: unit),
+                ],
+              ] else ...[
+                slot(weightDigits, amount(_selectedWeight)),
+                Text(' kg', style: unit),
+              ],
+            ],
+          );
+          final repsGroup = Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              slot(repsDigits, '$_selectedReps'),
+              Text(' reps', style: unit),
+            ],
+          );
+          final timesMark = Padding(
+            padding: const EdgeInsets.symmetric(horizontal: gap),
+            child: Text('×', style: times),
+          );
+          if (oneLine) {
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [weightGroup, timesMark, repsGroup],
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              weightGroup,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: gap),
+                    child: Text('×', style: times),
+                  ),
+                  repsGroup,
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildDialConsolePanel() {
     // The console's border pulses jade once when a set lands (the
     // completed-set colour). The pulse is a keyed one-shot overlay, so the
@@ -3979,85 +4305,11 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
       ),
       child: Column(
         children: [
-          // Hero readout, plate stack and dials: the only parts of the page
-          // that depend on the dial values, rebuilt alone on each detent.
+          // Hero readout: the only part above the console that depends on
+          // the dial values, rebuilt alone on each detent.
           ValueListenableBuilder<int>(
             valueListenable: _dialTick,
-            builder: (context, _, _) => Column(
-              children: [
-          // Hero readout: the set you are about to lift, as big as the screen allows.
-          Semantics(
-            label: _isBodyweight
-                ? 'Next set: bodyweight${(_externalLoad ?? 0) > 0 ? ' plus ${amount(_externalLoad!)} kilograms' : ''} for ${plural(_selectedReps, 'rep')}'
-                : 'Next set: ${amount(_selectedWeight)} kilograms for ${plural(_selectedReps, 'rep')}',
-            excludeSemantics: true,
-            // One line always: a longer "BW + 5 kg" scales down rather than
-            // wrapping and shoving the steppers down mid-tap.
-            child: FittedBox(fit: BoxFit.scaleDown, child: Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 12,
-              runSpacing: 4,
-              children: [
-                // Digits roll as the dials and steppers move; tabular, so
-                // the readout never reflows mid-spin. On a very narrow
-                // screen at large text it scales down instead of overflowing.
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      // Bodyweight lifts read "BW", plus the belt load when there is one.
-                      if (_isBodyweight) ...[
-                        Text('BW', style: _WsText.numHero),
-                        if ((_externalLoad ?? 0) > 0) ...[
-                          Text(
-                            ' + ',
-                            style: _WsText.num.copyWith(fontSize: 22, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                          ),
-                          KRollingNumber(amount(_externalLoad!), style: _WsText.numHero, duration: KMotion.standard),
-                          Text(
-                            ' kg',
-                            style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                          ),
-                        ],
-                      ] else ...[
-                        KRollingNumber(amount(_selectedWeight), style: _WsText.numHero, duration: KMotion.standard),
-                        Text(
-                          ' kg',
-                          style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('×', style: KText.h2.copyWith(color: KColor.textMuted, fontSize: 24)),
-                ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      KRollingNumber('$_selectedReps', style: _WsText.numHero, duration: KMotion.standard),
-                      Text(
-                        ' reps',
-                        style: _WsText.num.copyWith(fontSize: 18, fontWeight: FontWeight.w600, color: KColor.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            )),
-          ),
-
-              ],
-            ),
+            builder: (context, _, _) => _buildReadout(),
           ),
 
           // Warm-up ramp queue, then last session's value for this set
@@ -4074,8 +4326,8 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
             selectedWeight: _selectedWeight,
             selectedReps: _selectedReps,
             externalLoadKg: _externalLoad,
-            durationSeconds: widget.initialDurationSeconds,
-            distanceMeters: widget.initialDistanceMeters,
+            durationSeconds: _durationSeconds,
+            distanceMeters: _distanceMeters,
             onWeightChanged: (w) {
               if (w == _selectedWeight) return;
               _selectedWeight = w;
@@ -4095,11 +4347,19 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
               widget.onExternalLoadChange?.call(load);
             },
             onDurationChanged: (dur) {
+              if (dur == _durationSeconds) return;
+              _durationSeconds = dur;
+              _dialTick.value++;
               widget.onDurationChange?.call(dur);
             },
             onDistanceChanged: (dist) {
+              if (dist == _distanceMeters) return;
+              _distanceMeters = dist;
+              _dialTick.value++;
               widget.onDistanceChange?.call(dist);
             },
+            // Read on the next detent's rebuild; nothing needs to redraw now.
+            onWheelActiveChanged: (active) => _wheelDriven = active,
           ),
           ),
 
@@ -4298,7 +4558,9 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
 
     return Stack(
       children: [
-        console,
+        // Its own layer: the pulse repaints over 720 ms without re-rastering
+        // the console (wheels, steppers, readout) underneath.
+        RepaintBoundary(child: console),
         // One-shot ink border pulse; re-keyed per logged set, settles to nothing.
         Positioned.fill(
           child: IgnorePointer(
@@ -4504,6 +4766,7 @@ class _BottomDockWidget extends StatelessWidget {
   final List<Exercise> exercises;
   final int originalSplitExerciseCount;
   final Map<String, List<SetEntry>> sets;
+  final Map<String, int> logEpochs;
   final Map<String, bool> skippedExercises;
   final Map<String, bool> substitutedExercises;
   final Map<String, bool>? temporaryAdditions;
@@ -4513,15 +4776,20 @@ class _BottomDockWidget extends StatelessWidget {
   final VoidCallback onNext;
   final VoidCallback onLogSet;
   final VoidCallback onAddExercise;
-  final VoidCallback onRemoveExercise;
   final ValueChanged<int> onSelectExercise;
-  final Widget? restBar;
+
+  /// The rest's phase and the bar for it. Only the rest slot listens, so a
+  /// rest starting or ending never rebuilds the rest of the dock.
+  final ValueListenable<_RestPhase> restPhase;
+  final Widget Function(_RestPhase phase) restBar;
 
   const _BottomDockWidget({
-    this.restBar,
+    required this.restPhase,
+    required this.restBar,
     required this.exercises,
     required this.originalSplitExerciseCount,
     required this.sets,
+    required this.logEpochs,
     required this.skippedExercises,
     required this.substitutedExercises,
     this.temporaryAdditions,
@@ -4531,7 +4799,6 @@ class _BottomDockWidget extends StatelessWidget {
     required this.onNext,
     required this.onLogSet,
     required this.onAddExercise,
-    required this.onRemoveExercise,
     required this.onSelectExercise,
   });
 
@@ -4603,11 +4870,41 @@ class _BottomDockWidget extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           // 0. Rest timer lives inside the dock, so it never floats over the
-          // page; the page pads by the dock's measured height.
-          if (restBar != null) ...[
-            restBar!,
-            Divider(color: _hairline(), height: 13),
-          ],
+          // page; the page pads by the dock's measured height. It grows in
+          // (size and fade, standard, ease-out) and folds away faster
+          // (quick, accelerating). Reduced motion: it simply appears.
+          ValueListenableBuilder<_RestPhase>(
+            valueListenable: restPhase,
+            builder: (context, phase, _) => AnimatedSwitcher(
+              duration: KMotion.of(context, KMotion.standard),
+              reverseDuration: KMotion.of(context, KMotion.quick),
+              switchInCurve: KMotion.easeOut,
+              // The outgoing bar runs backwards (1 to 0), so the accelerate
+              // curve is applied flipped to leave slow-then-fast.
+              switchOutCurve: KMotion.accelerate.flipped,
+              transitionBuilder: (child, animation) => SizeTransition(
+                sizeFactor: animation,
+                axisAlignment: -1,
+                child: FadeTransition(opacity: animation, child: child),
+              ),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [...previous, ?current],
+              ),
+              child: phase == _RestPhase.idle
+                  ? const SizedBox(key: ValueKey('no-rest'), width: double.infinity)
+                  : Column(
+                      // One key for counting down and for "Go", so the bar
+                      // (and its morphing label) carries over between them.
+                      key: const ValueKey('rest'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        restBar(phase),
+                        Divider(color: _hairline(), height: 13),
+                      ],
+                    ),
+            ),
+          ),
           // 2. Where you are: position on the left, previous / next on the
           // right. Names live in the capsules below, so nothing is truncated.
           SizedBox(
@@ -4665,7 +4962,7 @@ class _BottomDockWidget extends StatelessWidget {
           ),
           const SizedBox(height: 2),
 
-          // 3. Command Center Action Row: Add Exercise, Log Set, Delete Exercise
+          // 3. Command Center Action Row: Add Exercise, Log Set
           Row(
             children: [
               // Add Exercise Button (Thumb size)
@@ -4682,24 +4979,65 @@ class _BottomDockWidget extends StatelessWidget {
                 child: _LogSetButton(
                   exerciseId: activeEx.id,
                   loggedCount: loggedList.length,
+                  logEpoch: logEpochs[activeEx.id] ?? 0,
                   isSkipped: isSkipped,
                   targetMet: activeWsets >= activeEx.targetSets,
                   onPressed: canLog ? onLogSet : null,
                 ),
               ),
-              const SizedBox(width: 8),
-
-              // Delete/Remove Exercise Button
-              _DockIconButton(
-                icon: Icons.delete_outline_rounded,
-                color: KColor.danger,
-                tooltip: 'Remove exercise from session',
-                onPressed: onRemoveExercise,
-              ),
+              // Removing an exercise lives in its menu ("Remove from today",
+              // with Undo), never beside the button the thumb hits most.
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Reads the keyboard insets above the session's Scaffold and hands down
+/// only whether the keyboard is up. It rebuilds on every keyboard frame, but
+/// its child is the same widget each time, so only [_KeyboardUp]'s
+/// dependents (the dock slot) rebuild, and only when the answer flips.
+class _KeyboardWatch extends StatelessWidget {
+  const _KeyboardWatch({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      _KeyboardUp(up: MediaQuery.viewInsetsOf(context).bottom > 0, child: child);
+}
+
+class _KeyboardUp extends InheritedWidget {
+  const _KeyboardUp({required this.up, required super.child});
+
+  final bool up;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_KeyboardUp>()?.up ?? false;
+
+  @override
+  bool updateShouldNotify(_KeyboardUp old) => old.up != up;
+}
+
+/// The dock, or with the keyboard up, a small rest pill (only while a rest
+/// runs). The only part of the session that depends on the keyboard, so the
+/// keyboard sliding in rebuilds this slot, not the whole screen.
+class _KeyboardAwareDock extends StatelessWidget {
+  const _KeyboardAwareDock({required this.dock, required this.restPhase, required this.restPill});
+
+  final Widget dock;
+  final ValueListenable<_RestPhase> restPhase;
+  final Widget Function() restPill;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_KeyboardUp.of(context)) return dock;
+    return ValueListenableBuilder<_RestPhase>(
+      valueListenable: restPhase,
+      builder: (context, phase, _) =>
+          phase == _RestPhase.idle ? const SizedBox(width: double.infinity) : restPill(),
     );
   }
 }
@@ -4927,20 +5265,25 @@ class _RollingMeta extends StatelessWidget {
   }
 }
 
-/// Rest countdown ring. The ink arc is the time left; it sweeps continuously
-/// from the rest's end time on its own ticker, so it never jumps once a
-/// second. The ticker runs only while the app is in the foreground, the
-/// route is visible (TickerMode) and ambient motion is allowed; otherwise
-/// the ring steps with the per-second readout. Nothing above it rebuilds.
+/// Rest countdown ring. The ink arc is the time left (the accent in the last
+/// three seconds); it sweeps continuously from the rest's end time on its
+/// own ticker, so it never jumps once a second. The ticker runs only while
+/// the app is in the foreground, the session is the current route (not under
+/// a bottom sheet) and ambient motion is allowed; otherwise the ring steps
+/// with the per-second readout. Nothing above it rebuilds.
 class _RestRing extends StatefulWidget {
   final DateTime? endsAt;
   final int totalSeconds;
   final int remainingSeconds;
+  final bool urgent;
+  final double size;
 
   const _RestRing({
     required this.endsAt,
     required this.totalSeconds,
     required this.remainingSeconds,
+    this.urgent = false,
+    this.size = 30,
   });
 
   @override
@@ -4984,7 +5327,7 @@ class _RestRingState extends State<_RestRing> with SingleTickerProviderStateMixi
     if (total <= 0) return 0;
     final end = widget.endsAt;
     if (_live && end != null) {
-      final ms = end.difference(DateTime.now()).inMilliseconds;
+      final ms = end.difference(_clock()).inMilliseconds;
       return (ms / (total * 1000)).clamp(0.0, 1.0);
     }
     return (widget.remainingSeconds / total).clamp(0.0, 1.0);
@@ -4997,7 +5340,12 @@ class _RestRingState extends State<_RestRing> with SingleTickerProviderStateMixi
   }
 
   void _sync() {
-    _live = _foreground && widget.endsAt != null && KMotion.ambientAllowed(context);
+    // A sheet over the session (rest picker, exercise menu) hides the ring:
+    // pause until the session is the current route again.
+    _live = _foreground &&
+        widget.endsAt != null &&
+        KMotion.ambientAllowed(context) &&
+        (ModalRoute.isCurrentOf(context) ?? true);
     if (_live && !_ticker.isActive) {
       _ticker.start();
     } else if (!_live && _ticker.isActive) {
@@ -5019,11 +5367,11 @@ class _RestRingState extends State<_RestRing> with SingleTickerProviderStateMixi
     return ExcludeSemantics(
       child: RepaintBoundary(
         child: CustomPaint(
-          size: const Size.square(30),
+          size: Size.square(widget.size),
           painter: _RestRingPainter(
             fraction: _fraction,
             track: KColor.fg.withValues(alpha: KColor.isDark ? 0.12 : 0.10),
-            ink: KColor.ink,
+            ink: widget.urgent ? KColor.ember : KColor.ink,
           ),
         ),
       ),
@@ -5064,14 +5412,14 @@ class _RestRingPainter extends CustomPainter {
       old.fraction != fraction || old.track != track || old.ink != ink;
 }
 
-/// A freshly logged set row: rises a few pixels and fades in once.
-/// Instant under reduced motion.
+/// Fades (and optionally rises) in once when it mounts: the finish screen
+/// arriving over the session. Instant under reduced motion.
 class _RiseIn extends StatefulWidget {
   final Widget child;
 
   /// How far it rises, as a fraction of its own height (0 = fade only).
   final double rise;
-  const _RiseIn({super.key, required this.child, this.rise = 0.22});
+  const _RiseIn({required this.child, this.rise = 0.22});
 
   @override
   State<_RiseIn> createState() => _RiseInState();
@@ -5107,7 +5455,23 @@ class _RiseInState extends State<_RiseIn> with SingleTickerProviderStateMixin {
       FadeTransition(opacity: _fade, child: SlideTransition(position: _rise, child: widget.child));
 }
 
-/// Square secondary dock action (add / remove exercise), 56dp thumb target.
+/// Moves its child up into place by [distance] logical pixels as
+/// [animation] runs 0 to 1. Transform only: no layout per frame.
+class _RiseBy extends AnimatedWidget {
+  const _RiseBy({required Animation<double> animation, required this.distance, required this.child})
+      : super(listenable: animation);
+
+  final double distance;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = (listenable as Animation<double>).value;
+    return Transform.translate(offset: Offset(0, distance * (1 - v)), child: child);
+  }
+}
+
+/// Square secondary dock action (add exercise), 56dp thumb target.
 class _DockIconButton extends StatelessWidget {
   final IconData icon;
   final Color color;
@@ -5142,18 +5506,21 @@ class _DockIconButton extends StatelessWidget {
 
 /// Primary "Log set n" CTA: a 56dp ink pill, the one solid action on screen.
 ///
-/// Moment declaration — set logged:
-///   trigger: logged-set count for the same exercise increases
-///   change:  button pops (scale 1 → 1.06 → 1) from the point of action and
-///            flashes the accent while a check draws itself (~300 ms), then
-///            settles back to ink
+/// Moment declaration, set logged (the one place it is said):
+///   trigger: this button logs a set (the session's log epoch rises; an
+///            Undo that restores a set does not count)
+///   change:  the label morphs "Log set 3" to "Set 3 logged" while the pill
+///            pops (scale 1 to 1.06 to 1), flashes the accent and draws a
+///            check; after the 720 ms hold it morphs on to "Log set 4"
 ///   duration role: KMotion.slow (pop in the first ~35%)
-///   haptic:  commit (fired once by `_logSet`, never from this animation)
-///   reduced motion: no pop/flash; the label, journal row and jade set badge
-///            still update instantly.
+///   haptic:  commit or milestone, fired once by `_logSet`, never here
+///   screen readers: the label is a live region, so "Set 3 logged" is spoken
+///   reduced motion: no pop and no letter roll; the colour, the check and
+///            the words still change for the same 720 ms
 class _LogSetButton extends StatefulWidget {
   final String exerciseId;
   final int loggedCount;
+  final int logEpoch;
   final bool isSkipped;
   final bool targetMet;
   final VoidCallback? onPressed;
@@ -5161,6 +5528,7 @@ class _LogSetButton extends StatefulWidget {
   const _LogSetButton({
     required this.exerciseId,
     required this.loggedCount,
+    required this.logEpoch,
     required this.isSkipped,
     required this.targetMet,
     required this.onPressed,
@@ -5171,10 +5539,15 @@ class _LogSetButton extends StatefulWidget {
 }
 
 class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderStateMixin {
+  // Runs for every logged set, also under reduced motion: it is the 720 ms
+  // hold of "Set 3 logged" as well as the pop.
   late final AnimationController _pop;
   late final Animation<double> _scale;
   late final Animation<double> _draw;
   bool _flashing = false;
+
+  /// The set the flash is about ("Set 3 logged").
+  int _loggedNumber = 0;
 
   @override
   void initState() {
@@ -5206,10 +5579,10 @@ class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderS
       _pop.value = 0;
       return;
     }
-    if (widget.loggedCount > old.loggedCount) {
-      final d = KMotion.of(context, KMotion.slow);
-      if (d == Duration.zero) return; // reduced motion: end state only
-      _pop.duration = d;
+    // Only a set this button logged plays the moment; an Undo that puts a
+    // set back raises the count but is not a log.
+    if (widget.logEpoch > old.logEpoch) {
+      _loggedNumber = widget.loggedCount;
       _pop.forward(from: 0);
     }
   }
@@ -5222,76 +5595,115 @@ class _LogSetButtonState extends State<_LogSetButton> with SingleTickerProviderS
 
   @override
   Widget build(BuildContext context) {
+    final reduced = KMotion.reduced(context);
     final skipped = widget.isSkipped;
     // The flash is the only moment the pill leaves ink: the accent, with the
-    // check glyph, says "set saved".
+    // check glyph and the words, says "set saved".
     final flash = _flashing && !skipped;
     final Color fill = skipped ? KColor.cardHigh : (flash ? KColor.ember : KColor.ink);
     final Color ink = skipped ? KColor.textMuted : (flash ? KColor.onAccent : KColor.onInk);
+    final label = skipped
+        ? 'Skipped today'
+        : (flash ? 'Set $_loggedNumber logged' : 'Log set ${widget.loggedCount + 1}');
 
     final IconData icon = skipped
         ? Icons.block_rounded
         : (widget.targetMet ? Icons.check_circle_rounded : Icons.add_task_rounded);
     // While the flash plays, the glyph is a check that draws itself in the
-    // first ~300 ms of the pop; otherwise the static icon.
+    // first ~300 ms of the pop (already drawn under reduced motion).
     final Widget glyph = flash
         ? SizedBox(
             width: 22,
             height: 22,
-            child: KSuccessCheck(size: 22, color: ink, strokeWidth: 2.6, progress: _draw),
+            child: KSuccessCheck(
+              size: 22,
+              color: ink,
+              strokeWidth: 2.6,
+              progress: reduced ? kAlwaysCompleteAnimation : _draw,
+            ),
           )
         : Icon(icon, size: 22, color: ink);
 
-    return ScaleTransition(
-      scale: _scale,
-      child: AnimatedContainer(
-        duration: KMotion.of(context, KMotion.quick),
-        curve: KMotion.emphasizedCurve,
-        height: 56,
-        decoration: BoxDecoration(
-          color: skipped ? fill : null,
-          gradient: skipped ? null : KShade.convex(fill),
-          borderRadius: KRadius.pill,
-          boxShadow: skipped ? null : KShadow.lifted,
-        ),
-        child: ElevatedButton(
-          onPressed: widget.onPressed,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.transparent,
-            disabledBackgroundColor: Colors.transparent,
-            shadowColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            foregroundColor: ink,
-            disabledForegroundColor: ink,
-            overlayColor: ink,
-            elevation: 0,
-            minimumSize: const Size.fromHeight(56),
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              glyph,
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  skipped ? 'Skipped today' : 'Log set ${widget.loggedCount + 1}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _WsText.button.copyWith(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: ink,
-                    letterSpacing: -0.2,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+    Widget pill = AnimatedContainer(
+      duration: KMotion.of(context, KMotion.quick),
+      curve: KMotion.easeOut,
+      // Grows with the text: at large sizes the label wraps to a second
+      // line instead of being cut off.
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: skipped ? fill : null,
+        gradient: skipped ? null : KShade.convex(fill),
+        borderRadius: KRadius.pill,
+        boxShadow: skipped ? null : KShadow.lifted,
       ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          glyph,
+          const SizedBox(width: 8),
+          Flexible(
+            child: _MorphLabel(
+              label,
+              style: _WsText.button.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: ink,
+                letterSpacing: -0.2,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!reduced) pill = ScaleTransition(scale: _scale, child: pill);
+
+    // Finger-down squash from Pressable. The semantics are spelled out here
+    // (Pressable's own would not be a live region): the tap stays reachable
+    // for screen readers, and the changing label is announced.
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: widget.onPressed != null,
+      liveRegion: true,
+      label: label,
+      onTap: widget.onPressed,
+      excludeSemantics: true,
+      child: Pressable(
+        onTap: widget.onPressed,
+        borderRadius: KRadius.pill,
+        child: pill,
+      ),
+    );
+  }
+}
+
+/// A short label that morphs letter by letter ([KTextMorph]) when it fits
+/// on one line, and wraps as plain text when it does not (large text, a
+/// narrow slot), so it is never cut off.
+class _MorphLabel extends StatelessWidget {
+  const _MorphLabel(this.text, {required this.style, this.textAlign = TextAlign.center});
+
+  final String text;
+  final TextStyle style;
+  final TextAlign textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final tp = TextPainter(
+          text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        final fits = tp.width <= c.maxWidth;
+        tp.dispose();
+        if (fits) return KTextMorph(text, style: style);
+        return Text(text, style: style, textAlign: textAlign);
+      },
     );
   }
 }
@@ -5314,6 +5726,10 @@ class _ExerciseActionsSheet extends StatelessWidget {
   final int restSeconds;
   final VoidCallback onEditRest;
 
+  /// Sets logged for it today (they go with it; Undo brings them back).
+  final int loggedSets;
+  final VoidCallback onRemove;
+
   const _ExerciseActionsSheet({
     required this.exercise,
     required this.isSkipped,
@@ -5329,6 +5745,8 @@ class _ExerciseActionsSheet extends StatelessWidget {
     required this.onAddWarmUps,
     required this.restSeconds,
     required this.onEditRest,
+    required this.loggedSets,
+    required this.onRemove,
   });
 
   @override
@@ -5421,6 +5839,22 @@ class _ExerciseActionsSheet extends StatelessWidget {
                 onAddAfter();
               },
             ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded, color: KColor.danger),
+              title: Text('Remove from today', style: _ActionText.title),
+              subtitle: Text(
+                switch (loggedSets) {
+                  0 => 'Take it out of this session',
+                  1 => 'Its logged set goes too. You can undo.',
+                  _ => 'Its $loggedSets logged sets go too. You can undo.',
+                },
+                style: _ActionText.subtitle,
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                onRemove();
+              },
+            ),
             const SizedBox(height: 8),
           ],
         ),
@@ -5432,13 +5866,9 @@ class _ExerciseActionsSheet extends StatelessWidget {
     showKSheet(
       context: context,
       builder: (context) {
-        final reasons = [
-          'Equipment Busy',
-          'Injury / Pain',
-          'Time Constraint',
-          'Intentional Deload',
-          'Other',
-        ];
+        // Stored values stay as they always were (history and Kyno read
+        // them); only the words on screen are sentence case.
+        const reasons = ['Equipment Busy', 'Injury / Pain', 'Time Constraint', 'Intentional Deload', 'Other'];
         return SafeArea(
           child: SingleChildScrollView(
             child: Column(
@@ -5449,7 +5879,7 @@ class _ExerciseActionsSheet extends StatelessWidget {
                 const SizedBox(height: 10),
                 Divider(height: 1, color: _hairline()),
                 ...reasons.map((r) => ListTile(
-                  title: Text(r, style: _ActionText.title),
+                  title: Text(skipReasonLabel(r), style: _ActionText.title),
                   onTap: () {
                     Navigator.of(context).pop();
                     onSkip(r);
@@ -5551,11 +5981,15 @@ class _PRToastWidget extends StatelessWidget {
   final String message;
   /// Re-keys the one-shot spark burst, so each record plays it once.
   final int epoch;
+
+  /// A tap closes the strip before its few seconds are up.
+  final VoidCallback onDismiss;
   const _PRToastWidget({
     required this.isVisible,
     required this.title,
     required this.message,
     required this.epoch,
+    required this.onDismiss,
   });
 
   @override
@@ -5573,8 +6007,13 @@ class _PRToastWidget extends StatelessWidget {
           : Semantics(
               liveRegion: true,
               label: 'New personal record. $title. $message',
+              onTap: onDismiss,
+              onTapHint: 'Dismiss',
               excludeSemantics: true,
-              child: Padding(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onDismiss,
+                child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
                 child: Container(
                   width: double.infinity,
@@ -5641,6 +6080,7 @@ class _PRToastWidget extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
               ),
             ),
     );
@@ -5982,7 +6422,8 @@ class _HistoryRow extends StatelessWidget {
 // Moment declaration, workout complete:
 //   trigger: overlay mounts after a successful save
 //   change:  the jewel lifts in, the volume counts up from zero, the score
-//            cells rise one after another; the receipt rows follow
+//            cells rise one after another; the receipt follows as one
+//            piece (a 16 px rise), all on the one intro controller
 //   duration role: KMotion.celebrate, plays once
 //   haptic:  milestone, fired once by `_finish` on the commit frame
 //   skip:    any pointer-down jumps to the end state
@@ -6161,6 +6602,9 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
 
     final heroIn = _phase(0.0, 0.45);
     final countUp = _phase(0.08, 0.85, Curves.easeOutCubic);
+    // The receipt arrives as one piece on the same intro, so the tap that
+    // skips the intro lands it too (no separate timers to wait out).
+    final receiptIn = _phase(0.5, 0.9, KMotion.easeOut);
 
     return Listener(
       behavior: HitTestBehavior.translucent,
@@ -6300,63 +6744,59 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
                         ),
                       ),
 
-                      if (_bests.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        KReveal(index: 2, delay: const Duration(milliseconds: 500), child: Text('New bests', style: KText.h1.copyWith(fontSize: 22))),
-                        const SizedBox(height: 10),
-                        for (final (i, b) in _bests.indexed)
-                          KReveal(
-                            index: 3 + i,
-                            delay: const Duration(milliseconds: 500),
-                            child: _BestRow(best: b),
-                          ),
-                      ],
-
-                      if (worked.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        KReveal(index: 3, delay: const Duration(milliseconds: 600), child: Text('The work', style: KText.h1.copyWith(fontSize: 22))),
-                        const SizedBox(height: 6),
-                        for (final (i, e) in worked.indexed)
-                          KReveal(
-                            index: 4 + i,
-                            delay: const Duration(milliseconds: 600),
-                            child: _ReceiptRow(entry: e),
-                          ),
-                      ],
-
-                      if (mappable.isNotEmpty) ...[
-                        const SizedBox(height: 28),
-                        KReveal(
-                          index: 6,
-                          delay: const Duration(milliseconds: 700),
-                          child: Row(
+                      FadeTransition(
+                        opacity: receiptIn,
+                        child: _RiseBy(
+                          animation: receiptIn,
+                          distance: 16,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              SizedBox(
-                                width: 132,
-                                child: MuscleBodyMap(
-                                  view: BodyView.sideBySide,
-                                  highlightedMuscles: mappable,
-                                  height: 128,
-                                ),
-                              ),
-                              const SizedBox(width: KSpacing.lg),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                              if (_bests.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                Text('New bests', style: KText.h1.copyWith(fontSize: 22)),
+                                const SizedBox(height: 10),
+                                for (final b in _bests) _BestRow(best: b),
+                              ],
+                              if (worked.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                Text('The work', style: KText.h1.copyWith(fontSize: 22)),
+                                const SizedBox(height: 6),
+                                for (final e in worked) _ReceiptRow(entry: e),
+                              ],
+                              if (mappable.isNotEmpty) ...[
+                                const SizedBox(height: 28),
+                                Row(
                                   children: [
-                                    Text('Hit today', style: KText.h1.copyWith(fontSize: 20)),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      muscles.join(', '),
-                                      style: KText.body.copyWith(color: KColor.textSecondary),
+                                    SizedBox(
+                                      width: 132,
+                                      child: MuscleBodyMap(
+                                        view: BodyView.sideBySide,
+                                        highlightedMuscles: mappable,
+                                        height: 128,
+                                      ),
+                                    ),
+                                    const SizedBox(width: KSpacing.lg),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text('Hit today', style: KText.h1.copyWith(fontSize: 20)),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            muscles.join(', '),
+                                            style: KText.body.copyWith(color: KColor.textSecondary),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
@@ -6368,9 +6808,12 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
                 child: Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton.icon(
+                      child: KButton(
                         key: const Key('share_workout_button'),
-                        onPressed: () => showWorkoutShareSheet(
+                        label: 'Share',
+                        icon: Icons.ios_share_rounded,
+                        outlined: true,
+                        onTap: () => showWorkoutShareSheet(
                           context,
                           WorkoutShareData.fromSession(
                             session,
@@ -6382,30 +6825,11 @@ class _WorkoutCompletionOverlayState extends State<_WorkoutCompletionOverlay>
                             ),
                           ),
                         ),
-                        icon: Icon(Icons.ios_share_rounded, size: 18, color: KColor.textPrimary),
-                        label: Text('Share', style: _WsText.button.copyWith(fontSize: 16, color: KColor.textPrimary)),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: KColor.textPrimary,
-                          side: BorderSide(color: KColor.fg.withValues(alpha: KColor.isDark ? 0.22 : 0.24)),
-                          shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-                          minimumSize: const Size.fromHeight(56),
-                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      flex: 2,
-                      child: ElevatedButton(
-                        onPressed: widget.onDone,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: KColor.ink,
-                          foregroundColor: KColor.onInk,
-                          shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-                          minimumSize: const Size.fromHeight(56),
-                          elevation: 0,
-                        ),
-                        child: Text('Done', style: _WsText.button.copyWith(fontSize: 16, color: KColor.onInk)),
-                      ),
+                      child: KButton(label: 'Done', onTap: widget.onDone),
                     ),
                   ],
                 ),

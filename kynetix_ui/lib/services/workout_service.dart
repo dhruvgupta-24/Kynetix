@@ -598,10 +598,12 @@ class WorkoutService extends ChangeNotifier {
 
   // ── Performance queries ──────────────────────────────────────────────────
 
-  /// All sessions for a specific exercise (newest first).
+  /// The sessions that trained [exerciseId], newest first: the last [limit]
+  /// of them (10 by default, the recent window most screens want), or the
+  /// whole stored history when [limit] is null.
   List<({DateTime date, ExerciseEntry entry})> historyFor(
     String exerciseId, {
-    int limit = 10,
+    int? limit = 10,
   }) {
     final out = <({DateTime date, ExerciseEntry entry})>[];
     for (final s in _sessions.reversed) {
@@ -611,9 +613,31 @@ class WorkoutService extends ChangeNotifier {
           break;
         }
       }
-      if (out.length >= limit) break;
+      if (limit != null && out.length >= limit) break;
     }
     return out;
+  }
+
+  /// Bests for [exerciseId] over the whole stored history, not only the
+  /// recent window [historyFor] returns by default: the heaviest working
+  /// weight, the most reps in one working set and the best estimated 1RM.
+  /// Working sets only (warm-ups and drops never count as bests).
+  ({double maxWeight, int maxReps, double bestE1rm, bool hasLogs}) exerciseBests(String exerciseId) {
+    var maxWeight = 0.0;
+    var maxReps = 0;
+    var bestE1rm = 0.0;
+    var hasLogs = false;
+    for (final h in historyFor(exerciseId, limit: null)) {
+      for (final s in h.entry.sets) {
+        if (!s.isMainWorkingSet) continue;
+        hasLogs = true;
+        if (s.weight > maxWeight) maxWeight = s.weight;
+        if (s.reps > maxReps) maxReps = s.reps;
+        final e1rm = s.estimatedOneRepMax;
+        if (e1rm > bestE1rm) bestE1rm = e1rm;
+      }
+    }
+    return (maxWeight: maxWeight, maxReps: maxReps, bestE1rm: bestE1rm, hasLogs: hasLogs);
   }
 
   double exerciseTrendDelta(String exerciseId, {int lookback = 3}) {
@@ -1664,6 +1688,16 @@ class WorkoutService extends ChangeNotifier {
   }
 
   Future<void> saveSession(WorkoutSession session) async {
+    // What this save changes in memory, so a failed disk write is rolled
+    // back instead of leaving an edit on screen that was never stored.
+    final sessionsBefore = List<WorkoutSession>.of(_sessions);
+    final customBefore = List<Exercise>.of(_customExercises);
+    final deletedBefore = List<String>.of(_deletedSessionIds);
+    final unconfirmedBefore = Set<String>.of(_unconfirmedDeleteIds);
+    final unsyncedBefore = Set<String>.of(_unsyncedSessionIds);
+    final draftBefore = _draftSession;
+    final draftStartedBefore = _draftStartedAt;
+
     _sessions.removeWhere((s) => s.id == session.id);
     _sessions.add(session);
     if (_adoptLoggedCustomExercises([session])) _publishCustomExercises();
@@ -1687,7 +1721,34 @@ class WorkoutService extends ChangeNotifier {
     final queued = _persistSyncSets();
     // The caller only drops its draft / recovery copy once this landed on
     // disk, so a failed write must reach it.
-    await _persist(rethrowErrors: true);
+    try {
+      await _persist(rethrowErrors: true);
+    } catch (_) {
+      _sessions = sessionsBefore;
+      if (_customExercises.length != customBefore.length) {
+        _customExercises = customBefore;
+        _publishCustomExercises();
+      }
+      _deletedSessionIds
+        ..clear()
+        ..addAll(deletedBefore);
+      _unconfirmedDeleteIds
+        ..clear()
+        ..addAll(unconfirmedBefore);
+      _unsyncedSessionIds
+        ..clear()
+        ..addAll(unsyncedBefore);
+      _draftSession = draftBefore;
+      _draftStartedAt = draftStartedBefore;
+      // The sync-state write that started with this save described the
+      // rolled-back state; put the restored one on disk after it.
+      await queued;
+      await _persistSyncSets();
+      // Anything that rebuilt during the failed write showed the save;
+      // listeners hear the rollback so no screen keeps showing it.
+      notifyListeners();
+      rethrow;
+    }
     await queued;
     if (!session.isEmpty && _recordSessionOnDay(session.date, session.splitDayName)) {
       await PersistenceService.saveDayLogsAndSync(session.date);
@@ -1892,18 +1953,30 @@ class WorkoutService extends ChangeNotifier {
     await _dropDuplicateSessions();
   }
 
+  /// Bumped on every draft write. See [draftListenable].
+  final ValueNotifier<int> _draftRevision = ValueNotifier<int>(0);
+
+  /// Fires on every draft write, and whenever the service itself notifies.
+  /// Service listeners hear a draft only when it starts, ends, or is handed
+  /// back with `announce` (the session screen does that on leaving), so a set
+  /// logged mid-workout no longer rebuilds every screen that reads history.
+  late final Listenable draftListenable = Listenable.merge([this, _draftRevision]);
+
   Future<void> saveDraftSession(
     WorkoutSession session, {
     DateTime? startedAt,
+    bool announce = false,
   }) async {
     // A late write (app closed on the summary screen) must not bring a
     // finished workout back as something to resume.
     if (_isAlreadySaved(session)) return;
+    final starting = _draftSession?.id != session.id;
     _draftSession = session;
     // Only set startedAt on first save (crash recovery: preserve original start time).
     _draftStartedAt ??= startedAt ?? DateTime.now();
+    _draftRevision.value++;
     await _persist();
-    notifyListeners();
+    if (starting || announce) notifyListeners();
   }
 
   Future<void> clearDraftSession() async {
@@ -2240,18 +2313,36 @@ class WorkoutService extends ChangeNotifier {
 
   // ── Persistence ──────────────────────────────────────────────────────────
 
-  String _encodeState() => jsonEncode({
-        'setupDone': _setupDone,
-        'split': split.toJson(),
-        'splitUpdatedAt': _splitUpdatedAt.toIso8601String(),
-        'sessions': _sessions.map((s) => s.toJson()).toList(),
-        'customExercises': _customExercises.map((e) => e.toJson()).toList(),
-        if (_draftSession != null) 'draftSession': _draftSession!.toJson(),
-        if (_draftStartedAt != null)
-          'draftStartedAt': _draftStartedAt!.toIso8601String(),
-        'additionAcceptedCounts': _additionAcceptedCounts,
-        'additionIgnoredCounts': _additionIgnoredCounts,
-      });
+  /// Each stored session's JSON, encoded once. A stored session is never
+  /// changed in place (saving again replaces the object), so its text can be
+  /// reused: a draft write (every logged set) encodes the draft and the small
+  /// fields, not up to [_maxSessions] sessions on the UI thread.
+  final Expando<String> _sessionJson = Expando<String>('sessionJson');
+
+  String _encodedSession(WorkoutSession s) => _sessionJson[s] ??= jsonEncode(s.toJson());
+
+  String _encodeState() {
+    final head = jsonEncode({
+      'setupDone': _setupDone,
+      'split': split.toJson(),
+      'splitUpdatedAt': _splitUpdatedAt.toIso8601String(),
+      'customExercises': _customExercises.map((e) => e.toJson()).toList(),
+      if (_draftSession != null) 'draftSession': _draftSession!.toJson(),
+      if (_draftStartedAt != null)
+        'draftStartedAt': _draftStartedAt!.toIso8601String(),
+      'additionAcceptedCounts': _additionAcceptedCounts,
+      'additionIgnoredCounts': _additionIgnoredCounts,
+    });
+    // `head` is a non-empty JSON object: splice the cached session texts in
+    // as its last member, "sessions".
+    final out = StringBuffer(head.substring(0, head.length - 1))..write(',"sessions":[');
+    for (var i = 0; i < _sessions.length; i++) {
+      if (i > 0) out.write(',');
+      out.write(_encodedSession(_sessions[i]));
+    }
+    out.write(']}');
+    return out.toString();
+  }
 
   /// Freezes the queued write's payload now (before the in-memory state is
   /// flushed), so it still saves this user's data under this user's key.

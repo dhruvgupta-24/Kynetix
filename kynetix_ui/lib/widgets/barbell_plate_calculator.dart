@@ -237,8 +237,9 @@ class BarbellPlateStackView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: KSpacing.sm),
-                  // Mini visual stack — plates spring onto the sleeve when the
-                  // weight changes; unchanged plates keep their key and stay put.
+                  // Mini visual stack: new plates slide onto the sleeve when
+                  // the weight changes; unchanged plates keep their key and
+                  // stay put.
                   if (result.platesPerSide.isNotEmpty)
                     SizedBox(
                       height: 22,
@@ -295,7 +296,9 @@ class BarbellPlateStackView extends StatelessWidget {
   }
 }
 
-/// One mini plate that springs onto the bar the first time it appears.
+/// One mini plate that slides onto the sleeve the first time it appears
+/// (a 6 px slide and a fade, quick and ease-out: a routine change, not a
+/// celebration). Plates that stay keep their key and do not move.
 class _SpringPlate extends StatelessWidget {
   const _SpringPlate({super.key, required this.weight});
   final double weight;
@@ -305,11 +308,11 @@ class _SpringPlate extends StatelessWidget {
     final color = BarbellPlateCalculator.plateColor(weight);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: KMotion.of(context, KMotion.slow),
-      curve: KMotion.spring,
-      builder: (context, v, child) => Transform.translate(
-        offset: Offset((1 - v) * 8, 0),
-        child: Transform.scale(scaleY: v.clamp(0.0, 1.25), child: child),
+      duration: KMotion.of(context, KMotion.quick),
+      curve: KMotion.easeOut,
+      builder: (context, v, child) => Opacity(
+        opacity: v,
+        child: Transform.translate(offset: Offset((1 - v) * 6, 0), child: child),
       ),
       child: Container(
         margin: const EdgeInsetsDirectional.only(start: 2),

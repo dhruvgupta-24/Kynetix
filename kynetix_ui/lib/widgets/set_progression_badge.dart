@@ -15,8 +15,9 @@ class SetProgressionBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (tintColor, bgAlpha, borderAlpha) = switch (trend.direction) {
+      // Up is ink: the protein colour means protein and nothing else.
       ProgressionDirection.up => (
-        KColor.protein,
+        KColor.ink,
         KColor.isDark ? 0.18 : 0.12,
         KColor.isDark ? 0.40 : 0.28,
       ),
@@ -39,7 +40,7 @@ class SetProgressionBadge extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
         decoration: BoxDecoration(
           color: tintColor.withValues(alpha: bgAlpha),
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: KRadius.xs,
           border: Border.all(
             color: tintColor.withValues(alpha: borderAlpha),
             width: 1,
@@ -51,10 +52,9 @@ class SetProgressionBadge extends StatelessWidget {
           children: [
             Text(
               trend.glyph,
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
+              style: KText.numSmall.copyWith(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
                 color: tintColor,
                 height: 1.1,
               ),
@@ -63,11 +63,9 @@ class SetProgressionBadge extends StatelessWidget {
               const SizedBox(width: 3),
               Text(
                 trend.compactLabel,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 11,
+                style: KText.numSmall.copyWith(
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  fontFeatures: const [FontFeature.tabularFigures()],
                   color: tintColor,
                   height: 1.1,
                 ),

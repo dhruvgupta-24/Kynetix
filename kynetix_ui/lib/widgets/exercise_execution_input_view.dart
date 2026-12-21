@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' show max, min;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import '../config/app_theme.dart';
 import '../models/workout_split.dart';
 import '../ui/k_rolling.dart';
@@ -103,6 +105,11 @@ class ExerciseExecutionInputView extends StatefulWidget {
   final ValueChanged<int> onDurationChanged;
   final ValueChanged<double> onDistanceChanged;
 
+  /// True while a finger is driving a wheel (through its fling and settle),
+  /// false once it comes to rest. The readout follows a driven wheel at
+  /// once and only rolls for stepper taps.
+  final ValueChanged<bool>? onWheelActiveChanged;
+
   const ExerciseExecutionInputView({
     super.key,
     required this.exercise,
@@ -117,6 +124,7 @@ class ExerciseExecutionInputView extends StatefulWidget {
     required this.onExternalLoadChanged,
     required this.onDurationChanged,
     required this.onDistanceChanged,
+    this.onWheelActiveChanged,
   });
 
   @override
@@ -147,9 +155,30 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
   int? _weightGlideTarget;
   int? _repsGlideTarget;
 
+  /// The newest hold / cardio values sent up. A step reads these, so a tap
+  /// that lands before the parent has rebuilt still steps from the number
+  /// the last tap made (four +15s taps add a minute, never 15 s once).
+  int? _duration;
+  double? _distance;
+
+  // Wheel ticks. A haptic per 0.5 kg detent rattles on a fling, so ticks are
+  // spaced at least 50 ms apart (by frame time), a fast spin (detents under
+  // 60 ms apart, or several crossed in one frame) ticks only when it crosses
+  // a 2.5 kg step (5 reps), and a wheel that skipped ticks gives one on
+  // settle.
+  int _lastTickMs = -1000;
+  int _lastDetentMs = -1000;
+  int _lastWeightIdx = -1;
+  int _lastRepsIdx = -1;
+  bool _tickOwed = false;
+  bool _weightWheelActive = false;
+  bool _repsWheelActive = false;
+
   @override
   void initState() {
     super.initState();
+    _duration = widget.durationSeconds;
+    _distance = widget.distanceMeters;
     final wIdx = (widget.selectedWeight / 0.5).round().clamp(0, 700);
     _weightController = FixedExtentScrollController(initialItem: wIdx);
 
@@ -164,6 +193,8 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
   @override
   void didUpdateWidget(ExerciseExecutionInputView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.durationSeconds != widget.durationSeconds) _duration = widget.durationSeconds;
+    if (oldWidget.distanceMeters != widget.distanceMeters) _distance = widget.distanceMeters;
     if (_isInternalUpdating) return;
     if (oldWidget.selectedWeight != widget.selectedWeight && _weightController.hasClients) {
       final wIdx = (widget.selectedWeight / 0.5).round().clamp(0, 700);
@@ -199,7 +230,13 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
       setState(() {
         _isStopwatchRunning = false;
       });
-      widget.onDurationChanged(_stopwatchElapsed.value);
+      // The measured hold becomes the set's time. A stop inside the first
+      // second measured nothing, so the target stays as it was.
+      final elapsed = _stopwatchElapsed.value;
+      if (elapsed > 0) {
+        _duration = elapsed;
+        widget.onDurationChanged(elapsed);
+      }
       KHaptics.commit();
     } else {
       _stopwatchElapsed.value = 0;
@@ -268,7 +305,14 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
                     selectedItem: widget.selectedWeight,
                     labelBuilder: (w) => '${w.toStringAsFixed(1)} kg',
                     onSelectedItemChanged: _onWeightWheelChanged,
-                    onUserDrag: () => _weightGlideTarget = null,
+                    onUserDrag: () {
+                      _weightGlideTarget = null;
+                      _setWheelActive(weight: true, active: true);
+                    },
+                    onSettle: () {
+                      _setWheelActive(weight: true, active: false);
+                      _settleTick();
+                    },
                   ),
                   const SizedBox(height: 8),
                   _StepRow(children: [
@@ -297,7 +341,14 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
                     selectedItem: widget.selectedReps,
                     labelBuilder: (r) => '$r reps',
                     onSelectedItemChanged: _onRepsWheelChanged,
-                    onUserDrag: () => _repsGlideTarget = null,
+                    onUserDrag: () {
+                      _repsGlideTarget = null;
+                      _setWheelActive(weight: false, active: true);
+                    },
+                    onSettle: () {
+                      _setWheelActive(weight: false, active: false);
+                      _settleTick();
+                    },
                   ),
                   const SizedBox(height: 8),
                   _StepRow(children: [
@@ -414,7 +465,14 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
                     selectedItem: widget.selectedReps,
                     labelBuilder: (r) => '$r reps',
                     onSelectedItemChanged: _onRepsWheelChanged,
-                    onUserDrag: () => _repsGlideTarget = null,
+                    onUserDrag: () {
+                      _repsGlideTarget = null;
+                      _setWheelActive(weight: false, active: true);
+                    },
+                    onSettle: () {
+                      _setWheelActive(weight: false, active: false);
+                      _settleTick();
+                    },
                   ),
                   const SizedBox(height: 8),
                   _StepRow(children: [
@@ -645,7 +703,9 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
       _isInternalUpdating = true;
       widget.onWeightChanged(w);
       _isInternalUpdating = false;
-      KHaptics.select();
+      final from = _lastWeightIdx < 0 ? idx : _lastWeightIdx;
+      _lastWeightIdx = idx;
+      _detentTick(from: from, to: idx, coarseEvery: 5);
     }
   }
 
@@ -661,8 +721,53 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
       _isInternalUpdating = true;
       widget.onRepsChanged(r);
       _isInternalUpdating = false;
-      KHaptics.select();
+      final from = _lastRepsIdx < 0 ? idx : _lastRepsIdx;
+      _lastRepsIdx = idx;
+      // Index i is i + 1 reps, so 5-rep steps sit at indices 4, 9, 14...
+      _detentTick(from: from + 1, to: idx + 1, coarseEvery: 5);
     }
+  }
+
+  /// Frame time, so spacing follows what is drawn (and the test clock).
+  int get _nowMs => SchedulerBinding.instance.currentSystemFrameTimeStamp.inMilliseconds;
+
+  /// The wheel moved from detent [from] to [to]. Ticks at most every 50 ms;
+  /// on a fast spin only when the move crossed a multiple of [coarseEvery]
+  /// detents (2.5 kg, 5 reps). A skipped tick is owed to the settle.
+  void _detentTick({required int from, required int to, required int coarseEvery}) {
+    final now = _nowMs;
+    final fast = (to - from).abs() > 1 || now - _lastDetentMs < 60;
+    _lastDetentMs = now;
+    final lo = min(from, to), hi = max(from, to);
+    // A coarse step crossed or landed on: some multiple in (lo, hi], or the
+    // detent itself on a one-step move.
+    final crossedCoarse = (hi ~/ coarseEvery) > (lo ~/ coarseEvery) || (lo == hi && hi % coarseEvery == 0);
+    if (now - _lastTickMs >= 50 && (!fast || crossedCoarse)) {
+      _lastTickMs = now;
+      _tickOwed = false;
+      KHaptics.select();
+    } else {
+      _tickOwed = true;
+    }
+  }
+
+  /// The wheel came to rest: one tick if the last detents went unfelt.
+  void _settleTick() {
+    if (!_tickOwed) return;
+    _tickOwed = false;
+    _lastTickMs = _nowMs;
+    KHaptics.select();
+  }
+
+  void _setWheelActive({required bool weight, required bool active}) {
+    final was = _weightWheelActive || _repsWheelActive;
+    if (weight) {
+      _weightWheelActive = active;
+    } else {
+      _repsWheelActive = active;
+    }
+    final now = _weightWheelActive || _repsWheelActive;
+    if (now != was) widget.onWheelActiveChanged?.call(now);
   }
 
   /// Glide the dial to [idx]; jumps under reduced motion. Returns false
@@ -725,19 +830,21 @@ class _ExerciseExecutionInputViewState extends State<ExerciseExecutionInputView>
 
   void _adjustDuration(int deltaSeconds) {
     // Step from the value on screen (15 min on cardio, not 1 min).
-    final cur = widget.durationSeconds ??
+    final cur = _duration ??
         ExecutionDefaults.durationFor(widget.exercise.effectiveExecutionMode) ??
         ExecutionDefaults.timedSeconds;
     final next = (cur + deltaSeconds).clamp(5, 7200);
-    if (next == cur && widget.durationSeconds != null) return;
+    if (next == cur && _duration != null) return;
+    _duration = next;
     widget.onDurationChanged(next);
     KHaptics.select();
   }
 
   void _adjustDistance(double deltaMeters) {
-    final cur = widget.distanceMeters ?? ExecutionDefaults.cardioMeters;
+    final cur = _distance ?? ExecutionDefaults.cardioMeters;
     final next = (cur + deltaMeters).clamp(50.0, 50000.0);
-    if (next == cur && widget.distanceMeters != null) return;
+    if (next == cur && _distance != null) return;
+    _distance = next;
     widget.onDistanceChanged(next);
     KHaptics.select();
   }
@@ -913,6 +1020,9 @@ class _Kynetix3DWheelPicker<T> extends StatelessWidget {
   final String Function(T item) labelBuilder;
   final ValueChanged<int> onSelectedItemChanged;
   final VoidCallback? onUserDrag;
+
+  /// The wheel came to rest after any scroll (a drag, a fling, a glide).
+  final VoidCallback? onSettle;
   final double height;
   final double itemExtent;
 
@@ -923,6 +1033,7 @@ class _Kynetix3DWheelPicker<T> extends StatelessWidget {
     required this.labelBuilder,
     required this.onSelectedItemChanged,
     this.onUserDrag,
+    this.onSettle,
     this.height = 164.0,
     this.itemExtent = 40.0,
   });
@@ -961,9 +1072,10 @@ class _Kynetix3DWheelPicker<T> extends StatelessWidget {
             ),
 
             // Native 3D ListWheelScrollView with cylindrical perspective & momentum physics
-            NotificationListener<ScrollStartNotification>(
+            NotificationListener<ScrollNotification>(
               onNotification: (n) {
-                if (n.dragDetails != null) onUserDrag?.call();
+                if (n is ScrollStartNotification && n.dragDetails != null) onUserDrag?.call();
+                if (n is ScrollEndNotification) onSettle?.call();
                 return false;
               },
               child: ListWheelScrollView.useDelegate(
