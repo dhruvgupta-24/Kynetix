@@ -1312,9 +1312,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
 const _kDisclaimer = 'Kyno can be wrong. Not medical advice.';
 
-// ─── _Entrance — rise + fade a row in, decided once at mount ─────────────────
-// A short 8 px rise and fade (220 ms, ease-out): quick enough to feel like
-// the message just landed. Reduced motion: it is simply there.
+// ─── _Entrance: a row arrives from its speaker, decided once at mount ────────
+// The person's bubble slides 12 px in from its own side with a 6 px rise and
+// a hair of scale (quick); Kyno's reply rises 6 px (standard). Both ease out.
+// Reduced motion: it is simply there.
 
 class _Entrance extends StatefulWidget {
   final Widget child;
@@ -1339,10 +1340,22 @@ class _EntranceState extends State<_Entrance> {
   @override
   Widget build(BuildContext context) {
     if (!_animate) return widget.child;
+    if (widget.fromUser) {
+      // The bubble sits on the trailing side, so it comes in from there.
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      return KReveal(
+        slideX: rtl ? -12 : 12,
+        rise: 6,
+        fromScale: 0.98,
+        duration: KMotion.quick,
+        curve: KMotion.easeOut,
+        child: widget.child,
+      );
+    }
     return KReveal(
-      rise: 8,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
+      rise: 6,
+      duration: KMotion.standard,
+      curve: KMotion.easeOut,
       child: widget.child,
     );
   }
