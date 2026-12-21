@@ -41,6 +41,11 @@ import '../widgets/weekly_hypertrophy_card.dart';
 //                 surface stays monochrome.
 //   • Data      — numbers roll only when they really change, bars grow.
 //   • State     — the draft card and hero state cross-fade (AnimatedSwitcher).
+//   • Finish    — back from a finished workout, today's day pip fills once
+//                 (a celebration: overshoot, after the session has slid
+//                 away). Reduced motion: it is simply filled.
+//   • Compact   — once the title scrolls away, a slim "Train" bar settles in
+//                 under the status bar; reduced motion fades it only.
 
 class WorkoutScreen extends StatefulWidget {
   const WorkoutScreen({super.key});
@@ -88,6 +93,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     AppShell.tabReselected.addListener(_onTabReselected);
     // The day's pick on the Nutrition tab (Push, Pull, rest) drives the hero.
     PersistenceService.dayLogNotifier.addListener(_onServiceChange);
+    _scrollController.addListener(_onScroll);
     _recompute();
   }
 
@@ -98,6 +104,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     AppShell.tabReselected.removeListener(_onTabReselected);
     PersistenceService.dayLogNotifier.removeListener(_onServiceChange);
     _scrollController.dispose();
+    _compact.dispose();
     super.dispose();
   }
 
@@ -148,6 +155,25 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     _seen = seen;
   }
 
+  // ── Compact top bar ────────────────────────────────────────────────────────
+  // Once the "Train" title has scrolled away, a slim bar with the title and
+  // today's plan settles in under the status bar. [_compact] runs 0 (hidden)
+  // to 1 (shown) with the scroll offset; only the bar listens, so scrolling
+  // never rebuilds the page. Same shape as Nutrition's.
+
+  final ValueNotifier<double> _compact = ValueNotifier<double>(0);
+  final GlobalKey _headerKey = GlobalKey();
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final h = _headerKey.currentContext?.size?.height ?? 96.0;
+    // Starts as the title's last line slips under the top, done 24 px on.
+    final v = ((_scrollController.offset - (h - 20)) / 24).clamp(0.0, 1.0);
+    // Two decimals is finer than the eye can tell, and keeps sub-pixel
+    // scroll jitter from rebuilding the bar.
+    _compact.value = (v * 100).roundToDouble() / 100;
+  }
+
   // ── Entrance ───────────────────────────────────────────────────────────────
   // Played the first time the dashboard is built while seen. The shell
   // builds Train hidden at launch with its tickers muted; an entrance started
@@ -170,6 +196,11 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         replayKey: _entranceKey,
         child: child,
       );
+
+  // ── Finish moment ──────────────────────────────────────────────────────────
+  // Bumped when a launched workout comes back finished: today's pip fills
+  // once (see _DayPip).
+  int _finishToken = 0;
 
   // ── Paused workout: discard with Undo ─────────────────────────────────────
   // One tap, no confirmation: the toast's Undo puts the same draft back with
@@ -262,7 +293,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         fullscreenDialog: true,
       ),
     );
-    if (result == true && mounted) setState(() {});
+    if (result == true && mounted) setState(() => _finishToken++);
   }
 
   Future<void> _resumeWorkout(WorkoutSession draft) async {
@@ -288,7 +319,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         fullscreenDialog: true,
       ),
     );
-    if (result == true && mounted) setState(() {});
+    if (result == true && mounted) setState(() => _finishToken++);
   }
 
   Future<_WorkoutStartSelection?> _pickWorkoutDay() async {
@@ -389,7 +420,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         heroTurn + 1,
         Padding(
           padding: const EdgeInsets.fromLTRB(4, KSpacing.md, 4, KSpacing.lg),
-          child: _WeeklyRingCard(viewModel: vm, service: _svc),
+          child: _WeeklyRingCard(viewModel: vm, service: _svc, finishToken: _finishToken),
         ),
       ),
 
@@ -461,34 +492,123 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: CustomScrollView(
-        controller: _scrollController,
-        slivers: [
-          SliverSafeArea(
-            bottom: false,
-            sliver: SliverToBoxAdapter(
-              key: const ValueKey('train-header'),
-              child: _entrance(
-                0,
-                _TrainHeader(
-                  onHistory: _openHistory,
-                  onEditSplit: () => _openSetup(editMode: true),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          CustomScrollView(
+            controller: _scrollController,
+            slivers: [
+              SliverSafeArea(
+                bottom: false,
+                sliver: SliverToBoxAdapter(
+                  key: const ValueKey('train-header'),
+                  child: _entrance(
+                    0,
+                    // Measured so the compact bar knows when it has gone.
+                    KeyedSubtree(
+                      key: _headerKey,
+                      child: _TrainHeader(
+                        onHistory: _openHistory,
+                        onEditSplit: () => _openSetup(editMode: true),
+                      ),
+                    ),
+                  ),
                 ),
+              ),
+              const SliverToBoxAdapter(child: SizedBox(height: KSpacing.sm)),
+              for (final (name, turn, child) in sections)
+                SliverToBoxAdapter(
+                  key: ValueKey('train-$name'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
+                    child: turn == null ? child : _entrance(turn, child),
+                  ),
+                ),
+              SliverToBoxAdapter(child: SizedBox(height: _bottomClearance(context))),
+            ],
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: _buildCompactBar(context, todaySplit),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The slim bar that stands in for the title once it has scrolled away:
+  /// "Train" and today's plan. Tapping it goes back to the top. The content
+  /// is built with the page; the scroll only moves its opacity and offset.
+  Widget _buildCompactBar(BuildContext context, SplitDay? today) {
+    final top = MediaQuery.paddingOf(context).top;
+    final reduced = KMotion.reduced(context);
+    final plan = today == null ? 'Rest day' : today.name;
+
+    final content = Semantics(
+      container: true,
+      button: true,
+      label: 'Train, $plan. Back to top',
+      onTap: _scrollToTop,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _scrollToTop,
+        child: DecoratedBox(
+          // Solid, so the page never reads through it, and a soft shade
+          // under its edge: the content slides beneath a shelf.
+          decoration: BoxDecoration(
+            color: KColor.surface,
+            border: Border(bottom: BorderSide(color: KColor.hairline, width: 0.5)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: KColor.isDark ? 0.55 : 0.07),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+                spreadRadius: -6,
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(KSpacing.p, top, KSpacing.p, 0),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Train',
+                      style: KText.h3.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: KSpacing.sm),
+                  Flexible(
+                    child: Text(
+                      plan,
+                      textAlign: TextAlign.end,
+                      style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: KSpacing.sm)),
-          for (final (name, turn, child) in sections)
-            SliverToBoxAdapter(
-              key: ValueKey('train-$name'),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: KSpacing.p),
-                child: turn == null ? child : _entrance(turn, child),
-              ),
-            ),
-          SliverToBoxAdapter(child: SizedBox(height: _bottomClearance(context))),
-        ],
+        ),
       ),
+    );
+
+    return ValueListenableBuilder<double>(
+      valueListenable: _compact,
+      child: content,
+      builder: (context, v, child) {
+        // Hidden: nothing painted, nothing to tap, no semantics.
+        if (v <= 0) return const SizedBox.shrink();
+        final body = Opacity(opacity: v, child: IgnorePointer(ignoring: v < 0.5, child: child));
+        // Reduced motion: the fade alone, no slide.
+        if (reduced) return body;
+        return Transform.translate(offset: Offset(0, -8 * (1 - v)), child: body);
+      },
     );
   }
 
@@ -1322,7 +1442,14 @@ class _WeeklyRingCard extends StatelessWidget {
   final WorkoutDashboardViewModel viewModel;
   final WorkoutService service;
 
-  const _WeeklyRingCard({required this.viewModel, required this.service});
+  /// Changes when a workout launched from this tab comes back finished.
+  final int finishToken;
+
+  const _WeeklyRingCard({
+    required this.viewModel,
+    required this.service,
+    this.finishToken = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1353,6 +1480,7 @@ class _WeeklyRingCard extends StatelessWidget {
                       return service.sessionsForDate(date).any((s) => !s.isEmpty);
                     }(),
                     isToday: wd == todayWd,
+                    finishToken: wd == todayWd ? finishToken : 0,
                   ),
                 ),
             ],
@@ -1425,11 +1553,16 @@ class _DayPip extends StatelessWidget {
   final bool done;
   final bool isToday;
 
+  /// Non-zero (and new) when a workout just finished: today's pip fills
+  /// once. See [_PipFill].
+  final int finishToken;
+
   const _DayPip({
     required this.initial,
     required this.day,
     required this.done,
     required this.isToday,
+    this.finishToken = 0,
   });
 
   @override
@@ -1480,8 +1613,74 @@ class _DayPip extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          pip,
+          done && finishToken != 0
+              ? _PipFill(key: ValueKey(finishToken), child: pip)
+              : pip,
         ],
+      ),
+    );
+  }
+}
+
+// ─── _PipFill ────────────────────────────────────────────────────────────────
+// Moment declaration: workout finished (a rare moment)
+//   trigger: a workout launched from Train comes back finished
+//   change:  today's pip, already filled, grows in from 60% with its check
+//            fading up; it waits for the session to slide away first
+//   duration role: slow (720 ms), the fill itself in the last 460 ms, with
+//            the celebration overshoot
+//   haptic:  none here; the finish screen fired its own on the commit frame
+//   reduced motion: the pip is simply filled
+// Plays once per finish (keyed by the finish token), never loops.
+
+class _PipFill extends StatefulWidget {
+  const _PipFill({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<_PipFill> createState() => _PipFillState();
+}
+
+class _PipFillState extends State<_PipFill> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(vsync: this);
+  late final Animation<double> _grow = CurvedAnimation(
+    parent: _ctrl,
+    curve: const Interval(0.36, 1, curve: KMotion.overshoot),
+  );
+  late final Animation<double> _check = CurvedAnimation(
+    parent: _ctrl,
+    curve: const Interval(0.5, 1, curve: KMotion.easeOut),
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final d = KMotion.of(context, KMotion.slow);
+    if (d == Duration.zero) {
+      _ctrl.value = 1;
+    } else {
+      _ctrl
+        ..duration = d
+        ..forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScaleTransition(
+      scale: _grow.drive(Tween(begin: 0.6, end: 1.0)),
+      child: FadeTransition(
+        opacity: _check.drive(Tween(begin: 0.4, end: 1.0)),
+        child: widget.child,
       ),
     );
   }
@@ -1648,20 +1847,24 @@ class _RecentWorkoutCard extends StatelessWidget {
             children: [
               const Expanded(child: _Eyebrow('Last workout')),
               const SizedBox(width: KSpacing.sm),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  gradient: KShade.raised(KShade.chip),
-                  borderRadius: KRadius.pill,
-                ),
-                child: Text(
-                  dateStr,
-                  style: KText.numSmall.copyWith(
-                    color: KColor.textSecondary,
-                    fontSize: 12,
+              // The date flies into the session page's header.
+              SessionHero(
+                sessionId: session.id,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: KShade.raised(KShade.chip),
+                    borderRadius: KRadius.pill,
+                  ),
+                  child: Text(
+                    dateStr,
+                    style: KText.numSmall.copyWith(
+                      color: KColor.textSecondary,
+                      fontSize: 12,
+                    ),
                   ),
                 ),
               ),

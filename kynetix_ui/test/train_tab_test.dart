@@ -118,6 +118,25 @@ void main() {
     expect(_fadesAbove(tester, find.text('Train')), everyElement(1.0));
   });
 
+  testWidgets('once the title scrolls away a compact Train bar takes over, and it goes back to the top', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: WorkoutScreen()));
+    await tester.pumpAndSettle();
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel(RegExp(r'^Train, .*Back to top$')), findsNothing);
+
+    final pos = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    pos.jumpTo(400);
+    await tester.pump();
+    final bar = find.bySemanticsLabel(RegExp(r'^Train, .*Back to top$'));
+    expect(bar, findsOneWidget);
+
+    await tester.tap(bar);
+    await tester.pumpAndSettle();
+    expect(pos.pixels, 0);
+    expect(find.bySemanticsLabel(RegExp(r'^Train, .*Back to top$')), findsNothing);
+    semantics.dispose();
+  });
+
   for (final (width, scale) in [(320.0, 1.0), (320.0, 2.0), (411.0, 1.5)]) {
     testWidgets('lays out at ${width.toInt()} px and ${scale}x text without overflow', (tester) async {
       tester.view.physicalSize = Size(width, 900);
