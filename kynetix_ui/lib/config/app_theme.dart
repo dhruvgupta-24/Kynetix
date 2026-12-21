@@ -1143,7 +1143,13 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
       mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        AnimatedSwitcher(
+        // The leading slot eases its width, so a label without an icon
+        // slides over smoothly when the spinner arrives (it used to jump
+        // 13 px in one frame).
+        AnimatedSize(
+          duration: KMotion.of(context, KMotion.quick),
+          curve: KMotion.easeOut,
+          child: AnimatedSwitcher(
           duration: KMotion.of(context, KMotion.quick),
           switchInCurve: KMotion.easeOut,
           child: loading
@@ -1159,6 +1165,7 @@ class _KButtonState extends State<KButton> with SingleTickerProviderStateMixin {
                       child: Icon(w.icon, size: 19, color: fg),
                     )
                   : const SizedBox.shrink(key: ValueKey('n')),
+          ),
         ),
         // At large text sizes a label wraps (up to three lines) and the pill
         // grows (minHeight, not a fixed height), so the action stays readable
