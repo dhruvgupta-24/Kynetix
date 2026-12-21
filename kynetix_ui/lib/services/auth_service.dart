@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:google_sign_in/google_sign_in.dart';
-import '../config/supabase_secrets.dart';
+import '../services/google_auth.dart';
 import '../config/supabase_client.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -89,10 +88,7 @@ class AuthService {
 
       // Clear native Google Sign-In cache to show account picker next time
       try {
-        final googleSignIn = GoogleSignIn(
-          serverClientId: SupabaseSecrets.googleWebClientId.isNotEmpty ? SupabaseSecrets.googleWebClientId : null,
-        );
-        await googleSignIn.signOut();
+        await GoogleAuth.signOut();
       } catch (ge) {
         debugPrint('[AuthService] Native Google Sign-In signOut failed (non-blocking): $ge');
       }
@@ -141,29 +137,16 @@ class AuthService {
     debugPrint('[AuthService] Initializing Native Google Sign-In');
     
     try {
-      final googleSignIn = GoogleSignIn(
-        serverClientId: SupabaseSecrets.googleWebClientId.isNotEmpty ? SupabaseSecrets.googleWebClientId : null,
-      );
-
-      final googleUser = await googleSignIn.signIn();
-      if (googleUser == null) {
+      final tokens = await GoogleAuth.signIn();
+      if (tokens == null) {
         debugPrint('[AuthService] Google Sign-In aborted by user');
-        return false;
-      }
-
-      final googleAuth = await googleUser.authentication;
-      final accessToken = googleAuth.accessToken;
-      final idToken = googleAuth.idToken;
-
-      if (idToken == null || accessToken == null) {
-        debugPrint('[AuthService] Missing Google tokens, dropping flow.');
         return false;
       }
 
       await supabase.auth.signInWithIdToken(
         provider: OAuthProvider.google,
-        idToken: idToken,
-        accessToken: accessToken,
+        idToken: tokens.idToken,
+        accessToken: tokens.accessToken,
       );
       
       debugPrint('[AuthService] Native Google Auth successful');

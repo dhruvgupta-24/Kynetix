@@ -1,11 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../config/supabase_secrets.dart';
+import '../services/google_auth.dart';
 import 'auth_service.dart';
 import 'persistence_service.dart';
 import 'user_session_coordinator.dart';
@@ -204,11 +203,7 @@ class AccountDeletionService {
     // Revoke the Google grant too, so the deleted account no longer shows
     // Kynetix as a connected app. Best effort.
     try {
-      await GoogleSignIn(
-        serverClientId: SupabaseSecrets.googleWebClientId.isNotEmpty
-            ? SupabaseSecrets.googleWebClientId
-            : null,
-      ).disconnect();
+      await GoogleAuth.disconnect();
     } catch (_) {}
     try {
       await const AuthService().signOut();

@@ -232,7 +232,7 @@ void main() {
 
       expect(thumb, contains('hasaneyldrm/exercises-dataset@${ExerciseMediaService.datasetCommit}/images/0017-kiJ4Z2K.jpg'));
       expect(gif, contains('hasaneyldrm/exercises-dataset@${ExerciseMediaService.datasetCommit}/videos/0017-kiJ4Z2K.gif'));
-      expect(ExerciseMediaService.attribution, equals('© Gym visual, gymvisual.com'));
+      expect(ExerciseMediaService.attribution, equals('© Gym visual, gymvisual.com · via ExerciseDB (AscendAPI)'));
     });
 
     testWidgets('10. Zero-result state displays Create Custom Exercise CTA without crashing', (tester) async {

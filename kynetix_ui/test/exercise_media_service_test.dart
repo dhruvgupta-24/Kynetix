@@ -78,7 +78,7 @@ void main() {
     });
 
     test('Attribution string is strictly present and unmodified', () {
-      expect(ExerciseMediaService.attribution, equals('© Gym visual, gymvisual.com'));
+      expect(ExerciseMediaService.attribution, equals('© Gym visual, gymvisual.com · via ExerciseDB (AscendAPI)'));
     });
   });
 }

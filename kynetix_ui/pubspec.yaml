@@ -45,7 +45,7 @@ dependencies:
   # Local persistent cache for meal memory
   shared_preferences: ^2.3.2
   supabase_flutter: ^2.12.2
-  google_sign_in: ^6.2.1
+  google_sign_in: ^7.0.0
   url_launcher: ^6.3.2
   app_links: ^6.3.2
   image_picker: ^1.1.2
@@ -78,6 +78,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.13.1
   flutter_native_splash: ^2.4.0
+  google_sign_in_platform_interface: ^3.1.0
 
 # Do NOT re-run flutter_launcher_icons or flutter_native_splash: the Shear
 # icons are hand-built vectors (adaptive + themed monochrome layers, the

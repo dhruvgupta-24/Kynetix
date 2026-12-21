@@ -36,8 +36,10 @@ class ExerciseMediaService {
     return null;
   }
 
-  /// Mandatory GymVisual copyright attribution notice per dataset license.
-  static const String attribution = '© Gym visual, gymvisual.com';
+  /// Credit shown with every exercise image: the media are © Gym visual,
+  /// served from the ExerciseDB set, whose free terms require crediting
+  /// AscendAPI.
+  static const String attribution = '© Gym visual, gymvisual.com · via ExerciseDB (AscendAPI)';
 
   /// Explicit media for the app's own (non-numeric) exercise ids: the
   /// foundational library, the day library and the Developer's Choice split.

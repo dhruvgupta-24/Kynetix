@@ -22,6 +22,10 @@ Get-Process java,javaw,kotlin-daemon -EA 0 | Stop-Process -Force
 
 Copy `build/symbols/<versionCode>` somewhere safe (it is git-ignored). Play gets the Java/Kotlin mapping inside the bundle.
 
+If a build fails inside a plugin right after upgrading it, with Kotlin errors like "Unresolved reference" for types the plugin does define, the plugin's incremental build cache is stale: delete `build/<plugin>` (for example `build/mobile_scanner`) and build again. (Seen 2026-12-21 after mobile_scanner 7.4 to 7.5.)
+
+Google sign-in can only be tried on a build with the real package and a registered signing key (the QA app signs in with email only), so after touching sign-in, test it from Play's internal testing track before production.
+
 ## 3. Release on Play
 
 **Test and release > Production > Create new release**: upload `build/app/outputs/bundle/release/app-release.aab`, keep the release name Play suggests (`<versionCode> (<versionName>)`), write release notes (under 500 characters, plain words, no dashes), **Next**, read every error and warning, **Save**, then send it for review / start the rollout. Watch **Quality > Android vitals** for the first days.
