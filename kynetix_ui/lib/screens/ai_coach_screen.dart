@@ -1850,8 +1850,22 @@ class _KynoTail extends StatelessWidget {
 // Geist throughout, comfortable list rhythm, quiet monochrome bullets, inline
 // code on a neutral fg-tinted pill with tabular figures. Every colour is read
 // from the active palette, so it reads on Carbon and on Paper alike.
+//
+// The sheet is built once per theme and shared: every bubble gets the same
+// instance, so a rebuild never builds or deep-compares ~50 styles per reply.
 
-MarkdownStyleSheet get _kMarkdownSheet => () {
+MarkdownStyleSheet? _markdownSheetCache;
+Object? _markdownSheetKey;
+
+MarkdownStyleSheet _markdownSheet() {
+  final key = (KColor.isDark, KColor.textPrimary, KColor.card, KColor.fg);
+  final cached = _markdownSheetCache;
+  if (cached != null && key == _markdownSheetKey) return cached;
+  _markdownSheetKey = key;
+  return _markdownSheetCache = _buildMarkdownSheet();
+}
+
+MarkdownStyleSheet _buildMarkdownSheet() {
   final p = KText.body.copyWith(fontSize: 15, height: 1.58);
   final codeFill = Color.alphaBlend(
     KColor.fg.withValues(alpha: KColor.isDark ? 0.09 : 0.06),
@@ -1910,7 +1924,7 @@ MarkdownStyleSheet get _kMarkdownSheet => () {
       border: Border(top: BorderSide(color: _hairline())),
     ),
   );
-}();
+}
 
 Widget _noImage(Uri uri, String? title, String? alt) => const SizedBox.shrink();
 
@@ -1922,7 +1936,7 @@ class _MarkdownText extends StatelessWidget {
   Widget build(BuildContext context) {
     return MarkdownBody(
       data: noEmDash(text),
-      styleSheet: _kMarkdownSheet,
+      styleSheet: _markdownSheet(),
       // Never fetch images from model output: a planted instruction (e.g. in
       // a crowd-sourced product name) could put the user's data in an image
       // URL and leak it with zero taps. Links stay inert too (no onTapLink).
@@ -2102,9 +2116,12 @@ class _SendBtn extends StatelessWidget {
   }
 }
 
-// ─── Streaming markdown: MarkdownText + blinking cursor ───────────────────────
-// The markdown only rebuilds when the text changes or the cursor flips (not
-// every animation frame). Blink is gated; a static cursor shows otherwise.
+// ─── Streaming markdown ───────────────────────────────────────────────────────
+// The reply as it streams. Blocks that can no longer change are parsed once
+// and their widgets reused as-is; only the block still being written is
+// parsed again per token. Laid out exactly like one MarkdownBody (the same
+// gap between top-level blocks), so nothing moves when the finished reply
+// replaces it. No cursor: the growing text and "Answering…" show progress.
 
 class _StreamingMarkdown extends StatefulWidget {
   final String text;
@@ -2114,36 +2131,102 @@ class _StreamingMarkdown extends StatefulWidget {
   State<_StreamingMarkdown> createState() => _StreamingMarkdownState();
 }
 
-class _StreamingMarkdownState extends State<_StreamingMarkdown>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _cursorCtrl = AnimationController(
-    vsync: this, duration: KMotion.emphasized,
-  )..addListener(_onTick);
-  bool _showBar = true;
+class _StreamingMarkdownState extends State<_StreamingMarkdown> {
+  /// Finished blocks, built once.
+  final List<Widget> _done = [];
 
-  void _onTick() {
-    final next = _cursorCtrl.value > 0.5;
-    if (next != _showBar) setState(() => _showBar = next);
+  /// Where the finished blocks end in the text.
+  int _doneEnd = 0;
+  String _seen = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _advance(widget.text);
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allowed = KMotion.ambientAllowed(context);
-    if (allowed && !_cursorCtrl.isAnimating) _cursorCtrl.repeat(reverse: true);
-    if (!allowed && _cursorCtrl.isAnimating) {
-      _cursorCtrl.stop();
-      _showBar = true;
+  void didUpdateWidget(covariant _StreamingMarkdown old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) _advance(widget.text);
+  }
+
+  void _advance(String text) {
+    if (!text.startsWith(_seen)) {
+      // Not a continuation (a new reply): start over.
+      _done.clear();
+      _doneEnd = 0;
     }
+    _seen = text;
+    final split = splitFinishedMarkdown(text, from: _doneEnd);
+    for (final block in split.blocks) {
+      _done.add(_MarkdownText(block));
+    }
+    _doneEnd = split.end;
   }
-
-  @override
-  void dispose() { _cursorCtrl.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
-    return _MarkdownText(widget.text + (_showBar ? ' ▍' : '  '));
+    final tail = widget.text.substring(_doneEnd);
+    final gap = _markdownSheet().blockSpacing ?? 8;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < _done.length; i++) ...[
+          if (i > 0) SizedBox(height: gap),
+          _done[i],
+        ],
+        if (tail.trim().isNotEmpty) ...[
+          if (_done.isNotEmpty) SizedBox(height: gap),
+          _MarkdownText(tail),
+        ],
+      ],
+    );
   }
+}
+
+final RegExp _mdFence = RegExp(r'^\s{0,3}(```|~~~)');
+final RegExp _mdListItem = RegExp(r'^\s{0,3}([-*+]|\d{1,9}[.)])(\s|$)');
+
+/// Splits streamed markdown into blocks that can no longer change, and
+/// where the block still being written starts ([end]). A block is finished
+/// once a blank line follows it outside a code fence and the next block has
+/// begun. A list stays whole while the next block could still be one of its
+/// items. Scanning starts at [from], the [end] of an earlier call (or 0);
+/// a line counts only once its newline has arrived.
+@visibleForTesting
+({List<String> blocks, int end}) splitFinishedMarkdown(String text, {int from = 0}) {
+  final blocks = <String>[];
+  var blockStart = from;
+  var blockEnd = -1; // set when a blank line closes the current block
+  var hasContent = false;
+  var inFence = false;
+  var lineStart = from;
+  while (true) {
+    final nl = text.indexOf('\n', lineStart);
+    if (nl == -1) break;
+    final line = text.substring(lineStart, nl);
+    if (_mdFence.hasMatch(line)) inFence = !inFence;
+    final blank = line.trim().isEmpty;
+    if (blank && !inFence) {
+      if (hasContent && blockEnd == -1) blockEnd = lineStart;
+    } else {
+      if (blockEnd != -1) {
+        // The next block begins here.
+        final prev = text.substring(blockStart, blockEnd).trimRight();
+        final joinsList = _mdListItem.hasMatch(line) || line.startsWith(' ') || line.startsWith('\t');
+        if (!(joinsList && prev.split('\n').any(_mdListItem.hasMatch))) {
+          blocks.add(prev);
+          blockStart = lineStart;
+        }
+        blockEnd = -1;
+      }
+      hasContent = true;
+    }
+    lineStart = nl + 1;
+  }
+  return (blocks: blocks, end: blockStart);
 }
 
 // ─── ChatGPT plan status ──────────────────────────────────────────────────────
