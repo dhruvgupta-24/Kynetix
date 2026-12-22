@@ -985,6 +985,14 @@ class _GymCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // A workout answers the question, and outranks any pick made here:
+          // say so instead of offering choices that would change nothing.
+          if (fromSession)
+            _TrainedFact(
+              name: gym.splitDayName,
+              logged: WorkoutService.instance.sessionFor(date)?.isEmpty == false,
+            )
+          else
           // Header row with toggle
           Row(
             children: [
@@ -996,12 +1004,7 @@ class _GymCard extends StatelessWidget {
                       header: true,
                       child: Text('Did you train?', style: KText.h2.copyWith(fontSize: 18)),
                     ),
-                    if (fromSession && gym.splitDayName != null)
-                      Text(
-                        '${gym.splitDayName}, from your logged workout',
-                        style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
-                      )
-                    else if (isPrefilled && gym.splitDayName != null)
+                    if (isPrefilled && gym.splitDayName != null)
                       Text(
                         WorkoutService.instance.isSetupDone
                             ? '${gym.splitDayName}, from your split'
@@ -1023,23 +1026,24 @@ class _GymCard extends StatelessWidget {
                 // Dense defaults to 44 dp; every target here is 48.
                 height: 48,
                 segmentWidth: 56,
-                onChanged: (yes) {
-                  if (!yes && fromSession) {
-                    showKToast(context, 'A workout is logged for this day. Delete it in Train to make it a rest day.');
-                    return;
-                  }
-                  _toggleGym(yes);
-                },
+                onChanged: _toggleGym,
               ),
             ],
           ),
 
           // Workout type chips (only shown when gym = yes)
-          EaseSize(
-            count: didGym ? 1 : 0,
-            child: !didGym
-                ? const SizedBox(width: double.infinity)
-                : Builder(
+          if (!fromSession)
+            EaseSize(
+              count: didGym ? 1 : 0,
+              child: didGym ? _choices(gym) : const SizedBox(width: double.infinity),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The split's days and the two plain ones, as chips.
+  Widget _choices(GymDay gym) => Builder(
                     builder: (context) {
                       // Get exact unique split names from user's current configuration.
                       final exactSplitDays = WorkoutService.instance.trainingDays
@@ -1093,7 +1097,39 @@ class _GymCard extends StatelessWidget {
                         ],
                       );
                     },
-                  ),
+                  );
+}
+
+/// "You trained. Chest + Triceps, from your logged workout."
+class _TrainedFact extends StatelessWidget {
+  const _TrainedFact({required this.name, required this.logged});
+  final String? name;
+
+  /// Finished and saved, rather than still going.
+  final bool logged;
+
+  @override
+  Widget build(BuildContext context) {
+    final how = logged ? 'from your logged workout' : 'workout in progress';
+    return MergeSemantics(
+      child: Row(
+        children: [
+          Icon(logged ? Icons.check_circle_rounded : Icons.timelapse_rounded, size: 22, color: KColor.textPrimary),
+          const SizedBox(width: KSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(logged ? 'You trained' : 'Training now', style: KText.h2.copyWith(fontSize: 18)),
+                ),
+                Text(
+                  name == null ? '${how[0].toUpperCase()}${how.substring(1)}' : '$name, $how',
+                  style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
+                ),
+              ],
+            ),
           ),
         ],
       ),
