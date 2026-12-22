@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/nutrition_result.dart';
-import 'package:kynetix/screens/dashboard_screen.dart' show nutritionQualityNotes;
+import 'package:kynetix/screens/dashboard_screen.dart' show FuelLabel, nutritionQualityNotes;
 import 'package:kynetix/services/coach_service.dart';
 import 'package:kynetix/services/day_fuel.dart';
 import 'package:kynetix/services/nutrition_target_engine.dart';
@@ -67,6 +67,27 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     });
+  });
+
+  testWidgets('tapping the rings asks about protein, and they come back by themselves', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: FuelLabel(title: 'Fuel', consumedCal: 415, targetCal: 2520, consumedPro: 44, targetPro: 137),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('kcal left'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(find.text('kcal left')));
+    await tester.pumpAndSettle();
+    expect(find.text('g protein left'), findsOneWidget);
+    // What is spoken never depends on the tap.
+    expect(find.bySemanticsLabel(RegExp('2,105 kcal left.*93 grams left')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('kcal left'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the log tiles say what they do, act once, and rest after their play', (tester) async {

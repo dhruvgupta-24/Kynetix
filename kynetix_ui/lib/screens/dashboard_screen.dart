@@ -2161,7 +2161,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
 // one line each for calories and protein. The title row and any footer sit on
 // the page just outside the card. Shared by the dashboard and the day screen.
 
-class FuelLabel extends StatelessWidget {
+class FuelLabel extends StatefulWidget {
   const FuelLabel({
     super.key,
     required this.title,
@@ -2204,7 +2204,38 @@ class FuelLabel extends StatelessWidget {
   final String? centreNote;
 
   @override
+  State<FuelLabel> createState() => _FuelLabelState();
+}
+
+class _FuelLabelState extends State<FuelLabel> {
+  /// A tap on the rings asks about protein: the centre rolls to it and the
+  /// calorie ring steps back, for a few seconds or until the next tap.
+  bool _protein = false;
+  Timer? _back;
+
+  void _tapRings() {
+    if (widget.targetPro.round() <= 0) return;
+    KHaptics.select();
+    _back?.cancel();
+    setState(() => _protein = !_protein);
+    if (_protein) {
+      _back = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _protein = false);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _back?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final FuelLabel(
+      :title, :consumedCal, :targetCal, :consumedPro, :targetPro, :trailing, :footer, :sweepIn, :centreNote,
+    ) = widget;
     // Integer maths on the printed numbers, so "eaten + left = target" always
     // holds on screen.
     final tCal = targetCal.round();
@@ -2231,8 +2262,9 @@ class FuelLabel extends StatelessWidget {
       letterSpacing: -2.0,
       height: 1.0,
     );
-    final centreColor = calOver ? KColor.ember : KColor.textPrimary;
-    final centreLabel = centreNote ?? (!hasCal ? 'kcal eaten' : (calOver ? 'kcal over' : 'kcal left'));
+    final pro = _protein && hasPro;
+    final centreColor = pro ? KColor.textPrimary : (calOver ? KColor.ember : KColor.textPrimary);
+    final centreLabel = pro ? (proHit ? 'g protein, hit' : 'g protein left') : centreNote ?? (!hasCal ? 'kcal eaten' : (calOver ? 'kcal over' : 'kcal left'));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2262,12 +2294,23 @@ class FuelLabel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
-                    child: _maybeHero(context, KDabbaRings(
+                    child: Pressable(
+                      onTap: _tapRings,
+                      scale: 0.985,
+                      borderRadius: KRadius.pill,
+                      child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: pro ? 1 : 0),
+                      duration: KMotion.of(context, KMotion.standard),
+                      curve: KMotion.easeOut,
+                      builder: (context, aside, _) => _maybeHero(context, KDabbaRings(
                       size: 220,
                       stroke: 16,
                       sweepIn: sweepIn,
                       rings: [
-                        KRingSpec(calRatio, calOver ? KRingColors.over : KRingColors.calories),
+                        KRingSpec(calRatio, [
+                          for (final c in calOver ? KRingColors.over : KRingColors.calories)
+                            Color.lerp(c, KColor.track, 0.72 * aside)!,
+                        ]),
                         KRingSpec(proRatio, KRingColors.protein),
                       ],
                       child: Column(
@@ -2285,7 +2328,7 @@ class FuelLabel extends StatelessWidget {
                               duration: KMotion.of(context, KMotion.quick),
                               curve: KMotion.easeOut,
                               builder: (context, color, _) => KRollingNumber.int(
-                                hasCal ? calLeft : consumedCal,
+                                pro ? (proHit ? consumedPro : proLeft) : (hasCal ? calLeft : consumedCal),
                                 style: centre.copyWith(color: color),
                                 alignment: Alignment.center,
                               ),
@@ -2305,6 +2348,8 @@ class FuelLabel extends StatelessWidget {
                         ],
                       ),
                     )),
+                    ),
+                    ),
                   ),
                   const SizedBox(height: KSpacing.xl),
                   // Side by side; at large text sizes the two lines stack so
@@ -2349,7 +2394,7 @@ class FuelLabel extends StatelessWidget {
         ),
         if (footer != null) ...[
           const SizedBox(height: KSpacing.md),
-          footer!,
+          footer,
         ],
       ],
     );
@@ -2374,7 +2419,7 @@ class FuelLabel extends StatelessWidget {
   }
 
   Widget _maybeHero(BuildContext context, KDabbaRings rings) {
-    final tag = heroTag;
+    final tag = widget.heroTag;
     if (tag == null) return rings;
     final nav = Navigator.maybeOf(context);
     return Hero(
