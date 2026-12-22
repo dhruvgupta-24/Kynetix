@@ -1,6 +1,6 @@
 # Kynetix Privacy Policy
 
-**Effective date:** 20 December 2026
+**Effective date:** 22 December 2026
 
 Kynetix is a fitness and nutrition app for Android. It helps you log meals and workouts, estimate calories and protein, and get coaching from Kyno, the app's AI coach. This policy explains what we collect, why, who it goes to, how long we keep it, and the choices you have.
 
@@ -122,7 +122,7 @@ Kynetix uses third-party AI models to estimate nutrition and to power Kyno. AI f
 **Who processes it**
 
 - **Google (Gemini API), Groq and OpenRouter.** Our servers send each request to one of these. OpenRouter passes requests on to the company that makes the chosen model, for example Google, NVIDIA or DeepSeek.
-- **OpenAI's API, for teen accounts only.** Requests from teen mode (ages 13 to 17) go to OpenAI's API using Kynetix's own key, plus OpenAI's moderation check on messages to Kyno. OpenAI does not use API data to train its models by default and keeps it for up to 30 days for abuse monitoring.
+- **OpenAI's API, for teen accounts only.** Messages from teen accounts (ages 13 to 17) to Kyno are screened by OpenAI's moderation check using Kynetix's own key, and some teen requests may be answered through OpenAI's API. OpenAI does not use API data to train its models by default and keeps it for up to 30 days for abuse monitoring.
 - **OpenAI, only if you choose "Connect ChatGPT".** Your requests then go to OpenAI using your own ChatGPT account, and OpenAI's handling follows your ChatGPT settings and OpenAI's privacy policy. We ask OpenAI not to store these conversations. We store the sign-in tokens needed to make requests for you on our servers and delete them when you disconnect.
 
 These providers are based outside India, mainly in the United States.
@@ -130,7 +130,7 @@ These providers are based outside India, mainly in the United States.
 **Our commitments**
 
 - We do not train AI models on your data, and we never sell it.
-- Each AI provider handles requests under its own terms, and those terms differ. Kyno runs mostly on providers' free tiers. On some of them, including Google's Gemini API free tier and some free models on OpenRouter, the provider may keep requests and use them to improve its own products and models. Others keep request data only for a short time, for example to prevent abuse.
+- Each AI provider handles requests under its own terms, and those terms differ. Kyno runs mostly on providers' free tiers. Kyno chats and weekly summaries, which include your history, go only to providers that don't train on them; Google's free tier only gets one-off requests, such as a meal you type or a photo you send. On some of them, including Google's Gemini API free tier and some free models on OpenRouter, the provider may keep requests and use them to improve its own products and models. Others keep request data only for a short time, for example to prevent abuse.
 - If you'd rather your requests stayed out of that, connect your own ChatGPT account (your requests then follow your ChatGPT settings, and we ask OpenAI not to store them), or don't use the AI features. Everything else in Kynetix works without them.
 - AI numbers are estimates and can be wrong. You can always edit them, and your edits are what Kynetix saves.
 - Kyno does not give medical advice, diagnosis or treatment. Talk to a qualified doctor or dietitian before major changes to your diet or training, especially if you have a medical condition, are pregnant, or have a history of disordered eating.
@@ -176,7 +176,7 @@ Some of these services process data outside India, in particular the AI provider
 - **ChatGPT connection tokens** are deleted as soon as you disconnect.
 - **Photos** you send to Kyno are not stored by us.
 - **Kyno chat history** is not stored by us.
-- **Data on your phone** is cleared when you sign out, delete your account or uninstall the app.
+- **Data on your phone** stays in the app's private storage, kept separately for each account, so your log is there when you sign back in. Another account signing in on the same phone can't see it. It is wiped from the phone when you delete your account, and removed when you uninstall the app.
 
 ---
 
