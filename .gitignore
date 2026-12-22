@@ -79,3 +79,6 @@ tools/ops/backups/
 # A real meal history (names removed) used by real_system_verification_test:
 # local only, never published. The suite skips when it is missing.
 kynetix_ui/test/fixtures/real_history_anonymized.json
+
+# Deck export bundle (scripts/export-deck.mjs); the PNGs beside it are the record.
+docs/store/export.zip

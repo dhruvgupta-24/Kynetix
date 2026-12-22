@@ -33,6 +33,12 @@ as the demo account (see `kynetix_ui/tool/store_demo/`):
    show the phone owner's own photos and widgets. Cut them out (`-ss`) and
    delete the raw file.
 
+If a clip or screenshot was captured with a different demo clock, repaint the
+clock from one with the right time instead of re-recording:
+`python clockfix.py video REF.png in.mp4 out.mp4` or
+`python clockfix.py png REF.png shot.png` (dark screens; it redraws the digits
+over each frame's own status-bar background).
+
 Each scene in `SCENES` lists its clip segments as `[from, to, speed]`.
 
 ## Music
