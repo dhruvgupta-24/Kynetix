@@ -1,7 +1,9 @@
-import 'dart:async' show Timer;
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
-import '../widgets/k_badge_medal.dart';
+import '../widgets/analytics_charts.dart' show shortDate;
+import '../widgets/badge_book.dart';
+import '../widgets/k_equal_height_row.dart';
 import '../ui/k_rolling.dart';
 import '../ui/k_segmented.dart';
 import '../ui/k_text_morph.dart';
@@ -41,9 +43,6 @@ class _InsightsScreenState extends State<InsightsScreen>
   String? _selectedMonthKey;
   String? _selectedYearKey;
 
-  // Cache achievements in local state to preserve "isNew" flag during this screen session
-  List<Achievement> _localAchievements = [];
-
   bool _isRecomputing = false;
 
   // ── UI-only state ──
@@ -62,10 +61,6 @@ class _InsightsScreenState extends State<InsightsScreen>
 
   /// Spins the refresh glyph while a recompute is in flight.
   late final AnimationController _spin;
-
-  /// Marks achievements viewed after the pulse; cancelled on dispose so a
-  /// quick visit never leaves a timer behind.
-  Timer? _viewedTimer;
 
   /// What the report reads besides the report itself (streaks, a week's
   /// training days and outcomes, records, training trends, badge progress),
@@ -89,7 +84,6 @@ class _InsightsScreenState extends State<InsightsScreen>
 
     InsightsReportService.instance.addListener(_onInsightsChanged);
     WorkoutService.instance.addListener(_onWorkoutsChanged);
-    _localAchievements = List.from(InsightsReportService.instance.achievements);
     _initializeSelectedKeys();
 
     // Trigger recompute if necessary on screen init
@@ -102,20 +96,12 @@ class _InsightsScreenState extends State<InsightsScreen>
         }
       }).ignore();
     }
-
-    // Mark achievements as viewed after a 3-second delay so user sees the pulse animation
-    _viewedTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) {
-        InsightsReportService.instance.markAchievementsViewed();
-      }
-    });
   }
 
   @override
   void dispose() {
     InsightsReportService.instance.removeListener(_onInsightsChanged);
     WorkoutService.instance.removeListener(_onWorkoutsChanged);
-    _viewedTimer?.cancel();
     _spin.dispose();
     super.dispose();
   }
@@ -124,7 +110,6 @@ class _InsightsScreenState extends State<InsightsScreen>
     if (mounted) {
       setState(() {
         _memo.clear();
-        _localAchievements = List.from(InsightsReportService.instance.achievements);
         _initializeSelectedKeys();
         _initialLoading = false;
         _recoveryFuture = null;
@@ -178,11 +163,9 @@ class _InsightsScreenState extends State<InsightsScreen>
       final profile = currentUserProfile;
       if (profile != null) {
         await InsightsReportService.instance.forceRecompute(profile);
-        // Refresh local achievements copy in case new ones were earned
         if (mounted) {
           setState(() {
             _memo.clear();
-            _localAchievements = List.from(InsightsReportService.instance.achievements);
             _initializeSelectedKeys();
             _recoveryFuture = null;
           });
@@ -223,15 +206,6 @@ class _InsightsScreenState extends State<InsightsScreen>
     final year = parts[0];
     final monthInt = int.tryParse(parts[1]) ?? 1;
     return '${_kMonthsLong[monthInt - 1]} $year';
-  }
-
-  String _friendlyAge(DateTime? dt) {
-    if (dt == null) return 'not yet';
-    final diff = DateTime.now().difference(dt);
-    if (diff.inSeconds < 60) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
   }
 
   String _verdict(int score) {
@@ -341,7 +315,37 @@ class _InsightsScreenState extends State<InsightsScreen>
 
   // ─── Shared UI blocks ────────────────────────────────────────────────────────
 
-  Widget _buildConsistencyHeroCard(ConsistencyScore score, PeriodDelta? delta) {
+  /// One period's report as whole days, which is how anyone thinks of a week.
+  InsightsTally _weekTally(WeeklyReport r) =>
+      InsightsTally.of(r.consistencyScore, logged: r.loggedDaysCount, trained: r.gymDaysCount);
+
+  InsightsTally _monthTally(MonthlyReport r) =>
+      InsightsTally.of(r.consistencyScore, logged: r.totalLoggedDays, trained: r.totalGymDays);
+
+  /// The training the profile asks for in [days] days: "4 to 5" for a week,
+  /// about so many for longer.
+  String? _planFor(int days) {
+    final p = currentUserProfile;
+    if (p == null || p.workoutDaysMax <= 0) return null;
+    if (days == 7) {
+      return p.workoutDaysMin == p.workoutDaysMax ? '${p.workoutDaysMax}' : '${p.workoutDaysMin} to ${p.workoutDaysMax}';
+    }
+    return 'about ${((p.workoutDaysMin + p.workoutDaysMax) / 2 * days / 7).round()}';
+  }
+
+  /// The score, what it is made of, and the runs going right now.
+  ///
+  /// [before] is the report this one is measured against and [beforeName]
+  /// what to call it ("the week before"); without one nothing is compared.
+  /// [last] is the period's final day: while it is still ahead, days are not
+  /// compared, since three days against seven would only read as a slump.
+  Widget _buildHeroCard({
+    required InsightsTally tally,
+    required int planDays,
+    required DateTime last,
+    InsightsTally? before,
+    String beforeName = '',
+  }) {
     // Each streak walks back day by day through the targets: once per data
     // change, not once per build.
     final streaks = _memoised('streaks', () {
@@ -353,12 +357,16 @@ class _InsightsScreenState extends State<InsightsScreen>
         calorie: profile != null ? svc.getCalorieStreak(profile) : 0,
       );
     });
-    final scoreDelta = delta?.consistencyScoreDelta;
+    final score = tally.score;
+    final plan = _planFor(planDays);
+    final now = DateTime.now();
+    final left = DateTime.utc(last.year, last.month, last.day).difference(DateTime.utc(now.year, now.month, now.day)).inDays;
+    final running = left > 0;
 
     return KCard(
       padding: const EdgeInsets.all(KSpacing.xl),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
@@ -381,126 +389,105 @@ class _InsightsScreenState extends State<InsightsScreen>
                       const SizedBox(height: 2),
                       Text(
                         '/100',
-                        style: KText.caption.copyWith(
-                          color: KColor.textMuted,
-                          fontFeatures: _kTabular,
-                        ),
+                        style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: _kTabular),
                       ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(width: KSpacing.lg),
+              const SizedBox(width: KSpacing.xl),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Consistency score', style: KText.caption.copyWith(color: KColor.textSecondary)),
-                    const SizedBox(height: 6),
                     Text(_verdict(score.score), style: KText.h2),
-                    if (scoreDelta != null && scoreDelta != 0) ...[
-                      const SizedBox(height: KSpacing.sm),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _buildDeltaChip(scoreDelta),
-                          Text('vs previous', style: KText.caption.copyWith(fontSize: 11)),
-                        ],
-                      ),
-                    ],
+                    const SizedBox(height: 4),
+                    Text(
+                      running
+                          ? 'So far, with ${plural(left, 'day')} still to go.'
+                          : before == null
+                              ? 'Your consistency score, out of 100.'
+                              : insightsScoreLine(score.score - before.score.score, than: beforeName),
+                      style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary),
+                    ),
                   ],
                 ),
               ),
             ],
           ),
           const SizedBox(height: KSpacing.xl),
-          const _Hairline(),
+          const KHairline(),
           const SizedBox(height: KSpacing.lg),
-          // Calories wear the accent and protein wears ink; the rest are ink
-          // tints so the accent keeps one meaning. Every bar has its label.
-          _buildMetricRow('Tracking consistency', score.loggingConsistency,
-              '${(score.loggingConsistency * 100).round()}%', KColor.textPrimary, [KColor.fiber, KColor.fiber]),
-          _buildMetricRow('Protein target hit rate', score.proteinAdherence,
-              '${(score.proteinAdherence * 100).round()}%', KColor.protein, KGradient.protein),
-          _buildMetricRow('Calorie target hit rate', score.calorieAdherence,
-              '${(score.calorieAdherence * 100).round()}%', KColor.calorie, KGradient.fuel),
-          _buildMetricRow('Workout consistency', score.gymAttendance,
-              '${(score.gymAttendance * 100).round()}%', KColor.textPrimary, [KColor.fat, KColor.fat]),
-          if (score.mealQuality > 0)
-            _buildMetricRow('Meal quality', score.mealQuality,
-                '${(score.mealQuality * 100).round()}', KColor.textPrimary, [KColor.carbs, KColor.carbs]),
-          _buildDeltaStrips(delta),
-          const SizedBox(height: KSpacing.lg),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildStreakChip('Log streak', streaks.logging, KColor.textSecondary, Icons.local_fire_department_rounded),
-              const SizedBox(width: KSpacing.sm),
-              _buildStreakChip('Protein streak', streaks.protein, KColor.protein, Icons.bolt_rounded),
-              const SizedBox(width: KSpacing.sm),
-              _buildStreakChip('Calorie streak', streaks.calorie, KColor.calorie, Icons.track_changes_rounded),
-            ],
+          // Calories wear the accent and protein its own colour; the rest are
+          // ink tints, so each hue keeps one meaning. Every bar has its words.
+          _buildMetricRow('Logged meals', score.loggingConsistency, tally.logged, ' of ${plural(tally.days, 'day')}',
+              KColor.textPrimary, [KColor.fiber, KColor.fiber]),
+          _buildMetricRow('Hit protein', score.proteinAdherence, tally.protein, tally.ofLogged, KColor.protein, KGradient.protein),
+          _buildMetricRow('Hit calories', score.calorieAdherence, tally.calories, tally.ofLogged, KColor.calorie, KGradient.fuel),
+          _buildMetricRow('Trained', score.gymAttendance, tally.trained,
+              '${tally.trained == 1 ? ' day' : ' days'}${plan == null ? '' : ', plan is $plan'}', KColor.textPrimary, [KColor.fat, KColor.fat]),
+          _ease(
+            score.mealQuality > 0
+                ? _buildMetricRow('Meal quality', score.mealQuality, tally.quality, ' out of 100', KColor.textPrimary,
+                    [KColor.carbs, KColor.carbs])
+                : const SizedBox(width: double.infinity),
           ),
+          _ease(
+            before == null || running
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: KSpacing.xs, bottom: KSpacing.lg),
+                    child: Text(
+                      insightsChangeLine(tally, before, than: beforeName),
+                      style: KText.body.copyWith(fontSize: 13.5, height: 1.5, color: KColor.textSecondary),
+                    ),
+                  ),
+          ),
+          const KHairline(),
+          const SizedBox(height: KSpacing.lg),
+          Text('Days in a row, right now', style: KText.caption.copyWith(color: KColor.textMuted)),
+          const SizedBox(height: KSpacing.md),
+          _Trio([
+            _TrioItem('${streaks.logging}', 'Logging', KColor.textPrimary),
+            _TrioItem('${streaks.protein}', 'Protein', KColor.protein),
+            _TrioItem('${streaks.calorie}', 'Calories', KColor.calorie),
+          ]),
         ],
       ),
     );
   }
 
-  Widget _buildStreakChip(String label, int count, Color color, IconData icon) {
-    final unit = count == 1 ? 'day' : 'days';
-    return Expanded(
-      child: Semantics(
-        label: '$label: $count $unit',
-        excludeSemantics: true,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-          decoration: BoxDecoration(
-            gradient: KShade.raised(KShade.chip),
-            borderRadius: KRadius.sm,
-            border: Border.all(color: _hairlineColor(), width: 1),
-          ),
-          child: Column(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(height: 6),
-              Text('$count', style: KText.numMedium.copyWith(fontSize: 22, color: KColor.textPrimary)),
-              Text(unit, style: KText.caption.copyWith(fontSize: 11, color: KColor.textMuted)),
-              const SizedBox(height: 6),
-              Text(
-                label,
-                style: KText.caption.copyWith(fontSize: 11, color: KColor.textSecondary),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMetricRow(String label, double value, String detail, Color accent, List<Color> gradient) {
+  /// "Hit protein" on the left, "4 of 6 logged days" on the right, a bar
+  /// under both. The count rolls when the period changes.
+  Widget _buildMetricRow(String label, double value, int count, String rest, Color accent, List<Color> gradient) {
     // Keyed by its label, so a row that only some periods have (meal
     // quality) never makes the others start over.
     return Padding(
       key: ValueKey('metric|$label'),
-      padding: const EdgeInsets.only(bottom: KSpacing.md),
+      padding: const EdgeInsets.only(bottom: KSpacing.lg),
       child: Semantics(
-        label: '$label: $detail',
+        label: '$label: $count$rest',
         excludeSemantics: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(child: Text(label, style: KText.caption.copyWith(color: KColor.textSecondary))),
-                const SizedBox(width: KSpacing.sm),
-                KRollingNumber(detail, style: KText.numSmall.copyWith(fontSize: 14, color: accent)),
-              ],
+            _Ends(
+              Text(label, style: KText.bodyMedium),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  KRollingNumber.int(count, style: KText.numSmall.copyWith(fontSize: 14.5, height: 1.4, color: accent)),
+                  Flexible(
+                    child: Text(
+                      rest,
+                      style: KText.caption.copyWith(fontSize: 13, height: 1.5, color: KColor.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 7),
             KBar(progress: value, colors: gradient, height: 6),
           ],
         ),
@@ -508,138 +495,31 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
-  Widget _buildDeltaChip(int delta) {
-    final isPositive = delta > 0;
-    if (delta == 0) return const SizedBox.shrink();
-    final color = isPositive ? KColor.success : KColor.danger;
-
-    return Semantics(
-      label: '${isPositive ? 'Up' : 'Down'} ${delta.abs()} points',
-      excludeSemantics: true,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: KRadius.pill,
-          border: Border.all(color: color.withValues(alpha: 0.3), width: 1),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(isPositive ? Icons.north_east_rounded : Icons.south_east_rounded, size: 12, color: color),
-            const SizedBox(width: 3),
-            Text(
-              '${isPositive ? '+' : ''}$delta',
-              style: KText.numSmall.copyWith(fontSize: 11.5, color: color),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTopImprovementCard(TopImprovement? improvement) {
-    if (improvement == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: KSpacing.md),
-      child: _InferenceCallout(
-        icon: Icons.trending_up_rounded,
-        eyebrow: 'Top improvement',
-        message: improvement.label,
-        color: KColor.success,
-      ),
-    );
-  }
-
-  Widget _buildRegressionsList(List<RegressionAlert> regressions) {
-    if (regressions.isEmpty) return const SizedBox.shrink();
-    return Column(
-      children: [
-        for (final alert in regressions)
-          Padding(
-            padding: const EdgeInsets.only(top: KSpacing.md),
-            child: _InferenceCallout(
-              icon: Icons.flag_rounded,
-              eyebrow: 'Area to improve',
-              message: alert.message,
-              color: KColor.warning,
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildDeltaStrips(PeriodDelta? delta) {
-    if (delta == null) return const SizedBox.shrink();
-
-    Widget? buildStrip(String label, double? dVal) {
-      if (dVal == null || dVal == 0.0) return null;
-      final isPositive = dVal > 0;
-      final pct = (dVal * 100).round().abs();
-      final color = isPositive ? KColor.success : KColor.danger;
-      final sign = isPositive ? '+' : '-';
-
-      return Semantics(
-        label: '$label ${isPositive ? 'up' : 'down'} $pct percent',
-        excludeSemantics: true,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.08),
-            borderRadius: KRadius.pill,
-            border: Border.all(color: color.withValues(alpha: 0.22), width: 1),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(isPositive ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 12, color: color),
-              const SizedBox(width: 4),
-              Text(
-                '$label $sign$pct%',
-                style: KText.numSmall.copyWith(fontSize: 11.5, color: color),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final strips = <Widget>[
-      ?buildStrip('Protein', delta.proteinAdherenceDelta),
-      ?buildStrip('Calories', delta.calorieAdherenceDelta),
-      ?buildStrip('Logging', delta.loggingConsistencyDelta),
-      if (delta.mealQualityDelta != null)
-        ?buildStrip('Meal quality', delta.mealQualityDelta! / 100.0),
-    ];
-    if (strips.isEmpty) return const SizedBox.shrink();
-
-    return Padding(
-      padding: const EdgeInsets.only(top: KSpacing.xs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Change vs previous', style: KText.caption.copyWith(color: KColor.textSecondary)),
-          const SizedBox(height: KSpacing.sm),
-          Wrap(spacing: KSpacing.sm, runSpacing: KSpacing.sm, children: strips),
-        ],
-      ),
-    );
-  }
-
   // ─── Section scaffolding ────────────────────────────────────────────────────
 
-  Widget _kynoReadHeading() => _SectionHeading(
-        eyebrow: 'Interpretation',
-        title: "Kyno's read",
-        caption: 'What your numbers hint at. Coaching, not measurements.',
-        icon: Icons.lightbulb_outline_rounded,
-      );
+  static const double _sectionGap = KSpacing.xxxl + KSpacing.xs;
 
-  Widget _numbersHeading() => _SectionHeading(
-        eyebrow: 'Measured',
-        title: 'The numbers',
-        caption: 'Straight from your logs and sessions.',
-        icon: Icons.insights_rounded,
+  /// Eases a part whose height differs between two periods, so tapping
+  /// through weeks slides what is below it instead of making it jump.
+  Widget _ease(Widget child) => KEaseSize(alignment: Alignment.topCenter, child: child);
+
+  /// Words that belong to one period: they crossfade when it changes, while
+  /// the numbers around them roll.
+  Widget _swap(String period, Widget child) => _ease(
+        AnimatedSwitcher(
+          duration: KMotion.of(context, KMotion.quick),
+          switchInCurve: KMotion.easeOut,
+          switchOutCurve: KMotion.easeOut,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: Alignment.topCenter,
+            children: [
+              // Leaving words never hold the space open.
+              for (final p in previous) Positioned(top: 0, left: 0, right: 0, child: p),
+              ?current,
+            ],
+          ),
+          child: KeyedSubtree(key: ValueKey(period), child: child),
+        ),
       );
 
   // ─── Week View ──────────────────────────────────────────────────────────────
@@ -649,21 +529,18 @@ class _InsightsScreenState extends State<InsightsScreen>
       return _buildEmptyState('Log meals on 3 or more days this week and your report shows up here.');
     }
 
-    final aiSummary = InsightsReportService.instance.aiSummaryFor(report.weekKey);
-    final showNarrative = aiSummary != null && aiSummary.narrative.isNotEmpty && !aiSummary.isStale;
-    final hasCoaching = report.coachingWhatWentWell.isNotEmpty ||
-        report.coachingNeedsImprovement.isNotEmpty ||
-        report.coachingRecommendations.isNotEmpty;
-    final hasInference = showNarrative ||
-        report.topImprovement != null ||
-        report.regressions.isNotEmpty ||
-        hasCoaching;
+    final service = InsightsReportService.instance;
+    final aiSummary = service.aiSummaryFor(report.weekKey);
+    final narrative = aiSummary != null && !aiSummary.isStale ? aiSummary.narrative : '';
+    final keys = service.weeklyCache.keys;
+    final before = report.deltaVsPrior == null ? null : service.weeklyCache[insightsPeriodStep(keys, report.weekKey, next: false)];
+    final next = report.weekStart.add(const Duration(days: 7));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _reveal(2, key: const ValueKey('nav'), _periodNav(
-          keys: InsightsReportService.instance.weeklyCache.keys,
+          keys: keys,
           selected: _selectedWeekKey,
           label: _formatWeekKey(report.weekKey, report),
           caption: 'Weekly report',
@@ -671,122 +548,110 @@ class _InsightsScreenState extends State<InsightsScreen>
         )),
         const SizedBox(height: KSpacing.sm),
 
-        _reveal(3, key: const ValueKey('hero'), _buildConsistencyHeroCard(report.consistencyScore, report.deltaVsPrior)),
+        _reveal(3, key: const ValueKey('hero'), _buildHeroCard(
+          tally: _weekTally(report),
+          planDays: 7,
+          last: report.weekStart.add(const Duration(days: 6)),
+          before: before == null ? null : _weekTally(before),
+          beforeName: before != null && report.weekStart.difference(before.weekStart).inHours <= 7 * 24 + 2
+              ? 'the week before'
+              : 'the report before',
+        )),
 
-        // ── Inferences: Kyno's interpretation, clearly marked as such ──
-        if (hasInference) ...[
-          const SizedBox(height: KSpacing.xxxl),
-          _reveal(4, key: const ValueKey('read'), Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _kynoReadHeading(),
-              const SizedBox(height: KSpacing.md),
-              // AI Narrative card (highest visual priority)
-              if (showNarrative) _buildNarrativeCard(aiSummary.narrative),
-              _buildTopImprovementCard(report.topImprovement),
-              _buildRegressionsList(report.regressions),
-              if (hasCoaching) ...[
-                const SizedBox(height: KSpacing.md),
-                _buildCoachingSummaryCard(report),
-              ],
-            ],
-          )),
-        ],
+        // ── Kyno's interpretation, clearly marked as such
+        _reveal(4, key: const ValueKey('read'), _swap(report.weekKey, _buildRead(
+          narrative: narrative,
+          gain: report.topImprovement,
+          alerts: report.regressions,
+          well: report.coachingWhatWentWell,
+          work: report.coachingNeedsImprovement,
+          tryNext: report.coachingRecommendations,
+        ))),
 
-        // ── Facts: measured numbers ──
-        const SizedBox(height: KSpacing.xxxl),
-        _reveal(5, key: const ValueKey('numbers'), _numbersHeading()),
+        // ── Measured numbers
+        const SizedBox(height: _sectionGap),
+        _reveal(5, key: const ValueKey('numbers'), const _SectionHeading('The numbers', caption: 'Straight from your logs and sessions.')),
         const SizedBox(height: KSpacing.md),
-        _reveal(6, key: const ValueKey('macros'), _buildMacroSummaryRow(report.avgCalories, report.avgProtein, report.avgFiber)),
+        _reveal(6, key: const ValueKey('macros'), _buildAveragesCard(report.avgCalories, report.avgProtein, report.avgFiber)),
         const SizedBox(height: KSpacing.md),
-        _reveal(7, key: const ValueKey('gym'), _buildGymAttendanceRow(report)),
+        _reveal(7, key: const ValueKey('gym'), _buildTrainedDaysCard(report)),
+        _reveal(8, key: const ValueKey('outcomes'), _ease(_buildOutcomesCard(report))),
         const SizedBox(height: KSpacing.md),
-        _reveal(8, key: const ValueKey('outcomes'), _buildOutcomeDistributionRow(report)),
-        _reveal(9, key: const ValueKey('training'), _buildWeeklyTrainingReviewCard(report)),
+        _reveal(9, key: const ValueKey('training'), _ease(_buildTrainingCard(report))),
+
+        const SizedBox(height: _sectionGap),
+        _reveal(10, key: const ValueKey('badges'), _buildPeriodBadges(report.weekStart, next, 'this week')),
       ],
     );
   }
 
-  /// Kyno's written summary: the focal inference, on a plain card with a
-  /// hairline. Labelled as Kyno's interpretation of this week's logs.
-  Widget _buildNarrativeCard(String narrative) {
-    return KCard(
-      padding: const EdgeInsets.all(KSpacing.xl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+  /// Kyno's side of the report in one card: the written summary, what moved
+  /// most, what slipped, then what went well and what to try. Groups are
+  /// divided by hairlines; ember marks only what needs attention.
+  Widget _buildRead({
+    String narrative = '',
+    TopImprovement? gain,
+    List<RegressionAlert> alerts = const [],
+    List<String> well = const [],
+    List<String> work = const [],
+    List<String> tryNext = const [],
+  }) {
+    final groups = <Widget>[
+      if (narrative.isNotEmpty) Text(narrative, style: KText.body.copyWith(fontSize: 16, height: 1.55, fontWeight: FontWeight.w500)),
+      if (gain != null || alerts.isNotEmpty)
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (gain != null) _ReadLine(icon: Icons.north_east_rounded, text: insightsGainLine(gain)),
+            for (final a in alerts) _ReadLine(icon: Icons.south_east_rounded, text: a.message, attention: true),
+          ],
+        ),
+      if (well.isNotEmpty) _ReadGroup('What went well', well),
+      if (work.isNotEmpty) _ReadGroup('What needs work', work, attention: true),
+      if (tryNext.isNotEmpty) _ReadGroup('Try next week', tryNext),
+    ];
+    if (groups.isEmpty) return const SizedBox(width: double.infinity);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: _sectionGap),
+        const _SectionHeading("Kyno's read", caption: 'What your numbers hint at. Coaching, not measurements.'),
+        const SizedBox(height: KSpacing.md),
+        KCard(
+          padding: const EdgeInsets.all(KSpacing.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.lightbulb_outline_rounded, size: 16, color: KColor.textSecondary),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: Text(
-                  "Kyno's summary of this week",
-                  style: KText.caption.copyWith(
-                    color: KColor.textSecondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+              for (var i = 0; i < groups.length; i++) ...[
+                if (i > 0) const Padding(padding: EdgeInsets.symmetric(vertical: KSpacing.lg), child: KHairline()),
+                groups[i],
+              ],
             ],
           ),
-          const SizedBox(height: KSpacing.md),
-          Text(
-            narrative,
-            style: KText.body.copyWith(
-              fontSize: 16,
-              height: 1.55,
-              fontWeight: FontWeight.w500,
-              color: KColor.textPrimary,
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _buildCoachingSummaryCard(WeeklyReport report) {
-    return _InferenceCard(
-      accent: KColor.textMuted,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Coaching summary', style: KText.h3),
-          const SizedBox(height: KSpacing.md),
-          _buildCoachingSection('What went well', report.coachingWhatWentWell, Icons.check_circle_outline_rounded, KColor.success),
-          _buildCoachingSection('What needs improvement', report.coachingNeedsImprovement, Icons.warning_amber_rounded, KColor.warning),
-          _buildCoachingSection('Suggested changes for next week', report.coachingRecommendations, Icons.lightbulb_outline_rounded, KColor.textPrimary),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildWeeklyTrainingReviewCard(WeeklyReport report) {
+  Widget _buildTrainingCard(WeeklyReport report) {
     return KCard(
       padding: const EdgeInsets.all(KSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.fitness_center_rounded, size: 15, color: KColor.textPrimary),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(child: Text('Weekly training review', style: KText.h3)),
-            ],
-          ),
+          Text('Your training week', style: KText.h3),
           const SizedBox(height: KSpacing.lg),
 
-          _buildScoreItem('Training quality', report.trainingQualityScore, report.trainingQualityExplanation),
-          _buildScoreItem('Recovery spacing', report.trainingRecoveryScore, report.trainingRecoveryExplanation),
-          _buildScoreItem('Volume target', report.trainingVolumeScore, report.trainingVolumeExplanation),
-          _buildScoreItem('Volume balance', report.trainingBalanceScore, report.trainingBalanceExplanation),
-          _buildScoreItem('Workout consistency', report.trainingConsistencyScore, report.trainingConsistencyExplanation),
+          _buildScoreItem('Session quality', report.trainingQualityScore, report.trainingQualityExplanation),
+          _buildScoreItem('Rest between sessions', report.trainingRecoveryScore, report.trainingRecoveryExplanation),
+          _buildScoreItem('Enough sets', report.trainingVolumeScore, report.trainingVolumeExplanation),
+          _buildScoreItem('Balance between muscles', report.trainingBalanceScore, report.trainingBalanceExplanation),
+          _buildScoreItem('Days trained', report.trainingConsistencyScore, report.trainingConsistencyExplanation),
 
           if (report.muscleAnalyses.isNotEmpty) ...[
-            const SizedBox(height: KSpacing.xs),
-            const _Hairline(),
+            const KHairline(),
             const SizedBox(height: KSpacing.lg),
-            _buildMuscleAnalysesTable(report.muscleAnalyses),
+            _buildMuscles(report.muscleAnalyses),
           ],
         ],
       ),
@@ -802,137 +667,93 @@ class _InsightsScreenState extends State<InsightsScreen>
     final Color gradeColor = score >= 65 && score < 85 ? KColor.textSecondary : color;
     final String grade = score >= 85 ? 'Strong' : (score >= 65 ? 'Fair' : 'Low');
     return Padding(
+      key: ValueKey('training|$label'),
       padding: const EdgeInsets.only(bottom: KSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: KText.caption.copyWith(color: KColor.textSecondary, fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: KSpacing.sm),
-              Text(grade, style: KText.caption.copyWith(fontSize: 11.5, color: gradeColor, fontWeight: FontWeight.w600)),
-              const SizedBox(width: 8),
-              Text('$score', style: KText.numMedium.copyWith(fontSize: 20, color: KColor.textPrimary)),
-            ],
-          ),
-          const SizedBox(height: 6),
-          KBar(progress: score / 100.0, colors: [color.withValues(alpha: 0.7), color], height: 5),
-          const SizedBox(height: 6),
-          Text(explanation, style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted, height: 1.4)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCoachingSection(String title, List<String> items, IconData icon, Color color) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: KSpacing.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(title, style: KText.caption.copyWith(color: color, fontWeight: FontWeight.w600)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ...items.map((item) => Padding(
-            padding: const EdgeInsets.only(left: 21, bottom: 6),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          _Ends(
+            Text(label, style: KText.bodyMedium),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 7),
-                  child: Container(
-                    width: 4,
-                    height: 4,
-                    decoration: BoxDecoration(color: KColor.textMuted, shape: BoxShape.circle),
-                  ),
-                ),
-                const SizedBox(width: KSpacing.sm),
-                Expanded(
-                  child: Text(item, style: KText.body.copyWith(fontSize: 13, height: 1.45, color: KColor.textPrimary)),
-                ),
+                Flexible(child: Text(grade, style: KText.caption.copyWith(height: 1.6, color: gradeColor, fontWeight: FontWeight.w600))),
+                const SizedBox(width: 8),
+                KRollingNumber.int(score, style: KText.numMedium.copyWith(fontSize: 18)),
               ],
             ),
-          )),
+          ),
+          const SizedBox(height: 6),
+          KBar(progress: score / 100.0, colors: [color, color], height: 5),
+          const SizedBox(height: 6),
+          Text(explanation.trim(), style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted, height: 1.4)),
         ],
       ),
     );
   }
 
-  Widget _buildMuscleAnalysesTable(List<MuscleGroupAnalysis> analyses) {
-    if (analyses.isEmpty) return const SizedBox.shrink();
-    final head = KText.caption.copyWith(fontSize: 11, color: KColor.textMuted, fontWeight: FontWeight.w600);
-    final cell = KText.caption.copyWith(fontSize: 11.5, color: KColor.textPrimary, fontFeatures: _kTabular);
+  /// Sets and days for each muscle trained, then one line naming the rest:
+  /// a column of zeros says nothing a sentence can't.
+  Widget _buildMuscles(List<MuscleGroupAnalysis> analyses) {
+    final head = KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted);
+    final cell = KText.caption.copyWith(fontSize: 13, color: KColor.textPrimary, fontFeatures: _kTabular);
+    final done = analyses.where((a) => a.hardSets > 0).toList();
+    final rest = [for (final a in analyses) if (a.hardSets == 0) a.muscleGroup.toLowerCase()];
+
+    TableRow row(List<Widget> cells, {double pad = 6}) => TableRow(
+          children: [for (final c in cells) Padding(padding: EdgeInsets.symmetric(vertical: pad), child: c)],
+        );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Muscle group details', style: KText.caption.copyWith(color: KColor.textSecondary, fontWeight: FontWeight.w600)),
-        const SizedBox(height: KSpacing.sm),
-        Table(
-          columnWidths: const {
-            0: FlexColumnWidth(3),
-            1: FlexColumnWidth(2),
-            2: FlexColumnWidth(2),
-            3: FlexColumnWidth(3),
-          },
-          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-          children: [
-            TableRow(
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: KColor.divider)),
-              ),
-              children: [
-                Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('Muscle', style: head)),
-                Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('Sets', textAlign: TextAlign.right, style: head)),
-                Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('Freq', textAlign: TextAlign.right, style: head)),
-                Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('Spacing', textAlign: TextAlign.right, style: head)),
-              ],
-            ),
-            ...analyses.map((a) {
-              final double? gap = a.daysBetweenExposures;
-              final String spacingLabel = gap == null
-                  ? 'None'
-                  : (gap < 2.0 ? '${gap.toStringAsFixed(1)}d · tight' : '${gap.toStringAsFixed(1)}d · good');
-              final Color spacingColor = gap == null
-                  ? KColor.textMuted
-                  : (gap < 2.0 ? KColor.ember : KColor.textPrimary);
-
-              return TableRow(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text(a.muscleGroup, style: cell.copyWith(fontWeight: FontWeight.w600)),
+        if (done.isNotEmpty)
+          Table(
+            columnWidths: const {
+              0: FlexColumnWidth(3.4),
+              1: FlexColumnWidth(1.2),
+              2: FlexColumnWidth(1.2),
+              3: FlexColumnWidth(2.6),
+            },
+            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+            children: [
+              row(pad: 4, [
+                Text('Muscle', style: head),
+                Text('Sets', textAlign: TextAlign.right, style: head),
+                Text('Days', textAlign: TextAlign.right, style: head),
+                Text('Rest', textAlign: TextAlign.right, style: head),
+              ]),
+              for (final a in done)
+                row([
+                  Text(a.muscleGroup, style: cell.copyWith(fontWeight: FontWeight.w600)),
+                  Text('${a.hardSets}', style: cell, textAlign: TextAlign.right),
+                  Text('${a.sessionsTrained}', style: cell, textAlign: TextAlign.right),
+                  Text(
+                    switch (a.daysBetweenExposures) {
+                      null => 'Once',
+                      final gap when gap < 2.0 => '${amount(gap)} days, tight',
+                      final gap => '${amount(gap)} days',
+                    },
+                    textAlign: TextAlign.right,
+                    style: cell.copyWith(
+                      color: switch (a.daysBetweenExposures) {
+                        null => KColor.textMuted,
+                        final gap when gap < 2.0 => KColor.ember,
+                        _ => KColor.textPrimary,
+                      },
+                    ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text('${a.hardSets}', style: cell.copyWith(fontWeight: FontWeight.w700), textAlign: TextAlign.right),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text('${a.sessionsTrained}x', style: cell, textAlign: TextAlign.right),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text(spacingLabel, style: cell.copyWith(color: spacingColor), textAlign: TextAlign.right),
-                  ),
-                ],
-              );
-            }),
-          ],
-        ),
+                ]),
+            ],
+          ),
+        if (rest.isNotEmpty) ...[
+          if (done.isNotEmpty) const SizedBox(height: KSpacing.sm),
+          Text(
+            done.isEmpty ? 'No sets logged this week.' : 'Not trained: ${rest.join(', ')}.',
+            style: KText.caption.copyWith(color: KColor.textMuted),
+          ),
+        ],
       ],
     );
   }
@@ -979,7 +800,7 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
-  Widget _buildGymAttendanceRow(WeeklyReport report) {
+  Widget _buildTrainedDaysCard(WeeklyReport report) {
     const weekdays = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
     const weekdayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     final trained = _memoised('gym|${report.weekKey}', () => List<bool>.generate(7, (i) {
@@ -995,13 +816,7 @@ class _InsightsScreenState extends State<InsightsScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.calendar_view_week_rounded, size: 15, color: KColor.textPrimary),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(child: Text('Workout consistency', style: KText.h3)),
-            ],
-          ),
+          Text('Days you trained', style: KText.h3),
           const SizedBox(height: KSpacing.md),
           Row(
             children: List.generate(7, (i) {
@@ -1013,25 +828,20 @@ class _InsightsScreenState extends State<InsightsScreen>
                   excludeSemantics: true,
                   child: Column(
                     children: [
-                      Text(weekdays[i], style: KText.caption.copyWith(color: KColor.textSecondary, fontWeight: FontWeight.w600)),
+                      Text(weekdays[i], style: KText.caption.copyWith(color: KColor.textMuted)),
                       const SizedBox(height: KSpacing.sm),
-                      // Trained = solid ink + check; rest = quiet outline +
-                      // cross. Shape and icon carry it too.
+                      // Trained = solid ink and a check; rest = an empty slot.
+                      // Shape and icon carry it, not colour.
                       Container(
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          // Trained sits proud; a rest day is an empty slot.
                           gradient: didGym ? KShade.convex(KColor.ink) : KShade.sunken(KColor.card),
                           boxShadow: didGym ? KShadow.lifted : null,
                           shape: BoxShape.circle,
-                          border: didGym ? null : Border.all(color: _hairlineColor(), width: 1),
+                          border: didGym ? null : Border.all(color: KColor.hairline),
                         ),
-                        child: Center(
-                          child: didGym
-                              ? Icon(Icons.check_rounded, size: 17, color: KColor.onInk)
-                              : Icon(Icons.close_rounded, size: 13, color: KColor.textDisabled),
-                        ),
+                        child: didGym ? Icon(Icons.check_rounded, size: 17, color: KColor.onInk) : null,
                       ),
                     ],
                   ),
@@ -1044,59 +854,24 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
-  Widget _buildMacroSummaryRow(double calories, double protein, double fiber) {
-    Widget cell(String label, String value, String unit, Color color, IconData icon) {
-      return Expanded(
-        child: Semantics(
-          label: '$label: $value $unit',
-          excludeSemantics: true,
-          child: Column(
-            children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(height: 6),
-              Text(label, style: KText.caption.copyWith(color: KColor.textSecondary), textAlign: TextAlign.center),
-              const SizedBox(height: 4),
-              // Rolls from the last period's average when the period changes.
-              KRollingNumber(value, style: KText.numMedium.copyWith(fontSize: 22), alignment: Alignment.center),
-              const SizedBox(height: 2),
-              Text(unit, style: KText.caption.copyWith(fontSize: 10.5, color: KColor.textMuted), textAlign: TextAlign.center),
-            ],
-          ),
+  /// The average day. Numbers roll when the period changes.
+  Widget _buildAveragesCard(double calories, double protein, [double? fiber]) => KCard(
+        padding: const EdgeInsets.all(KSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Your average day', style: KText.h3),
+            const SizedBox(height: KSpacing.lg),
+            _Trio([
+              _TrioItem(thousands(calories), 'kcal', KColor.calorie),
+              _TrioItem('${protein.round()}', 'g protein', KColor.protein),
+              if (fiber != null) _TrioItem('${fiber.round()}', 'g fiber', KColor.fiber),
+            ]),
+          ],
         ),
       );
-    }
 
-    Widget divider() => Container(
-          width: 1,
-          height: 56,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-          color: _hairlineColor(),
-        );
-
-    return KCard(
-      padding: const EdgeInsets.symmetric(vertical: KSpacing.lg, horizontal: KSpacing.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: KSpacing.sm, bottom: KSpacing.md),
-            child: Text('Daily averages', style: KText.h3),
-          ),
-          Row(
-            children: [
-              cell('Calories', thousands(calories.round()), 'kcal/day', KColor.calorie, Icons.local_fire_department_rounded),
-              divider(),
-              cell('Protein', '${protein.round()}g', 'protein/day', KColor.protein, Icons.egg_alt_rounded),
-              divider(),
-              cell('Fiber', '${fiber.round()}g', 'fiber/day', KColor.textSecondary, Icons.grass_rounded),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOutcomeDistributionRow(WeeklyReport report) {
+  Widget _buildOutcomesCard(WeeklyReport report) {
     // Each logged day classified against its own target, counted by outcome.
     // Once per week and data change, not once per build.
     final entries = _memoised('outcomes|${report.weekKey}', () {
@@ -1112,25 +887,26 @@ class _InsightsScreenState extends State<InsightsScreen>
         final outcome = DayStatusEngine.classify(log, target, now: date).outcome;
         counts[outcome] = (counts[outcome] ?? 0) + 1;
       }
-      return counts.entries.toList(growable: false);
+      return counts.entries.toList(growable: false)..sort((a, b) => b.value.compareTo(a.value));
     });
 
-    if (entries.isEmpty) return const SizedBox.shrink();
+    if (entries.isEmpty) return const SizedBox(width: double.infinity);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: KSpacing.md),
+      padding: const EdgeInsets.only(top: KSpacing.md),
       child: KCard(
         padding: const EdgeInsets.all(KSpacing.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Daily goal status', style: KText.h3),
+            Text('How the days went', style: KText.h3),
             const SizedBox(height: KSpacing.md),
-            // Horizontal stacked bar of the week's outcomes, 2px surface gaps
+            // One stacked bar of the week's days, 2 px of surface between.
             ExcludeSemantics(
               child: SizedBox(
                 height: 12,
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (var i = 0; i < entries.length; i++)
                       Expanded(
@@ -1139,7 +915,7 @@ class _InsightsScreenState extends State<InsightsScreen>
                           padding: EdgeInsetsDirectional.only(end: i == entries.length - 1 ? 0 : 2),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: _getOutcomeDetails(entries[i].key).color,
+                              color: _outcome(entries[i].key).color,
                               borderRadius: const BorderRadius.all(Radius.circular(4)),
                             ),
                           ),
@@ -1150,57 +926,89 @@ class _InsightsScreenState extends State<InsightsScreen>
               ),
             ),
             const SizedBox(height: KSpacing.md),
-            // Legend list
             for (final entry in entries)
-              Builder(builder: (context) {
-                final outcome = entry.key;
-                final count = entry.value;
-                final details = _getOutcomeDetails(outcome);
-                final days = '$count ${count == 1 ? 'day' : 'days'}';
-
-                return Semantics(
-                  label: '${details.label}: $days',
-                  excludeSemantics: true,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(color: details.color, shape: BoxShape.circle),
+              Semantics(
+                label: '${_outcome(entry.key).label}: ${plural(entry.value, 'day')}',
+                excludeSemantics: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    children: [
+                      KDot(color: _outcome(entry.key).color, size: 8),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _outcome(entry.key).label,
+                          style: KText.caption.copyWith(fontSize: 13, color: KColor.textPrimary),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(details.label, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textPrimary)),
-                        ),
-                        const SizedBox(width: KSpacing.sm),
-                        Text(days, style: KText.numSmall.copyWith(fontSize: 12)),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: KSpacing.sm),
+                      Text(plural(entry.value, 'day'), style: KText.caption.copyWith(fontSize: 13, fontFeatures: _kTabular)),
+                    ],
                   ),
-                );
-              }),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 
-  ({String label, Color color}) _getOutcomeDetails(DayOutcome outcome) {
+  ({String label, Color color}) _outcome(DayOutcome outcome) {
     return switch (outcome) {
-      // Met days in ink, the surplus in the accent, the in-between days in
+      // Met days in brass, the surplus in the accent, the in-between days in
       // tints. The legend names every swatch.
       DayOutcome.hitCaloriesAndProtein => (label: 'Calories and protein met', color: KColor.goal),
       DayOutcome.hitCaloriesMissedProtein => (label: 'Calories hit, protein low', color: KColor.fat),
       DayOutcome.hitProteinOverCalories => (label: 'Protein met, calories high', color: KColor.carbs),
       DayOutcome.underCaloriesUnderProtein => (label: 'Under calories and protein', color: KColor.fiber),
-      DayOutcome.overCaloriesSignificantly => (label: 'Calorie surplus', color: KColor.ember),
+      DayOutcome.overCaloriesSignificantly => (label: 'Well over on calories', color: KColor.ember),
       DayOutcome.veryGoodFatLoss => (label: 'Fat loss on track', color: KColor.ink),
       DayOutcome.maintenanceLike => (label: 'Maintenance day', color: KColor.textSecondary),
       DayOutcome.incomplete => (label: 'Incomplete log', color: KColor.textMuted),
       DayOutcome.unlogged => (label: 'Not logged', color: KColor.textDisabled),
     };
+  }
+
+  // ─── Badges earned in the period ────────────────────────────────────────────
+
+  /// Only what was won between [from] and [to]; every badge lives on Profile
+  /// and behind "All badges". With none, it says what is closest instead.
+  Widget _buildPeriodBadges(DateTime from, DateTime to, String when) {
+    final book = BadgeBook.current();
+    final won = [
+      for (final e in book.earned)
+        if (!e.badge.earnedAt.isBefore(from) && e.badge.earnedAt.isBefore(to)) e,
+    ];
+    final next = book.next;
+    final nothing = next == null
+        ? 'None $when.'
+        : 'None $when. Next up is ${next.badge.title}${next.count == null ? '' : ', ${next.count}'}.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SectionHeading(
+          'Badges $when',
+          trailing: KTextAction('All badges', haptic: false, onTap: () => openAllBadges(context)),
+        ),
+        _swap(
+          '$from',
+          won.isEmpty
+              ? SizedBox(width: double.infinity, child: Text(nothing, style: KText.caption.copyWith(fontSize: 13)))
+              : Padding(
+                  padding: const EdgeInsets.only(top: KSpacing.sm),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < won.length; i++) ...[
+                        if (i > 0) const KHairline(indent: 72),
+                        _WonBadge(entry: won[i]),
+                      ],
+                    ],
+                  ),
+                ),
+        ),
+      ],
+    );
   }
 
   // ─── Month View ─────────────────────────────────────────────────────────────
@@ -1210,23 +1018,26 @@ class _InsightsScreenState extends State<InsightsScreen>
       return _buildEmptyState('Log meals on 10 or more days this month and your report shows up here.');
     }
 
-    // Get weeks belonging to this month to draw sparkline
+    // The weeks that start in this month, for the score columns.
     final parts = report.monthKey.split('-');
     final year = int.tryParse(parts[0]) ?? 2026;
     final month = int.tryParse(parts[1]) ?? 6;
 
-    final monthWeeks = _memoised('weeks|${report.monthKey}', () => InsightsReportService.instance.weeklyCache.values
+    final service = InsightsReportService.instance;
+    final monthWeeks = _memoised('weeks|${report.monthKey}', () => service.weeklyCache.values
         .where((w) => w.weekStart.year == year && w.weekStart.month == month)
         .toList()
       ..sort((a, b) => a.weekKey.compareTo(b.weekKey)));
 
-    final hasInference = report.topImprovement != null || report.regressions.isNotEmpty;
+    final keys = service.monthlyCache.keys;
+    final beforeKey = insightsPeriodStep(keys, report.monthKey, next: false);
+    final before = report.deltaVsPrior == null ? null : service.monthlyCache[beforeKey];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _reveal(2, key: const ValueKey('nav'), _periodNav(
-          keys: InsightsReportService.instance.monthlyCache.keys,
+          keys: keys,
           selected: _selectedMonthKey,
           label: _formatMonthKey(report.monthKey),
           caption: 'Monthly report',
@@ -1234,63 +1045,71 @@ class _InsightsScreenState extends State<InsightsScreen>
         )),
         const SizedBox(height: KSpacing.sm),
 
-        _reveal(3, key: const ValueKey('hero'), _buildConsistencyHeroCard(report.consistencyScore, report.deltaVsPrior)),
+        _reveal(3, key: const ValueKey('hero'), _buildHeroCard(
+          tally: _monthTally(report),
+          planDays: DateTime(year, month + 1, 0).day,
+          last: DateTime(year, month + 1, 0),
+          before: before == null ? null : _monthTally(before),
+          beforeName: before != null && before.monthKey == InsightsEngine.monthKeyOf(DateTime(year, month - 1))
+              ? _kMonthsLong[(month + 10) % 12]
+              : 'the report before',
+        )),
 
-        if (hasInference) ...[
-          const SizedBox(height: KSpacing.xxxl),
-          _reveal(4, key: const ValueKey('read'), Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _kynoReadHeading(),
-              _buildTopImprovementCard(report.topImprovement),
-              _buildRegressionsList(report.regressions),
-            ],
-          )),
-        ],
+        _reveal(4, key: const ValueKey('read'), _swap(
+          report.monthKey,
+          _buildRead(gain: report.topImprovement, alerts: report.regressions),
+        )),
 
-        const SizedBox(height: KSpacing.xxxl),
-        _reveal(5, key: const ValueKey('numbers'), _numbersHeading()),
+        const SizedBox(height: _sectionGap),
+        _reveal(5, key: const ValueKey('numbers'), const _SectionHeading('The numbers', caption: 'Straight from your logs and sessions.')),
         const SizedBox(height: KSpacing.md),
+        _reveal(6, key: const ValueKey('macros'), _buildAveragesCard(report.avgCalories, report.avgProtein)),
 
         if (monthWeeks.isNotEmpty) ...[
-          _reveal(6, key: const ValueKey('weeks'), _buildWeeklyScoresSparkline(monthWeeks)),
           const SizedBox(height: KSpacing.md),
+          _reveal(7, key: const ValueKey('weeks'), _buildWeeklyScores(monthWeeks)),
         ],
 
-        _reveal(7, key: const ValueKey('bestWorst'), _buildBestWorstWeeks(report)),
         const SizedBox(height: KSpacing.md),
+        _reveal(8, key: const ValueKey('bestWorst'), _buildBestWorstWeeks(report)),
 
-        _reveal(8, key: const ValueKey('totals'), _buildOverviewTotalsCard(
-          title: 'Monthly totals',
-          logged: report.totalLoggedDays,
-          maxDays: DateTime(year, month + 1, 0).day,
-          gym: report.totalGymDays,
-        )),
+        const SizedBox(height: _sectionGap),
+        _reveal(9, key: const ValueKey('badges'), _buildPeriodBadges(DateTime(year, month), DateTime(year, month + 1), 'this month')),
       ],
     );
   }
 
-  Widget _buildWeeklyScoresSparkline(List<WeeklyReport> reports) {
+  /// "16 to 22 Nov", or "30 Nov to 6 Dec" across two months.
+  static String _weekText(DateTime monday) {
+    final sunday = monday.add(const Duration(days: 6));
+    return monday.month == sunday.month
+        ? '${monday.day} to ${shortDate(sunday)}'
+        : '${shortDate(monday)} to ${shortDate(sunday)}';
+  }
+
+  Widget _buildWeeklyScores(List<WeeklyReport> reports) {
     return KCard(
       padding: const EdgeInsets.all(KSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Weekly scores this month', style: KText.h3),
+          Text('Score by week', style: KText.h3),
           const SizedBox(height: KSpacing.lg),
           RepaintBoundary(
-            child: SizedBox(
-              height: 136,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: reports.map((r) {
-                  final parts = r.weekKey.split('-W');
-                  final wNum = parts.length > 1 ? parts[1] : '';
-                  return Expanded(
-                    child: _ScoreColumn(score: r.consistencyScore.score, label: 'W$wNum'),
-                  );
-                }).toList(),
-              ),
+            // Every slot is as tall as the next, so tops line up and a label
+            // may take a second line at large text.
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final r in reports)
+                  Expanded(
+                    child: _ScoreColumn(
+                      score: r.consistencyScore.score,
+                      label: shortDate(r.weekStart),
+                      spoken: 'Week of ${shortDate(r.weekStart)}',
+                    ),
+                  ),
+              ],
             ),
           ),
         ],
@@ -1298,111 +1117,42 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
-  Widget _buildBestWorstTile({
-    required IconData icon,
-    required String eyebrow,
-    required Color color,
-    required String title,
-    required String scoreLine,
-  }) {
+  Widget _buildBestWorst({required String name, required (String, int)? best, required (String, int)? worst}) {
+    if (best == null && worst == null) return const SizedBox.shrink();
+    Widget side(String label, (String, int) at) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: KText.caption.copyWith(color: KColor.textMuted)),
+            const SizedBox(height: 4),
+            Text(at.$1, style: KText.h2.copyWith(fontSize: 17)),
+            const SizedBox(height: 2),
+            Text('Score ${at.$2}', style: KText.caption.copyWith(fontFeatures: _kTabular)),
+          ],
+        );
     return KCard(
-      padding: const EdgeInsets.all(14),
-      child: Column(
+      padding: const EdgeInsets.all(KSpacing.lg),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 6),
-              Expanded(child: Text(eyebrow, style: KText.caption.copyWith(color: color, fontWeight: FontWeight.w600))),
-            ],
-          ),
-          const SizedBox(height: KSpacing.sm),
-          Text(title, style: KText.h2.copyWith(fontSize: 18)),
-          const SizedBox(height: 2),
-          Text(scoreLine, style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: _kTabular)),
+          if (best != null) Expanded(child: side('Best $name', best)),
+          if (best != null && worst != null) const SizedBox(width: KSpacing.lg),
+          if (worst != null) Expanded(child: side('Hardest $name', worst)),
         ],
       ),
     );
   }
 
   Widget _buildBestWorstWeeks(MonthlyReport report) {
-    final bestWeek = report.bestWeekKey != null ? InsightsReportService.instance.weeklyFor(report.bestWeekKey!) : null;
-    final worstWeek = report.worstWeekKey != null ? InsightsReportService.instance.weeklyFor(report.worstWeekKey!) : null;
-
-    if (bestWeek == null && worstWeek == null) return const SizedBox.shrink();
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (bestWeek != null)
-          Expanded(
-            child: _buildBestWorstTile(
-              icon: Icons.emoji_events_rounded,
-              eyebrow: 'Best week',
-              color: KColor.success,
-              title: 'Week ${bestWeek.weekKey.split('-W')[1]}',
-              scoreLine: 'Score: ${bestWeek.consistencyScore.score}',
-            ),
-          ),
-        if (bestWeek != null && worstWeek != null) const SizedBox(width: KSpacing.sm),
-        if (worstWeek != null)
-          Expanded(
-            child: _buildBestWorstTile(
-              icon: Icons.hourglass_bottom_rounded,
-              eyebrow: 'Weakest week',
-              color: KColor.warning,
-              title: 'Week ${worstWeek.weekKey.split('-W')[1]}',
-              scoreLine: 'Score: ${worstWeek.consistencyScore.score}',
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildOverviewTotalsCard({
-    String title = 'Monthly totals',
-    required int logged,
-    required int maxDays,
-    required int gym,
-  }) {
-    Widget stat(String label, String big, String small, Color color, IconData icon) {
-      return Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 14, color: color),
-                const SizedBox(width: 6),
-                Expanded(child: Text(label, style: KText.caption.copyWith(color: KColor.textSecondary))),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(big, style: KText.numDisplay.copyWith(fontSize: 30)),
-            Text(small, style: KText.caption.copyWith(fontSize: 11, color: KColor.textMuted)),
-          ],
-        ),
-      );
+    (String, int)? at(String? key) {
+      final w = key == null ? null : InsightsReportService.instance.weeklyFor(key);
+      return w == null ? null : (_weekText(w.weekStart), w.consistencyScore.score);
     }
 
-    return KCard(
-      padding: const EdgeInsets.all(KSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: KText.h3),
-          const SizedBox(height: KSpacing.md),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              stat('Logged days', '$logged', 'of $maxDays days', KColor.textSecondary, Icons.edit_calendar_rounded),
-              const SizedBox(width: KSpacing.md),
-              stat('Gym sessions', '$gym', 'workouts', KColor.textSecondary, Icons.fitness_center_rounded),
-            ],
-          ),
-        ],
-      ),
+    // One good week is not both the best and the hardest.
+    return _buildBestWorst(
+      name: 'week',
+      best: at(report.bestWeekKey),
+      worst: report.worstWeekKey == report.bestWeekKey ? null : at(report.worstWeekKey),
     );
   }
 
@@ -1412,6 +1162,7 @@ class _InsightsScreenState extends State<InsightsScreen>
     if (report == null) {
       return _buildEmptyState('Log meals on 60 or more days this year and your report shows up here.');
     }
+    final year = int.tryParse(report.yearKey) ?? DateTime.now().year;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1425,29 +1176,28 @@ class _InsightsScreenState extends State<InsightsScreen>
         )),
         const SizedBox(height: KSpacing.sm),
 
-        _reveal(3, key: const ValueKey('hero'), _buildConsistencyHeroCard(report.consistencyScore, null)),
-
-        const SizedBox(height: KSpacing.xxxl),
-        _reveal(4, key: const ValueKey('numbers'), _numbersHeading()),
-        const SizedBox(height: KSpacing.md),
-
-        _reveal(5, key: const ValueKey('months'), _buildMonthlyScoresSparkline(report.monthlyScores)),
-        if (report.monthlyScores.isNotEmpty) const SizedBox(height: KSpacing.md),
-
-        _reveal(6, key: const ValueKey('bestWorst'), _buildBestWorstMonths(report)),
-        const SizedBox(height: KSpacing.md),
-
-        _reveal(7, key: const ValueKey('totals'), _buildOverviewTotalsCard(
-          title: 'Yearly totals',
-          logged: report.totalLoggedDays,
-          maxDays: 365,
-          gym: report.totalGymDays,
+        _reveal(3, key: const ValueKey('hero'), _buildHeroCard(
+          tally: InsightsTally.of(report.consistencyScore, logged: report.totalLoggedDays, trained: report.totalGymDays),
+          planDays: 365,
+          last: DateTime(year, 12, 31),
         )),
+
+        const SizedBox(height: _sectionGap),
+        _reveal(4, key: const ValueKey('numbers'), const _SectionHeading('The numbers', caption: 'Straight from your logs and sessions.')),
+        const SizedBox(height: KSpacing.md),
+        _reveal(5, key: const ValueKey('macros'), _buildAveragesCard(report.avgCalories, report.avgProtein)),
+        const SizedBox(height: KSpacing.md),
+        _reveal(6, key: const ValueKey('months'), _buildMonthlyScores(report.monthlyScores)),
+        if (report.monthlyScores.isNotEmpty) const SizedBox(height: KSpacing.md),
+        _reveal(7, key: const ValueKey('bestWorst'), _buildBestWorstMonths(report)),
+
+        const SizedBox(height: _sectionGap),
+        _reveal(8, key: const ValueKey('badges'), _buildPeriodBadges(DateTime(year), DateTime(year + 1), 'this year')),
       ],
     );
   }
 
-  Widget _buildMonthlyScoresSparkline(Map<String, int> monthlyScores) {
+  Widget _buildMonthlyScores(Map<String, int> monthlyScores) {
     if (monthlyScores.isEmpty) return const SizedBox.shrink();
     final sortedMonths = monthlyScores.keys.toList()..sort();
 
@@ -1456,26 +1206,20 @@ class _InsightsScreenState extends State<InsightsScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Monthly scores this year', style: KText.h3),
+          Text('Score by month', style: KText.h3),
           const SizedBox(height: KSpacing.lg),
           RepaintBoundary(
-            child: SizedBox(
-              height: 136,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: sortedMonths.length,
-                itemBuilder: (context, index) {
-                  final mKey = sortedMonths[index];
-                  final score = monthlyScores[mKey] ?? 0;
-                  final parts = mKey.split('-');
-                  final mInt = parts.length > 1 ? int.tryParse(parts[1]) ?? 1 : 1;
-                  final mLabel = _kMonthsShort[mInt - 1];
-
-                  return SizedBox(
-                    width: 46,
-                    child: _ScoreColumn(score: score, label: mLabel),
-                  );
-                },
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final m in sortedMonths)
+                    SizedBox(
+                      width: math.max(46, MediaQuery.textScalerOf(context).scale(30)),
+                      child: _ScoreColumn(score: monthlyScores[m] ?? 0, label: _shortMonth(m), spoken: _formatMonthKey(m)),
+                    ),
+                ],
               ),
             ),
           ),
@@ -1484,306 +1228,140 @@ class _InsightsScreenState extends State<InsightsScreen>
     );
   }
 
+  static String _shortMonth(String key) {
+    final parts = key.split('-');
+    return parts.length < 2 ? key : _kMonthsShort[(int.tryParse(parts[1]) ?? 1) - 1];
+  }
+
   Widget _buildBestWorstMonths(YearlyReport report) {
-    final bestKey = report.bestMonthKey;
-    final worstKey = report.worstMonthKey;
-
-    if (bestKey == null && worstKey == null) return const SizedBox.shrink();
-
-    String mName(String key) {
-      final parts = key.split('-');
-      if (parts.length < 2) return key;
-      final mInt = int.tryParse(parts[1]) ?? 1;
-      return _kMonthsShort[mInt - 1];
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (bestKey != null)
-          Expanded(
-            child: _buildBestWorstTile(
-              icon: Icons.emoji_events_rounded,
-              eyebrow: 'Best month',
-              color: KColor.success,
-              title: mName(bestKey),
-              scoreLine: 'Score: ${report.monthlyScores[bestKey]}',
-            ),
-          ),
-        if (bestKey != null && worstKey != null) const SizedBox(width: KSpacing.sm),
-        if (worstKey != null)
-          Expanded(
-            child: _buildBestWorstTile(
-              icon: Icons.hourglass_bottom_rounded,
-              eyebrow: 'Weakest month',
-              color: KColor.warning,
-              title: mName(worstKey),
-              scoreLine: 'Score: ${report.monthlyScores[worstKey]}',
-            ),
-          ),
-      ],
+    (String, int)? at(String? key) =>
+        key == null ? null : (_formatMonthKey(key).split(' ').first, report.monthlyScores[key] ?? 0);
+    return _buildBestWorst(
+      name: 'month',
+      best: at(report.bestMonthKey),
+      worst: report.worstMonthKey == report.bestMonthKey ? null : at(report.worstMonthKey),
     );
   }
 
-  // ─── Personal Bests ─────────────────────────────────────────────────────────
+  // ─── Records and trends (all time, whatever the period) ─────────────────────
 
-  Widget _buildPersonalBestsCard(PersonalBests? pbs, WeeklyReport? report) {
-    if (pbs == null) return const SizedBox.shrink();
+  static String _dayOf(String? key) {
+    final d = key == null ? null : DateTime.tryParse(key);
+    return d == null ? '' : shortDate(d);
+  }
 
-    String formatDateKey(String? dateKey) {
-      if (dateKey == null) return '-';
-      final parts = dateKey.split('-');
-      if (parts.length < 3) return dateKey;
-      final m = int.tryParse(parts[1]) ?? 1;
-      final d = int.tryParse(parts[2]) ?? 1;
-      return '${_kMonthsShort[m - 1]} $d';
-    }
+  static String _weekOf(String? key) {
+    final parts = (key ?? '').split('-W');
+    final year = int.tryParse(parts.first), week = parts.length < 2 ? null : int.tryParse(parts[1]);
+    return year == null || week == null ? '' : _weekText(InsightsEngine.mondayOfIsoWeek(year, week));
+  }
 
-    String formatWeekKey(String? wKey) {
-      if (wKey == null) return '-';
-      final parts = wKey.split('-W');
-      if (parts.length < 2) return wKey;
-      return 'Week ${parts[1]}';
-    }
+  /// Personal bests as a ruled list. A record that has not been set yet is
+  /// left out rather than shown as a dash.
+  Widget? _buildRecords(PersonalBests? pbs, WeeklyReport? report) {
+    if (pbs == null) return null;
+    final proteinDay = DateTime.tryParse(pbs.highestProteinDayKey ?? '');
+    final freshProtein = report != null &&
+        proteinDay != null &&
+        !proteinDay.isBefore(report.weekStart) &&
+        proteinDay.isBefore(report.weekStart.add(const Duration(days: 7)));
 
-    String formatMonthKey(String? mKey) {
-      if (mKey == null) return '-';
-      final parts = mKey.split('-');
-      if (parts.length < 2) return mKey;
-      final m = int.tryParse(parts[1]) ?? 1;
-      return _kMonthsShort[m - 1];
-    }
-
-    // Helper to render PB Row: a meaning dot, the record, its date, the value.
-    Widget buildPbRow(String label, String value, String dateDesc, bool highlight, IconData icon, Color color) {
-      return MergeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 24,
-                child: Icon(icon, size: KIcons.md, color: color == KColor.textSecondary ? KColor.textMuted : color),
-              ),
-              const SizedBox(width: KSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label, style: KText.bodyMedium.copyWith(fontSize: 14.5)),
-                    const SizedBox(height: 2),
-                    Text(dateDesc, style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: KSpacing.sm),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (highlight)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: _NewPill(label: 'New', color: KColor.ember),
-                      ),
-                    Text(value, style: KText.numSmall.copyWith(fontSize: 16), textAlign: TextAlign.end),
-                  ],
-                ),
-              ),
-            ],
-          ),
+    final rows = <({String label, String value, String when, bool fresh})>[
+      if ((pbs.highestProteinDay ?? 0) > 0)
+        (label: 'Most protein in a day', value: '${pbs.highestProteinDay!.round()} g', when: _dayOf(pbs.highestProteinDayKey), fresh: freshProtein),
+      if (pbs.longestLoggingStreak > 0)
+        (label: 'Longest logging streak', value: plural(pbs.longestLoggingStreak, 'day'), when: 'Back to back', fresh: false),
+      if (pbs.bestMealQualityWeekScore != null)
+        (
+          label: 'Best week of meals',
+          value: '${pbs.bestMealQualityWeekScore} of 100',
+          when: _weekOf(pbs.bestMealQualityWeekKey),
+          fresh: report != null && pbs.bestMealQualityWeekKey == report.weekKey,
         ),
-      );
-    }
-
-    // Check if the best day or week is during the currently viewed week
-    bool isHighestProteinThisWeek = false;
-    bool isBestWeekThisWeek = false;
-
-    if (report != null) {
-      if (pbs.highestProteinDayKey != null) {
-        final pbDate = DateTime.tryParse(pbs.highestProteinDayKey!);
-        if (pbDate != null) {
-          final diff = pbDate.difference(report.weekStart).inDays;
-          if (diff >= 0 && diff < 7) {
-            isHighestProteinThisWeek = true;
-          }
-        }
-      }
-      if (pbs.bestMealQualityWeekKey == report.weekKey) {
-        isBestWeekThisWeek = true;
-      }
-    }
+      if (pbs.highestAvgStepsWeek != null)
+        (label: 'Most steps in a week', value: '${thousands(pbs.highestAvgStepsWeek!)} a day', when: _weekOf(pbs.highestAvgStepsWeekKey), fresh: false),
+      if (pbs.mostConsistentMonthScore != null)
+        (
+          label: 'Most consistent month',
+          value: '${pbs.mostConsistentMonthScore} of 100',
+          when: pbs.mostConsistentMonthKey == null ? '' : _formatMonthKey(pbs.mostConsistentMonthKey!),
+          fresh: false,
+        ),
+    ];
+    if (rows.isEmpty) return null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionHeading(
-          eyebrow: 'Personal bests',
-          title: 'Your records',
-          icon: Icons.emoji_events_outlined,
-        ),
+        const _SectionHeading('Your records'),
         const SizedBox(height: KSpacing.xs),
-        Padding(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              buildPbRow(
-                'Protein peak',
-                pbs.highestProteinDay != null ? '${pbs.highestProteinDay!.round()}g' : '-',
-                formatDateKey(pbs.highestProteinDayKey),
-                isHighestProteinThisWeek,
-                KIcons.protein,
-                KColor.protein,
-              ),
-              const _Hairline(),
-              buildPbRow(
-                'Longest tracking streak',
-                plural(pbs.longestLoggingStreak, 'day'),
-                'All-time, back to back',
-                false,
-                KIcons.calendar,
-                KColor.textSecondary,
-              ),
-              const _Hairline(),
-              buildPbRow(
-                'Best weekly food quality',
-                pbs.bestMealQualityWeekScore != null ? '${pbs.bestMealQualityWeekScore} / 100' : '-',
-                formatWeekKey(pbs.bestMealQualityWeekKey),
-                isBestWeekThisWeek,
-                KIcons.plate,
-                KColor.textSecondary,
-              ),
-              const _Hairline(),
-              buildPbRow(
-                'Step record (week)',
-                pbs.highestAvgStepsWeek != null ? '${pbs.highestAvgStepsWeek}/day avg' : '-',
-                formatWeekKey(pbs.highestAvgStepsWeekKey),
-                false,
-                Icons.directions_walk_outlined,
-                KColor.textSecondary,
-              ),
-              const _Hairline(),
-              buildPbRow(
-                'Most consistent month',
-                pbs.mostConsistentMonthScore != null ? '${pbs.mostConsistentMonthScore} / 100' : '-',
-                formatMonthKey(pbs.mostConsistentMonthKey),
-                false,
-                Icons.calendar_month_outlined,
-                KColor.textSecondary,
-              ),
-            ],
-          ),
-        ),
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const KHairline(),
+          _FactRow(label: rows[i].label, value: rows[i].value, when: rows[i].when, fresh: rows[i].fresh),
+        ],
       ],
     );
   }
 
-  Widget _buildExercisePersonalRecordsCard() {
+  Widget? _buildStrengthRecords() {
     // Walks every session: once per data change, not once per build.
     final prs = _memoised('records', () => WorkoutService.instance.getPersonalRecords());
-    if (prs.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    String formatDateKey(String? dateKey) {
-      if (dateKey == null) return '-';
-      final parts = dateKey.split('-');
-      if (parts.length < 3) return dateKey;
-      final m = int.tryParse(parts[1]) ?? 1;
-      final d = int.tryParse(parts[2]) ?? 1;
-      return '${_kMonthsShort[m - 1]} $d';
-    }
-
-    String kg(double v) => v.toStringAsFixed(v == v.truncateToDouble() ? 0 : 1);
+    if (prs.isEmpty) return null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionHeading(
-          eyebrow: 'Exercise personal records',
-          title: 'Strength records',
-          icon: Icons.fitness_center_rounded,
-        ),
-        const SizedBox(height: KSpacing.md),
-        ...prs.map((pr) {
-          double topRepsWeight = 0.0;
-          int topReps = 0;
-          String? topRepsDate;
-          pr.maxRepsAtWeight.forEach((w, r) {
-            if (r > topReps) {
-              topReps = r;
-              topRepsWeight = w;
-              topRepsDate = pr.maxRepsAtWeightDate[w];
-            }
-          });
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: KSpacing.md),
-            child: KCard(
-              padding: const EdgeInsets.all(KSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(pr.exerciseName, style: KText.h3),
-                      ),
-                      const SizedBox(width: KSpacing.sm),
-                      _NewPill(label: 'Record', color: KColor.textPrimary, icon: Icons.emoji_events_rounded),
-                    ],
-                  ),
-                  const SizedBox(height: KSpacing.md),
-                  _buildPrDetailRow('Best weight', '${kg(pr.bestWeight)} kg', formatDateKey(pr.bestWeightDate)),
-                  const _Hairline(vertical: 8),
-                  _buildPrDetailRow('Best volume', '${kg(pr.bestVolume)} kg', formatDateKey(pr.bestVolumeDate)),
-                  const _Hairline(vertical: 8),
-                  _buildPrDetailRow('Best est. 1RM', '${kg(pr.bestEstimatedOneRepMax)} kg', formatDateKey(pr.bestEstimatedOneRepMaxDate)),
-                  if (topReps > 0) ...[
-                    const _Hairline(vertical: 8),
-                    _buildPrDetailRow(
-                      'Most reps',
-                      '$topReps reps @ ${kg(topRepsWeight)} kg',
-                      formatDateKey(topRepsDate),
+        const _SectionHeading('Strength records'),
+        const SizedBox(height: KSpacing.xs),
+        for (var i = 0; i < prs.length; i++) ...[
+          if (i > 0) const KHairline(),
+          Builder(builder: (context) {
+            final pr = prs[i];
+            // The most reps done at any weight, and the weight.
+            var reps = 0;
+            var at = 0.0;
+            pr.maxRepsAtWeight.forEach((w, r) {
+              if (r > reps) {
+                reps = r;
+                at = w;
+              }
+            });
+            Widget line(String what, String value, String? when) => MergeSemantics(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: _Ends(
+                      Text.rich(TextSpan(children: [
+                        TextSpan(text: what, style: KText.caption.copyWith(fontSize: 13)),
+                        TextSpan(
+                          text: '   ${_dayOf(when)}',
+                          style: KText.caption.copyWith(color: KColor.textMuted, fontFeatures: _kTabular),
+                        ),
+                      ])),
+                      Text(value, style: KText.numSmall.copyWith(fontSize: 13.5)),
                     ),
-                  ],
+                  ),
+                );
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: KSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(pr.exerciseName, style: KText.h3),
+                  const SizedBox(height: 2),
+                  line('Heaviest', kgText(pr.bestWeight), pr.bestWeightDate),
+                  line('Estimated 1 rep max', kgText(pr.bestEstimatedOneRepMax), pr.bestEstimatedOneRepMaxDate),
+                  line('Biggest set', kgText(pr.bestVolume), pr.bestVolumeDate),
+                  if (reps > 0) line('Most reps', '$reps at ${kgText(at)}', pr.maxRepsAtWeightDate[at]),
                 ],
               ),
-            ),
-          );
-        }),
+            );
+          }),
+        ],
       ],
     );
   }
 
-  Widget _buildPrDetailRow(String label, String value, String dateDesc) {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: KText.caption.copyWith(color: KColor.textSecondary)),
-              const SizedBox(height: 2),
-              Text(dateDesc, style: KText.caption.copyWith(fontSize: 10.5, color: KColor.textMuted)),
-            ],
-          ),
-        ),
-        const SizedBox(width: KSpacing.sm),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: KText.numSmall.copyWith(fontSize: 15),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildWorkoutPerformanceInsights() {
+  Widget? _buildTrainingTrends() {
     final wService = WorkoutService.instance;
     // Each of these walks the session history (even `sessions` copies it):
     // once per data change, not once per build.
@@ -1796,317 +1374,48 @@ class _InsightsScreenState extends State<InsightsScreen>
         freqTrends: has ? wService.getMuscleFrequencyTrends() : const <String, double>{},
       );
     });
-    if (!trends.hasHistory) return const SizedBox.shrink();
-    final plateaus = trends.plateaus;
-    final wowVolume = trends.wowVolume;
-    final freqTrends = trends.freqTrends;
+    if (!trends.hasHistory) return null;
 
     _recoveryFuture ??= wService.hasRecoveryDeterioration();
 
     return FutureBuilder<bool>(
       future: _recoveryFuture,
       builder: (context, snapshot) {
-        final recoveryDeteriorated = snapshot.data ?? false;
-        final hasPlateaus = plateaus.isNotEmpty;
-        final hasAnyAlert = hasPlateaus || recoveryDeteriorated;
-
+        final muscles = trends.freqTrends.entries.toList();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _SectionHeading(
-              eyebrow: 'Workout performance',
-              title: 'Training trends',
-              icon: Icons.show_chart_rounded,
-            ),
-            const SizedBox(height: KSpacing.md),
-
-            if (hasAnyAlert) ...[
-              if (recoveryDeteriorated)
-                Padding(
-                  padding: EdgeInsets.only(bottom: KSpacing.md),
-                  child: _InferenceCallout(
-                    icon: Icons.monitor_heart_rounded,
-                    eyebrow: 'Recovery alert',
-                    message: 'Readiness has been low 3 days running. A lighter session, more sleep or some easy movement could help.',
-                    color: KColor.danger,
-                  ),
-                ),
-
-              if (hasPlateaus)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: KSpacing.md),
-                  child: _InferenceCallout(
-                    icon: Icons.trending_flat_rounded,
-                    eyebrow: 'Plateau warning',
-                    message: 'Progress has stalled on ${plateaus.join(", ")}. Try a new rep range, swap the order, or take a deload week.',
-                    color: KColor.warning,
-                  ),
-                ),
-            ],
-
-            KCard(
-              padding: const EdgeInsets.all(KSpacing.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Muscle group trends', style: KText.h3),
-                  const SizedBox(height: KSpacing.sm),
-                  if (freqTrends.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: KSpacing.sm),
-                      child: Text('No trends yet. A couple more logged sessions gets this going.', style: KText.caption),
-                    )
-                  else
-                    ...freqTrends.entries.map((entry) {
-                      final muscle = entry.key;
-                      final freq = entry.value;
-                      final wow = wowVolume[muscle] ?? 0.0;
-                      final wowStr = wow >= 0 ? '+${wow.toStringAsFixed(0)}%' : '${wow.toStringAsFixed(0)}%';
-                      final up = wow >= 0;
-                      final wowColor = up ? KColor.success : KColor.danger;
-
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: KSpacing.sm),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(muscle, style: KText.bodyMedium.copyWith(fontSize: 13.5, fontWeight: FontWeight.w700)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Avg frequency: ${freq.toStringAsFixed(1)}x/week',
-                                    style: KText.caption.copyWith(fontSize: 11, color: KColor.textMuted, fontFeatures: _kTabular),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: KSpacing.sm),
-                            Semantics(
-                              label: 'Week over week volume $wowStr',
-                              excludeSemantics: true,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(up ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded, size: 12, color: wowColor),
-                                  Text(wowStr, style: KText.numSmall.copyWith(fontSize: 13, color: wowColor)),
-                                  Text(' volume vs last week', style: KText.caption.copyWith(fontSize: 10.5, color: KColor.textMuted)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                ],
+            const _SectionHeading('Training trends', caption: 'Sets times weight, this week against last.'),
+            const SizedBox(height: KSpacing.xs),
+            if (snapshot.data ?? false)
+              const _ReadLine(
+                icon: Icons.bedtime_outlined,
+                attention: true,
+                text: 'You have been low on recovery 3 days running. A lighter session, more sleep or some easy movement could help.',
               ),
-            ),
+            if (trends.plateaus.isNotEmpty)
+              _ReadLine(
+                icon: Icons.trending_flat_rounded,
+                attention: true,
+                text: 'Stuck on ${trends.plateaus.join(', ')}. Try a new rep range, swap the order, or take a lighter week.',
+              ),
+            if (muscles.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: KSpacing.sm),
+                child: Text('No trends yet. A couple more logged sessions gets this going.', style: KText.caption.copyWith(fontSize: 13)),
+              ),
+            for (var i = 0; i < muscles.length; i++) ...[
+              if (i > 0) const KHairline(),
+              _FactRow(
+                label: muscles[i].key,
+                value: insightsShift(trends.wowVolume[muscles[i].key] ?? 0),
+                when: 'Trained ${amount(muscles[i].value)} times a week',
+              ),
+            ],
           ],
         );
       },
     );
-  }
-
-  // ─── Achievements UI ────────────────────────────────────────────────────────
-
-  void _showAchievementSheet(Achievement achievement) {
-    KHaptics.select();
-    showKSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: KSpacing.xxl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const KSheetHeader('Badge unlocked'),
-              const SizedBox(height: KSpacing.lg),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: KSpacing.xxl),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    KBadgeMedal(id: achievement.id, size: 76, state: KMedalState.earned),
-                    const SizedBox(height: KSpacing.lg),
-                    Text(achievement.title, style: KText.h1, textAlign: TextAlign.center),
-                    const SizedBox(height: KSpacing.sm),
-                    Text(
-                      achievement.description,
-                      style: KText.body.copyWith(color: KColor.textSecondary),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: KSpacing.md),
-                    Text(
-                      'Earned ${_formatDate(achievement.earnedAt)}',
-                      style: KText.caption.copyWith(fontFeatures: _kTabular),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAchievementsSection() {
-    // `progress` computes every badge's progress over the whole history on
-    // each read: once per data change, not once per build.
-    final progressList = _memoised('badgeProgress', () => InsightsReportService.instance.progress);
-    final earned = _localAchievements;
-
-    final earnedIds = earned.map((a) => a.id).toSet();
-    final progressIds = progressList.map((p) => p.id).toSet();
-
-    // Locked achievements: in the registry, not earned, not in progress
-    final lockedIds = AchievementRegistry.allIds
-        .where((id) => !earnedIds.contains(id) && !progressIds.contains(id))
-        .toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SectionHeading(
-          eyebrow: 'Achievements',
-          title: 'Badges',
-          caption: '${earned.length} earned',
-          icon: Icons.military_tech_outlined,
-        ),
-        const SizedBox(height: KSpacing.lg),
-
-        // 1. Earned achievements
-        if (earned.isNotEmpty) ...[
-          Text('Earned', style: KText.caption.copyWith(color: KColor.textSecondary, fontWeight: FontWeight.w600)),
-          const SizedBox(height: KSpacing.sm),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              const gap = KSpacing.md;
-              final twoUp = (constraints.maxWidth - gap) / 2 >= 128;
-              final tileWidth = twoUp ? (constraints.maxWidth - gap) / 2 : constraints.maxWidth;
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: earned.reversed.map((achievement) {
-                  final isNew = achievement.isNew;
-                  final tile = _EarnedBadge(
-                    achievement: achievement,
-                    dateLabel: _formatDate(achievement.earnedAt),
-                    onTap: () => _showAchievementSheet(achievement),
-                  );
-                  return SizedBox(
-                    key: ValueKey('achievement_${achievement.id}'),
-                    width: tileWidth,
-                    child: isNew ? _PulsingBadge(child: tile) : tile,
-                  );
-                }).toList(),
-              );
-            },
-          ),
-          const SizedBox(height: KSpacing.xl),
-        ],
-
-        // 2. In progress: a ruled list, each with a hairline progress rule.
-        if (progressList.isNotEmpty) ...[
-          _BadgeListLabel('In progress'),
-          ...progressList.map((progress) {
-            final meta = AchievementRegistry.fromId(progress.id);
-            if (meta == null) return const SizedBox.shrink();
-
-            return MergeSemantics(
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: _hairlineColor())),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    KBadgeMedal(id: progress.id, size: 36, state: KMedalState.progress),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Expanded(
-                                child: Text(meta.title, style: KText.h3.copyWith(fontSize: 15)),
-                              ),
-                              const SizedBox(width: KSpacing.sm),
-                              Text(
-                                progress.label,
-                                style: KText.numSmall.copyWith(
-                                  fontSize: 12.5,
-                                  color: KColor.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            meta.description,
-                            style: KText.caption.copyWith(fontSize: 12.5, height: 1.45),
-                          ),
-                          const SizedBox(height: KSpacing.sm + 2),
-                          KBar(progress: progress.fraction, colors: KGradient.primary, height: 3),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-          const SizedBox(height: KSpacing.xl),
-        ],
-
-        // 3. Locked: quieter still, no surface at all.
-        if (lockedIds.isNotEmpty) ...[
-          _BadgeListLabel('Locked'),
-          ...lockedIds.map((id) {
-            final meta = AchievementRegistry.fromId(id);
-            if (meta == null) return const SizedBox.shrink();
-
-            return MergeSemantics(
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: _hairlineColor())),
-                ),
-                child: Row(
-                  children: [
-                    KBadgeMedal(id: id, size: 36, state: KMedalState.locked),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(meta.title, style: KText.h3.copyWith(fontSize: 14.5, color: KColor.textSecondary)),
-                          const SizedBox(height: 2),
-                          Text(meta.description, style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: KSpacing.sm),
-                    Icon(Icons.lock_outline_rounded, size: KIcons.sm, color: KColor.textMuted, semanticLabel: 'Locked'),
-                  ],
-                ),
-              ),
-            );
-          }),
-        ],
-      ],
-    );
-  }
-
-  String _formatDate(DateTime dt) {
-    return '${dt.day} ${_kMonthsShort[dt.month - 1]}';
   }
 
   // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -2265,7 +1574,9 @@ class _InsightsScreenState extends State<InsightsScreen>
                       child: Text(
                         _isRecomputing
                             ? 'Updating from your logs…'
-                            : 'Last updated ${_friendlyAge(lastComputed)}',
+                            : lastComputed == null
+                                ? 'Not updated yet'
+                                : 'Updated ${agoText(lastComputed)}',
                         style: KText.caption.copyWith(fontFeatures: _kTabular),
                         textAlign: TextAlign.center,
                       ),
@@ -2295,212 +1606,349 @@ class _InsightsScreenState extends State<InsightsScreen>
               // Sub-views based on Tab selection
               _buildPeriodBody(),
 
-              const SizedBox(height: KSpacing.xxxl),
-              _reveal(10, _buildPersonalBestsCard(InsightsReportService.instance.personalBests, weeklyReport)),
-
-              const SizedBox(height: KSpacing.xxxl),
-              _reveal(10, _buildExercisePersonalRecordsCard()),
-
-              const SizedBox(height: KSpacing.xxxl),
-              _reveal(10, _buildWorkoutPerformanceInsights()),
-
-              const SizedBox(height: KSpacing.xxxl),
-              _reveal(10, _buildAchievementsSection()),
+              // All time, whatever the period above. A part with nothing in
+              // it takes its gap with it.
+              for (final part in [
+                _buildRecords(InsightsReportService.instance.personalBests, _selectedTab == 0 ? weeklyReport : null),
+                _buildStrengthRecords(),
+                _buildTrainingTrends(),
+              ])
+                if (part != null) ...[
+                  const SizedBox(height: _sectionGap),
+                  _reveal(10, part),
+                ],
             ],
           ),
         ),
       ),
     );
   }
+}
+
+// ─── Words for the numbers ────────────────────────────────────────────────────
+
+/// A report's score, counted back into whole days: "4 of 6 days" is a week
+/// anyone recognises, where "67% protein target hit rate" is not.
+@immutable
+@visibleForTesting
+class InsightsTally {
+  const InsightsTally({
+    required this.score,
+    required this.days,
+    required this.logged,
+    required this.protein,
+    required this.calories,
+    required this.trained,
+    required this.quality,
+  });
+
+  /// The score keeps shares; [logged] and [trained] are the days behind
+  /// them. The days in the period follow from the share of days logged (a
+  /// week still running counts only the days so far).
+  factory InsightsTally.of(ConsistencyScore s, {required int logged, required int trained}) => InsightsTally(
+        score: s,
+        days: s.loggingConsistency > 0 ? math.max(logged, (logged / s.loggingConsistency).round()) : logged,
+        logged: logged,
+        protein: (s.proteinAdherence * logged).round(),
+        calories: (s.calorieAdherence * logged).round(),
+        trained: trained,
+        quality: (s.mealQuality * 100).round(),
+      );
+
+  final ConsistencyScore score;
+
+  /// Days in the period, and of those: logged, on protein, on calories,
+  /// trained.
+  final int days, logged, protein, calories, trained;
+
+  /// Meal quality out of 100; 0 when nothing could be scored.
+  final int quality;
+
+  /// Targets can only be judged on days with food in them.
+  String get ofLogged => logged == days ? ' of ${plural(days, 'day')}' : ' of $logged logged days';
+}
+
+/// "Up 18 points on the week before."
+@visibleForTesting
+String insightsScoreLine(int change, {required String than}) => change == 0
+    ? 'The same score as $than.'
+    : '${change > 0 ? 'Up' : 'Down'} ${plural(change.abs(), 'point')} on $than.';
+
+/// What moved between two reports, in days: "Against the week before: 2 more
+/// logged days and 1 fewer protein day. No change in calories or training."
+/// Works from whole numbers, so nothing can move by "-0%".
+@visibleForTesting
+String insightsChangeLine(InsightsTally now, InsightsTally before, {required String than}) {
+  final moved = <String>[], same = <String>[];
+  void days(int by, String what, String name) {
+    if (by == 0) {
+      same.add(name);
+    } else {
+      moved.add('${by.abs()} ${by > 0 ? 'more' : 'fewer'} $what ${by.abs() == 1 ? 'day' : 'days'}');
+    }
+  }
+
+  days(now.logged - before.logged, 'logged', 'logging');
+  days(now.protein - before.protein, 'protein', 'protein');
+  days(now.calories - before.calories, 'calorie', 'calories');
+  days(now.trained - before.trained, 'training', 'training');
+  if (now.quality > 0 && before.quality > 0) {
+    final by = now.quality - before.quality;
+    by == 0 ? same.add('meal quality') : moved.add('meal quality ${by > 0 ? 'up' : 'down'} ${plural(by.abs(), 'point')}');
+  }
+  String list(List<String> parts, String last) =>
+      parts.length < 2 ? parts.join() : '${parts.sublist(0, parts.length - 1).join(', ')} $last ${parts.last}';
+  if (moved.isEmpty) return 'No change from $than.';
+  return 'Against $than: ${list(moved, 'and')}.${same.isEmpty ? '' : ' No change in ${list(same, 'or')}.'}';
+}
+
+/// The best move of the period, in a sentence.
+@visibleForTesting
+String insightsGainLine(TopImprovement gain) {
+  final points = gain.delta.round();
+  final by = points > 0 ? ', up ${plural(points, 'point')}' : '';
+  return switch (gain.metric) {
+    ImprovementMetric.consistencyScore => points > 0 ? 'Your score is up ${plural(points, 'point')}.' : 'Your score is up a touch.',
+    ImprovementMetric.proteinAdherence => 'Protein improved the most.',
+    ImprovementMetric.calorieAdherence => 'Calories improved the most.',
+    ImprovementMetric.loggingConsistency => 'Logging improved the most.',
+    ImprovementMetric.mealQuality => 'Meal quality improved the most$by.',
+  };
+}
+
+/// A change in percent as words: "Up 12%", "Down 8%", "No change". Decided
+/// after rounding, so -0.3 is no change, never "-0%".
+@visibleForTesting
+String insightsShift(double percent) {
+  final p = percent.isFinite ? percent.round() : 0;
+  if (p == 0) return 'No change';
+  if (p <= -100) return 'None yet';
+  return p > 0 ? 'Up ${thousands(p)}%' : 'Down ${p.abs()}%';
 }
 
 // ─── Private building blocks ──────────────────────────────────────────────────
 
-/// Report section heading: monochrome icon tile, eyebrow, Geist title and an
-/// optional caption. Editorial hierarchy, no colour.
+/// A section's name as everywhere else in the app: a line of type over
+/// space, with an optional quiet caption and one way onward.
 class _SectionHeading extends StatelessWidget {
-  const _SectionHeading({
-    required this.eyebrow,
-    required this.title,
-    required this.icon,
-    this.caption,
-  });
+  const _SectionHeading(this.title, {this.caption, this.trailing});
 
-  final String eyebrow;
   final String title;
   final String? caption;
-  final IconData icon;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Typographic only: an eyebrow and a title under a full-width rule.
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.only(top: KSpacing.md),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: KColor.textPrimary, width: 1.5)),
-            ),
-            child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(eyebrow, style: KText.caption.copyWith(color: KColor.textMuted)),
-              const SizedBox(height: 2),
-              Semantics(header: true, child: Text(title, style: KText.h1.copyWith(fontSize: 22))),
-              if (caption != null) ...[
-                const SizedBox(height: 2),
-                Text(caption!, style: KText.caption),
-              ],
-            ],
-          ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Small sentence-case label above a badge list.
-class _BadgeListLabel extends StatelessWidget {
-  const _BadgeListLabel(this.text);
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: KSpacing.sm),
-      child: Semantics(
-        header: true,
-        child: Text(
-          text,
-          style: KText.caption.copyWith(color: KColor.textSecondary, fontWeight: FontWeight.w600),
-        ),
-      ),
-    );
-  }
-}
-
-/// An inference (Kyno's interpretation) — marked by an inset accent rule so it
-/// never reads as a measured fact.
-class _InferenceCard extends StatelessWidget {
-  const _InferenceCard({required this.child, required this.accent});
-
-  final Widget child;
-  final Color accent;
-
-  @override
-  Widget build(BuildContext context) {
-    return KCard(
-      padding: EdgeInsets.zero,
-      child: Stack(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, KSpacing.lg, KSpacing.lg, KSpacing.lg),
-            child: child,
-          ),
-          PositionedDirectional(
-            start: 0,
-            top: 18,
-            bottom: 18,
-            child: Container(
-              width: 3,
-              decoration: BoxDecoration(
-                borderRadius: KRadius.pill,
-                color: accent,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InferenceCallout extends StatelessWidget {
-  const _InferenceCallout({
-    required this.icon,
-    required this.eyebrow,
-    required this.message,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String eyebrow;
-  final String message;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return _InferenceCard(
-      accent: color,
-      child: Row(
+    return _Ends(
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: KColor.isDark ? 0.14 : 0.1),
-              borderRadius: KRadius.sm,
-            ),
-            child: Icon(icon, size: 16, color: color),
-          ),
-          const SizedBox(width: KSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(eyebrow, style: KText.caption.copyWith(color: color, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                Text(message, style: KText.body.copyWith(fontSize: 13.5, height: 1.45, color: KColor.textPrimary)),
-              ],
-            ),
-          ),
+          Semantics(header: true, child: Text(title, style: KText.h3.copyWith(fontSize: 16, fontWeight: FontWeight.w700))),
+          if (caption != null) ...[
+            const SizedBox(height: 2),
+            Text(caption!, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textMuted)),
+          ],
         ],
       ),
+      trailing,
+      align: WrapCrossAlignment.center,
     );
   }
 }
 
-/// Theme-aware hairline colour: white-on-black on Carbon, warm border on
-/// Paper. A function, never cached.
-Color _hairlineColor() =>
-    KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border;
-
-class _Hairline extends StatelessWidget {
-  const _Hairline({this.vertical = 0});
-  final double vertical;
+/// A name at one end of the line and its value at the other. The value drops
+/// to its own line when large text leaves no room beside the name, so
+/// neither is ever cut or squeezed.
+class _Ends extends StatelessWidget {
+  const _Ends(this.name, this.value, {this.align = WrapCrossAlignment.end});
+  final Widget name;
+  final Widget? value;
+  final WrapCrossAlignment align;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.symmetric(vertical: vertical),
-      child: Container(height: 1, color: _hairlineColor()),
-    );
-  }
+  Widget build(BuildContext context) => SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: align,
+          spacing: KSpacing.md,
+          children: [name, ?value],
+        ),
+      );
 }
 
-class _NewPill extends StatelessWidget {
-  const _NewPill({required this.label, required this.color, this.icon});
-  final String label;
+/// One reading of the numbers: a small mark and a sentence. The mark is
+/// ember when it asks for attention.
+class _ReadLine extends StatelessWidget {
+  const _ReadLine({required this.icon, required this.text, this.attention = false});
+  final IconData icon;
+  final String text;
+  final bool attention;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: ExcludeSemantics(child: Icon(icon, size: 17, color: attention ? KColor.ember : KColor.textPrimary)),
+            ),
+            const SizedBox(width: KSpacing.md),
+            Expanded(child: Text(text, style: KText.body.copyWith(height: 1.5))),
+          ],
+        ),
+      );
+}
+
+/// A named run of short lines ("What went well").
+class _ReadGroup extends StatelessWidget {
+  const _ReadGroup(this.title, this.items, {this.attention = false});
+  final String title;
+  final List<String> items;
+  final bool attention;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              if (attention) ...[KDot(color: KColor.ember, size: 7), const SizedBox(width: 8)],
+              Expanded(child: Semantics(header: true, child: Text(title, style: KText.h3))),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(item, style: KText.body.copyWith(height: 1.45, color: KColor.textSecondary)),
+            ),
+        ],
+      );
+}
+
+@immutable
+class _TrioItem {
+  const _TrioItem(this.value, this.label, this.color);
+  final String value, label;
   final Color color;
-  final IconData? icon;
+}
+
+/// Two or three numbers side by side with hairline rules between, each
+/// keyed to its meaning by a dot. The same rhythm as Profile's counts.
+class _Trio extends StatelessWidget {
+  const _Trio(this.items);
+  final List<_TrioItem> items;
+
+  @override
+  Widget build(BuildContext context) => KEqualHeightRow(
+        gap: 1,
+        ruleColor: KColor.divider,
+        children: [
+          for (final item in items)
+            Semantics(
+              label: '${item.label}: ${item.value}',
+              excludeSemantics: true,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // Rolls from the last period's number when the period changes.
+                  KRollingNumber(item.value, style: KText.numMedium, alignment: Alignment.center),
+                  const SizedBox(height: 5),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      KDot(color: item.color, size: 6),
+                      const SizedBox(width: 5),
+                      Flexible(child: Text(item.label, textAlign: TextAlign.center, style: KText.caption.copyWith(fontSize: 12.5))),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+}
+
+/// A fact and when it happened on the left, its number on the right.
+class _FactRow extends StatelessWidget {
+  const _FactRow({required this.label, required this.value, required this.when, this.fresh = false});
+  final String label, value, when;
+
+  /// Set in the period being read.
+  final bool fresh;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          child: _Ends(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: KText.bodyMedium.copyWith(fontSize: 14.5)),
+                if (when.isNotEmpty || fresh) ...[
+                  const SizedBox(height: 1),
+                  Text(
+                    [if (fresh) 'New', if (when.isNotEmpty) when].join(', '),
+                    style: KText.caption.copyWith(
+                      fontSize: 12.5,
+                      color: fresh ? KColor.textPrimary : KColor.textMuted,
+                      fontFeatures: _kTabular,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            Text(value, style: KText.numSmall.copyWith(fontSize: 15)),
+            align: WrapCrossAlignment.center,
+          ),
+        ),
+      );
+}
+
+/// A badge won in the period: its medal, name and day.
+class _WonBadge extends StatelessWidget {
+  const _WonBadge({required this.entry});
+  final BadgeEntry entry;
 
   @override
   Widget build(BuildContext context) {
-    // A coloured word with a dot, not a tinted pill.
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null)
-          Icon(icon, size: 12, color: color)
-        else
-          KDot(color: color, size: 6),
-        const SizedBox(width: 4),
-        Text(label, style: KText.caption.copyWith(fontSize: 11.5, color: color, fontWeight: FontWeight.w600, height: 1.2)),
-      ],
+    final tag = 'insights:${entry.id}';
+    return Pressable(
+      key: ValueKey('achievement_${entry.id}'),
+      onTap: () => openBadge(context, entry.id, heroTag: tag),
+      semanticLabel: '${entry.spoken}. ${entry.badge.description}',
+      borderRadius: KRadius.sm,
+      scale: 0.985,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: KSpacing.md),
+        child: Row(
+          children: [
+            BadgeHero(entry: entry, size: 56, tag: tag),
+            const SizedBox(width: KSpacing.lg),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(entry.badge.title, style: KText.h3),
+                  const SizedBox(height: 2),
+                  Text(
+                    entry.standing,
+                    style: KText.caption.copyWith(
+                      fontSize: 12.5,
+                      fontFeatures: _kTabular,
+                      color: entry.isNew ? KColor.textPrimary : KColor.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -2594,18 +2042,19 @@ class _PeriodLabel extends StatelessWidget {
 
 /// Single bar in a score column chart: value on top, rounded data-end, label.
 class _ScoreColumn extends StatelessWidget {
-  const _ScoreColumn({required this.score, required this.label});
+  const _ScoreColumn({required this.score, required this.label, required this.spoken});
   final int score;
-  final String label;
+  final String label, spoken;
+
+  static const _slot = BorderRadius.vertical(top: Radius.circular(4), bottom: Radius.circular(2));
 
   @override
   Widget build(BuildContext context) {
     final fraction = (score / 100.0).clamp(0.0, 1.0);
     return Semantics(
-      label: '$label: score $score',
+      label: '$spoken: score $score',
       excludeSemantics: true,
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.end,
         children: [
           Text('$score', style: KText.numSmall.copyWith(fontSize: 12)),
           const SizedBox(height: 6),
@@ -2613,160 +2062,24 @@ class _ScoreColumn extends StatelessWidget {
             tween: Tween(begin: 0, end: fraction),
             duration: KMotion.of(context, KMotion.slow),
             curve: KMotion.emphasizedCurve,
+            // A slot as tall as 100, filled to the score in ink.
             builder: (context, v, _) => Container(
               width: 18,
-              height: 4 + 68 * v,
-              // Scores are not protein: monochrome ink bars.
-              decoration: BoxDecoration(
-                color: KColor.ink.withValues(alpha: KColor.isDark ? 0.9 : 0.85),
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(4), bottom: Radius.circular(2)),
+              height: 72,
+              alignment: Alignment.bottomCenter,
+              decoration: BoxDecoration(color: KColor.track.withValues(alpha: 0.55), borderRadius: _slot),
+              child: Container(
+                width: 18,
+                height: 4 + 68 * v,
+                decoration: BoxDecoration(
+                  color: KColor.ink.withValues(alpha: KColor.isDark ? 0.9 : 0.85),
+                  borderRadius: _slot,
+                ),
               ),
             ),
           ),
           const SizedBox(height: KSpacing.sm),
-          Text(label, style: KText.caption.copyWith(fontSize: 10.5, color: KColor.textMuted)),
-        ],
-      ),
-    );
-  }
-}
-
-class _EarnedBadge extends StatelessWidget {
-  const _EarnedBadge({
-    required this.achievement,
-    required this.dateLabel,
-    required this.onTap,
-  });
-
-  final Achievement achievement;
-  final String dateLabel;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final isNew = achievement.isNew;
-    return Pressable(
-      onTap: onTap,
-      borderRadius: KRadius.lg,
-      semanticLabel:
-          '${achievement.title}. ${achievement.description}. Earned $dateLabel${isNew ? '. New' : ''}',
-      child: KCard(
-        padding: const EdgeInsets.all(14),
-        border: isNew ? Border.all(color: KColor.ember.withValues(alpha: 0.45), width: 1) : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                KBadgeMedal(id: achievement.id, size: 44, state: KMedalState.earned),
-                const Spacer(),
-                if (isNew) _NewPill(label: 'New', color: KColor.ember),
-              ],
-            ),
-            const SizedBox(height: KSpacing.md),
-            Text(achievement.title, style: KText.h3.copyWith(fontSize: 13.5)),
-            const SizedBox(height: 3),
-            Text(achievement.description, style: KText.caption.copyWith(fontSize: 11.5)),
-            const SizedBox(height: KSpacing.sm),
-            Text(
-              dateLabel,
-              style: KText.caption.copyWith(fontSize: 11, color: KColor.textMuted, fontFeatures: _kTabular),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─── Pulsing Badge Widget (Micro-animation) ───────────────────────────────────
-// Newly unlocked badge: a one-time sheen sweeps across it on mount, then a
-// thin accent ring breathes while it is still "new" (no glow). The breathing loop only runs
-// when ambient motion is allowed (off under reduced motion and in tests), is
-// muted by TickerMode when the route is covered, and stops for good once the
-// badge is no longer new (this widget is removed).
-
-class _PulsingBadge extends StatefulWidget {
-  final Widget child;
-  const _PulsingBadge({required this.child});
-
-  @override
-  State<_PulsingBadge> createState() => _PulsingBadgeState();
-}
-
-class _PulsingBadgeState extends State<_PulsingBadge> with TickerProviderStateMixin {
-  late final AnimationController _pulse;
-  late final AnimationController _sheen;
-  bool _sheenStarted = false;
-  bool _pulseDone = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulse = AnimationController(vsync: this, duration: KMotion.celebrate);
-    _sheen = AnimationController(vsync: this, duration: KMotion.celebrate);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (KMotion.ambientAllowed(context)) {
-      // A few breaths, then rest lit: an endless loop kept the screen
-      // producing frames for as long as a badge was "new".
-      if (!_pulse.isAnimating && !_pulseDone) {
-        _pulseDone = true;
-        _pulse.repeat(reverse: true, count: 6).whenCompleteOrCancel(() {
-          if (mounted && !_pulse.isAnimating) _pulse.value = 1;
-        });
-      }
-    } else {
-      _pulse.stop();
-      _pulse.value = 0;
-    }
-    if (!_sheenStarted) {
-      _sheenStarted = true;
-      if (!KMotion.reduced(context)) {
-        _sheen.forward();
-      } else {
-        _sheen.value = 1;
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    _sheen.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: Stack(
-        children: [
-          widget.child,
-          Positioned.fill(
-            child: IgnorePointer(
-              // Own layer, so a breath repaints only the ring, not the badge.
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                animation: _pulse,
-                builder: (context, _) => DecoratedBox(
-                  position: DecorationPosition.foreground,
-                  decoration: BoxDecoration(
-                    borderRadius: KRadius.lg,
-                    border: Border.all(
-                      color: KColor.ember.withValues(alpha: 0.2 + 0.4 * _pulse.value),
-                      width: 1.5,
-                    ),
-                  ),
-                ),
-              ),
-              ),
-            ),
-          ),
+          Text(label, textAlign: TextAlign.center, style: KText.caption.copyWith(fontSize: 11, color: KColor.textMuted)),
         ],
       ),
     );

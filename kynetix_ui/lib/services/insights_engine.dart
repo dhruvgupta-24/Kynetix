@@ -141,6 +141,25 @@ class InsightsEngine {
     return (log?.gymDay?.didGym == true) || sessionIsNotEmpty;
   }
 
+  // ── Sentences ──────────────────────────────────────────────────────────────
+  // What a report says is written in docs/VOICE.md's words: plain, with the
+  // person's own numbers, never a grade in jargon.
+
+  /// "chest", "chest and back", "chest, back and biceps".
+  static String _listed(List<String> parts) => parts.length < 2
+      ? parts.join()
+      : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
+
+  static String _capital(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+  /// The days a week the profile plans: "4 to 5", or "5".
+  static String _plannedDays(UserProfile p) => p.workoutDaysMax <= 0
+      ? '4' // the engine's own fallback
+      : (p.workoutDaysMin == p.workoutDaysMax ? '${p.workoutDaysMax}' : '${p.workoutDaysMin} to ${p.workoutDaysMax}');
+
+  /// What to call the report this one is measured against.
+  static String _before(bool adjacent, String unit) => adjacent ? 'the $unit before' : 'your last report';
+
   // Helper: format a date key "yyyy-MM-dd"
   static String dateKeyOf(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -439,11 +458,16 @@ class InsightsEngine {
       }
 
       // Regressions
+      final before = _before(weekStart.difference(priorWeek.weekStart).inHours <= 7 * 24 + 2, 'week');
+      final have = isOngoing ? "You've" : 'You';
+      final soFar = isOngoing ? ' so far' : '';
       if (proteinDelta <= -0.10) {
         final mag = -proteinDelta;
+        final priorHits = (pScore.proteinAdherence * priorWeek.loggedDaysCount).round();
         regressions.add(RegressionAlert(
           type: RegressionType.proteinConsistency,
-          message: 'Protein consistency dropped ${(mag * 100).round()}% this week, consider adding a protein-rich meal earlier in the day.',
+          message: '$have hit protein on $proteinHitDays of $loggedDaysCount ${loggedDaysCount == denominator ? '' : 'logged '}days$soFar, against $priorHits of ${priorWeek.loggedDaysCount} in $before. '
+              'More of it early in the day makes the rest easy.',
           magnitude: mag,
         ));
       }
@@ -451,7 +475,7 @@ class InsightsEngine {
         final mag = -qualityDelta;
         regressions.add(RegressionAlert(
           type: RegressionType.mealQuality,
-          message: 'Meal quality dipped ${mag.round()} points vs last week, more whole foods may help.',
+          message: 'Meal quality slipped from ${(pScore.mealQuality * 100).round()} to ${(mealQuality * 100).round()} out of 100. More whole foods will lift it.',
           magnitude: mag,
         ));
       }
@@ -459,7 +483,7 @@ class InsightsEngine {
         final mag = -loggingDelta;
         regressions.add(RegressionAlert(
           type: RegressionType.loggingConsistency,
-          message: 'Logging was less consistent this week, even rough estimates keep the trend data accurate.',
+          message: '$have logged $loggedDaysCount of ${denominator.round()} days$soFar, against ${priorWeek.loggedDaysCount} of 7 in $before. A rough guess still counts.',
           magnitude: mag,
         ));
       }
@@ -468,7 +492,7 @@ class InsightsEngine {
         final mag = -gymAttendanceDelta;
         regressions.add(RegressionAlert(
           type: RegressionType.gymAttendance,
-          message: 'Fewer sessions this week than last, recovery weeks are fine if intentional.',
+          message: '$have trained ${plural(gymDaysCount, 'day')}$soFar, against ${priorWeek.gymDaysCount} in $before. A lighter week is fine if you meant it.',
           magnitude: mag,
         ));
       }
@@ -625,13 +649,13 @@ class InsightsEngine {
       final prior = priorExerciseBest[id];
       if (prior != null) {
         if (curr.weight > prior.weight) {
-          progressionFeats.add('Progressive overload achieved on ${curr.name} (increased weight to ${curr.weight.toStringAsFixed(curr.weight == curr.weight.truncateToDouble() ? 0 : 1)} kg from ${prior.weight.toStringAsFixed(prior.weight == prior.weight.truncateToDouble() ? 0 : 1)} kg).');
+          progressionFeats.add('${curr.name} went up to ${kgText(curr.weight)}, from ${kgText(prior.weight)}.');
         } else if (curr.weight == prior.weight && curr.reps > prior.reps) {
-          progressionFeats.add('Progressive overload achieved on ${curr.name} (increased reps to ${curr.reps} from ${prior.reps} at ${curr.weight.toStringAsFixed(curr.weight == curr.weight.truncateToDouble() ? 0 : 1)} kg).');
+          progressionFeats.add('${curr.name} went up to ${plural(curr.reps, 'rep')} at ${kgText(curr.weight)}, from ${prior.reps}.');
         } else if (curr.volume > prior.volume * 1.05) {
-          progressionFeats.add('Progressive overload achieved on ${curr.name} (increased weekly volume by ${((curr.volume - prior.volume) / prior.volume * 100).round()}%).');
+          progressionFeats.add('You moved ${((curr.volume - prior.volume) / prior.volume * 100).round()}% more weight on ${curr.name} than the week before.');
         } else if (curr.weight < prior.weight) {
-          regressionFeats.add('Weight decreased on ${curr.name} to ${curr.weight.toStringAsFixed(curr.weight == curr.weight.truncateToDouble() ? 0 : 1)} kg (previously ${prior.weight.toStringAsFixed(prior.weight == prior.weight.truncateToDouble() ? 0 : 1)} kg).');
+          regressionFeats.add('${curr.name} came down to ${kgText(curr.weight)}, from ${kgText(prior.weight)}.');
         }
       }
     });
@@ -658,24 +682,40 @@ class InsightsEngine {
         : actualExpected;
     final int trainingConsistencyScore = ((gymDaysCount / targetForConsistency) * 100).round().clamp(0, 100);
 
+    final planned = _plannedDays(profile);
+    final trainedDays = switch ((gymDaysCount, isOngoing)) {
+      (0, true) => 'No training yet this week',
+      (0, false) => 'No training this week',
+      (_, true) => "You've trained ${plural(gymDaysCount, 'day')} so far",
+      (_, false) => 'You trained ${plural(gymDaysCount, 'day')}',
+    };
     if (trainingConsistencyScore >= 90) {
-      consistencySuccesses.add('Trained ${plural(gymDaysCount, 'day')}, matching your target of ${actualExpected.toStringAsFixed(0)} days.');
-      coachingWhatWentWell.add('Workout consistency matched or exceeded your target.');
+      final line = isOngoing
+          ? '$trainedDays, on pace for your $planned.'
+          : gymDaysCount > actualExpected.ceil()
+              ? '$trainedDays, more than the $planned you planned.'
+              : '$trainedDays, right on your plan of $planned.';
+      consistencySuccesses.add(line);
+      coachingWhatWentWell.add(line);
     } else if (trainingConsistencyScore >= 70) {
-      consistencySuccesses.add('Trained ${plural(gymDaysCount, 'day')} out of target ${actualExpected.toStringAsFixed(0)} days.');
+      consistencySuccesses.add(
+        !isOngoing && gymDaysCount >= profile.workoutDaysMin
+            ? '$trainedDays, right on your plan of $planned.'
+            : '$trainedDays. Your plan is $planned.',
+      );
     } else {
-      consistencyIssues.add('Trained ${plural(gymDaysCount, 'day')}, falling short of your target of ${actualExpected.toStringAsFixed(0)} days.');
-      coachingNeedsImprovement.add('Workout frequency was below recommended target.');
-      coachingRecommendations.add('Plan workout slots in advance next week to meet your $actualExpected-day target.');
+      consistencyIssues.add('$trainedDays. Your plan is $planned.');
+      coachingNeedsImprovement.add('$trainedDays. Your plan is $planned.');
+      coachingRecommendations.add('Pick your training days before the week starts.');
     }
 
-    final String trainingConsistencyExplanation = consistencyIssues.isNotEmpty 
-        ? consistencyIssues.join(' ') 
-        : (consistencySuccesses.isNotEmpty ? consistencySuccesses.join(' ') : 'Trained $gymDaysCount days.');
+    final String trainingConsistencyExplanation =
+        consistencyIssues.isNotEmpty ? consistencyIssues.join(' ') : consistencySuccesses.join(' ');
 
     // ─── 2. Spacing / Recovery Score ───
     int trainingRecoveryScore = 100;
     bool hasConsecutiveDays = false;
+    final backToBack = <String>[];
     for (final m in targetMuscleGroups) {
       final dates = muscleDates[m]!;
       if (dates.length >= 2) {
@@ -683,7 +723,7 @@ class InsightsEngine {
           final diff = dates[j + 1].difference(dates[j]).inDays;
           if (diff < 2) {
             hasConsecutiveDays = true;
-            spacingIssues.add('$m was trained on consecutive days.');
+            backToBack.add(m.toLowerCase());
             break;
           }
         }
@@ -692,36 +732,38 @@ class InsightsEngine {
 
     if (hasConsecutiveDays) {
       trainingRecoveryScore -= 25;
-      coachingNeedsImprovement.add('Insufficient recovery windows detected on consecutive training days.');
-      coachingRecommendations.add('Add an extra recovery day between exposures of the same muscle group.');
+      final line = 'You trained ${_listed(backToBack)} two days running.';
+      spacingIssues.add(line);
+      coachingNeedsImprovement.add(line);
+      coachingRecommendations.add('Leave a day between sessions for the same muscle.');
     }
 
     if (gymDaysCount == 7) {
       trainingRecoveryScore -= 20;
-      spacingIssues.add('Trained 7 days this week without a rest day.');
-      coachingNeedsImprovement.add('No rest days taken this week.');
-      coachingRecommendations.add('Add at least one complete rest day next week to prevent systemic fatigue.');
+      spacingIssues.add('You trained all 7 days, with no rest day.');
+      coachingNeedsImprovement.add('You trained all 7 days, with no rest day.');
+      coachingRecommendations.add('Take at least one full rest day next week.');
     } else if (gymDaysCount == 6) {
       trainingRecoveryScore -= 10;
-      spacingIssues.add('Trained 6 days this week (1 rest day). Spacing is tight.');
+      spacingIssues.add('You had 1 rest day in the week. That is tight.');
     } else if (gymDaysCount > 0 && gymDaysCount <= 2) {
-      spacingIssues.add('Trained $gymDaysCount days, providing ample recovery but lower stimulus.');
+      spacingIssues.add('With ${plural(gymDaysCount, 'training day')}, you had plenty of time to recover.');
     } else if (gymDaysCount > 0) {
       final int restDays = (isOngoing ? elapsedDays : 7) - gymDaysCount;
       if (restDays > 0) {
-        spacingSuccesses.add('Optimal recovery structure with $restDays rest days.');
+        spacingSuccesses.add('You had ${plural(restDays, 'rest day')}, enough to recover.');
       } else {
-        spacingIssues.add('Trained on all $elapsedDays elapsed days so far. Remember to schedule rest days.');
+        spacingIssues.add("You've trained every day so far. Plan a rest day.");
       }
     }
 
     if (trainingRecoveryScore == 100 && gymDaysCount > 0) {
-      coachingWhatWentWell.add('Recovery spacing was optimal.');
+      coachingWhatWentWell.add('Every muscle had at least a day to recover between sessions.');
     }
 
     final String trainingRecoveryExplanation = spacingIssues.isNotEmpty 
         ? spacingIssues.join(' ') 
-        : (spacingSuccesses.isNotEmpty ? spacingSuccesses.join(' ') : 'Good recovery spacing maintained.');
+        : (spacingSuccesses.isNotEmpty ? spacingSuccesses.join(' ') : 'No sessions this week.');
 
     // ─── 3. Volume Score ───
     final double minVolumeSets = isOngoing ? (6.0 * elapsedDays / 7.0) : 6.0;
@@ -730,6 +772,12 @@ class InsightsEngine {
     final List<String> overtrainedMuscles = [];
     final List<String> optimalVolumeMuscles = [];
 
+    // Gathered here and said once each at the end: which muscles got nothing,
+    // too little or too much, and how many sets to add for whom.
+    final untouched = <String>[];
+    final few = <(String, int)>[], many = <(String, int)>[];
+    final addFourToSix = <String>[], addTwoToFour = <String>[];
+
     // Check legs as a whole
     final int quadSets = muscleHardSets['Quads'] ?? 0;
     final int hamSets = muscleHardSets['Hamstrings'] ?? 0;
@@ -737,27 +785,26 @@ class InsightsEngine {
       if (!isOngoing) {
         volumeDeductions += 30;
         undertrainedMuscles.add('Legs');
-        coachingNeedsImprovement.add('Legs were not trained this week.');
-        coachingRecommendations.add('Add 4-6 hamstring sets and 4-6 quad sets.');
+        untouched.add('legs');
+        addFourToSix.addAll(['quads', 'hamstrings']);
       }
     } else {
       if (quadSets == 0) {
         if (!isOngoing) {
           volumeDeductions += 15;
           undertrainedMuscles.add('Quads');
-          coachingNeedsImprovement.add('Quads were not trained this week.');
-          coachingRecommendations.add('Add 4-6 quad sets next week.');
+          untouched.add('quads');
+          addFourToSix.add('quads');
         }
       } else if (quadSets < minVolumeSets) {
         volumeDeductions += 10;
         undertrainedMuscles.add('Quads');
-        coachingNeedsImprovement.add('Quads volume below recommended range.');
-        coachingRecommendations.add('Add 2-4 sets for Quads next week.');
+        few.add(('quads', quadSets));
+        addTwoToFour.add('quads');
       } else if (quadSets > 20) {
         volumeDeductions += 10;
         overtrainedMuscles.add('Quads');
-        coachingNeedsImprovement.add('Quads received unusually high weekly volume.');
-        coachingRecommendations.add('Reduce Quads isolation volume to allow better recovery.');
+        many.add(('quads', quadSets));
       } else {
         optimalVolumeMuscles.add('Quads');
       }
@@ -766,19 +813,18 @@ class InsightsEngine {
         if (!isOngoing) {
           volumeDeductions += 15;
           undertrainedMuscles.add('Hamstrings');
-          coachingNeedsImprovement.add('Hamstrings were not trained this week.');
-          coachingRecommendations.add('Add 4-6 hamstring sets next week.');
+          untouched.add('hamstrings');
+          addFourToSix.add('hamstrings');
         }
       } else if (hamSets < minVolumeSets) {
         volumeDeductions += 10;
         undertrainedMuscles.add('Hamstrings');
-        coachingNeedsImprovement.add('Hamstrings volume below recommended range.');
-        coachingRecommendations.add('Add 4-6 hamstring sets next week.');
+        few.add(('hamstrings', hamSets));
+        addFourToSix.add('hamstrings');
       } else if (hamSets > 20) {
         volumeDeductions += 10;
         overtrainedMuscles.add('Hamstrings');
-        coachingNeedsImprovement.add('Hamstrings received unusually high weekly volume.');
-        coachingRecommendations.add('Reduce Hamstrings isolation volume to allow better recovery.');
+        many.add(('hamstrings', hamSets));
       } else {
         optimalVolumeMuscles.add('Hamstrings');
       }
@@ -791,19 +837,18 @@ class InsightsEngine {
         if (!isOngoing) {
           volumeDeductions += 15;
           undertrainedMuscles.add(m);
-          coachingNeedsImprovement.add('$m was not trained this week.');
-          coachingRecommendations.add('Add 4-6 sets for $m next week.');
+          untouched.add(m.toLowerCase());
+          addFourToSix.add(m.toLowerCase());
         }
       } else if (sets < minVolumeSets) {
         volumeDeductions += 10;
         undertrainedMuscles.add(m);
-        coachingNeedsImprovement.add('$m volume below recommended range.');
-        coachingRecommendations.add('Add 2-4 sets for $m next week.');
+        few.add((m.toLowerCase(), sets));
+        addTwoToFour.add(m.toLowerCase());
       } else if (sets > 20) {
         volumeDeductions += 10;
         overtrainedMuscles.add(m);
-        coachingNeedsImprovement.add('$m received unusually high weekly volume.');
-        coachingRecommendations.add('Reduce $m isolation volume.');
+        many.add((m.toLowerCase(), sets));
       } else {
         optimalVolumeMuscles.add(m);
       }
@@ -811,19 +856,31 @@ class InsightsEngine {
 
     final int trainingVolumeScore = (100 - volumeDeductions).clamp(0, 100);
 
-    for (final m in optimalVolumeMuscles) {
-      volumeSuccesses.add('$m volume is optimal.');
+    // "Chest got 4 sets and back 3."
+    String got(List<(String, int)> muscles) => '${_capital(_listed([
+          for (final (i, (name, sets)) in muscles.indexed) i == 0 ? '$name got ${plural(sets, 'set')}' : '$name $sets',
+        ]))}.';
+    if (untouched.isNotEmpty) coachingNeedsImprovement.add('No sets for ${_listed(untouched)} this week.');
+    if (few.isNotEmpty) coachingNeedsImprovement.add('${got(few)} Aim for at least 6 a week${few.length > 1 ? ' each' : ''}.');
+    if (many.isNotEmpty) coachingNeedsImprovement.add('${got(many)} More than 20 a week is hard to recover from.');
+    if (addFourToSix.isNotEmpty) {
+      coachingRecommendations.add('Add 4 to 6 sets${addFourToSix.length > 1 ? ' each' : ''} for ${_listed(addFourToSix)} next week.');
     }
-    if (undertrainedMuscles.isNotEmpty) {
-      volumeIssues.add('Undertrained muscles: ${undertrainedMuscles.join(", ")}.');
+    if (addTwoToFour.isNotEmpty) {
+      coachingRecommendations.add('Add 2 to 4 sets${addTwoToFour.length > 1 ? ' each' : ''} for ${_listed(addTwoToFour)} next week.');
     }
-    if (overtrainedMuscles.isNotEmpty) {
-      volumeIssues.add('Overtrained muscles: ${overtrainedMuscles.join(", ")}.');
+    if (many.isNotEmpty) {
+      coachingRecommendations.add('Ease off the extra ${_listed([for (final (name, _) in many) name])} sets next week.');
     }
 
+    String names(Iterable<String> muscles) => _listed([for (final m in muscles) m.toLowerCase()]);
+    if (undertrainedMuscles.isNotEmpty) volumeIssues.add('Too few sets for ${names(undertrainedMuscles)}.');
+    if (overtrainedMuscles.isNotEmpty) volumeIssues.add('Too many sets for ${names(overtrainedMuscles)}.');
+    if (optimalVolumeMuscles.isNotEmpty) volumeSuccesses.add('Enough sets for ${names(optimalVolumeMuscles)}.');
+
     final String trainingVolumeExplanation = (volumeIssues.isNotEmpty || volumeSuccesses.isNotEmpty)
-        ? '${volumeIssues.join(" ")} ${volumeSuccesses.take(3).join(" ")}'
-        : 'All major muscle groups received adequate training volume.';
+        ? [...volumeIssues, ...volumeSuccesses].join(' ')
+        : 'No sets logged for the main muscles yet.';
 
     // ─── 4. Balance Score ───
     int trainingBalanceScore = 100;
@@ -841,29 +898,31 @@ class InsightsEngine {
 
     if (pushSets > 2 * pullSets && pushSets >= 10) {
       trainingBalanceScore -= 30;
-      balanceIssues.add('Push volume ($pushSets sets) is much higher than pull volume ($pullSets sets).');
+      balanceIssues.add('You did $pushSets push sets and ${pullSets == 0 ? 'no' : 'only $pullSets'} pull.');
     } else if (pullSets > 2 * pushSets && pullSets >= 10) {
       trainingBalanceScore -= 30;
-      balanceIssues.add('Pull volume ($pullSets sets) is much higher than push volume ($pushSets sets).');
+      balanceIssues.add('You did $pullSets pull sets and ${pushSets == 0 ? 'no' : 'only $pushSets'} push.');
     } else if (pushSets >= 8 && pullSets >= 8) {
-      balanceSuccessesList.add('Push/Pull balance is healthy.');
-      coachingWhatWentWell.add('Push/Pull balance remained healthy.');
+      balanceSuccessesList.add('A fair mix of push and pull, $pushSets sets to $pullSets.');
+      coachingWhatWentWell.add('A fair mix of push and pull, $pushSets sets to $pullSets.');
     }
 
     if (quadSets >= 10 && hamSets <= quadSets * 0.5) {
       trainingBalanceScore -= 30;
-      balanceIssues.add('Hamstring volume ($hamSets sets) is significantly lower than quad volume ($quadSets sets).');
+      balanceIssues.add('You did $quadSets quad sets and ${hamSets == 0 ? 'none' : 'only $hamSets'} for hamstrings.');
     } else if (hamSets >= 10 && quadSets <= hamSets * 0.5) {
       trainingBalanceScore -= 30;
-      balanceIssues.add('Quad volume ($quadSets sets) is significantly lower than hamstring volume ($hamSets sets).');
+      balanceIssues.add('You did $hamSets hamstring sets and ${quadSets == 0 ? 'none' : 'only $quadSets'} for quads.');
     } else if (quadSets >= 6 && hamSets >= 6) {
-      balanceSuccessesList.add('Quad/Hamstring balance is healthy.');
+      balanceSuccessesList.add('A fair mix for quads and hamstrings, $quadSets sets to $hamSets.');
     }
 
+    final missed = <String>[];
     for (final m in ['Chest', 'Back', 'Shoulders', 'Quads', 'Hamstrings']) {
       if ((muscleHardSets[m] ?? 0) == 0) {
         if (!isOngoing) {
           trainingBalanceScore -= 15;
+          missed.add(m.toLowerCase());
         }
       }
     }
@@ -871,7 +930,9 @@ class InsightsEngine {
 
     final String trainingBalanceExplanation = balanceIssues.isNotEmpty
         ? balanceIssues.join(' ')
-        : (balanceSuccessesList.isNotEmpty ? balanceSuccessesList.join(' ') : 'Good balance maintained between opposing muscle groups.');
+        : missed.isNotEmpty
+            ? 'Nothing for ${_listed(missed)} this week.'
+            : (balanceSuccessesList.isNotEmpty ? balanceSuccessesList.join(' ') : 'No muscle is far ahead of its opposite.');
 
     // ─── 5. Training Quality Score ───
     int trainingQualityScore = 100;
@@ -897,16 +958,15 @@ class InsightsEngine {
     trainingQualityScore = trainingQualityScore.clamp(0, 100);
 
     if (trainingQualityScore >= 85) {
-      qualitySuccesses.add('Excellent training quality with balanced muscle group loading.');
+      qualitySuccesses.add('Good work across the main muscles.');
     } else if (trainingQualityScore >= 65) {
-      qualitySuccesses.add('Moderate training quality. Some muscle group volume adjustments needed.');
+      qualitySuccesses.add('Decent work, with a few muscles short on sets.');
     } else {
-      qualityIssues.add('Low training quality score due to multiple volume imbalances or skipped muscles.');
+      qualityIssues.add('Several muscles were skipped or short on sets.');
     }
 
-    final String trainingQualityExplanation = qualityIssues.isNotEmpty
-        ? qualityIssues.join(' ')
-        : (qualitySuccesses.isNotEmpty ? qualitySuccesses.join(' ') : 'Overall training quality remains high.');
+    final String trainingQualityExplanation =
+        qualityIssues.isNotEmpty ? qualityIssues.join(' ') : qualitySuccesses.join(' ');
 
     if (progressionFeats.isNotEmpty) {
       coachingWhatWentWell.addAll(progressionFeats);
@@ -916,13 +976,13 @@ class InsightsEngine {
     }
 
     if (coachingWhatWentWell.isEmpty) {
-      coachingWhatWentWell.add('Consistent training structure.');
+      coachingWhatWentWell.add('You logged ${plural(loggedDaysCount, 'day')} of meals.');
     }
     if (coachingNeedsImprovement.isEmpty) {
-      coachingNeedsImprovement.add('No training issues this week. Keep it rolling.');
+      coachingNeedsImprovement.add('Nothing to fix in your training. Keep it rolling.');
     }
     if (coachingRecommendations.isEmpty) {
-      coachingRecommendations.add('Maintain current training volume and recovery spacing.');
+      coachingRecommendations.add('Same again: the sets and rest days are working.');
     }
 
     final coachingWhatWentWellList = coachingWhatWentWell.toSet().toList();
@@ -1230,11 +1290,14 @@ class InsightsEngine {
       }
 
       // Regressions
+      final before = _before(priorMonth.monthKey == monthKeyOf(DateTime(year, month - 1)), 'month');
       if (proteinDelta <= -0.10) {
         final mag = -proteinDelta;
+        final priorHits = (pScore.proteinAdherence * priorMonth.totalLoggedDays).round();
         regressions.add(RegressionAlert(
           type: RegressionType.proteinConsistency,
-          message: 'Protein consistency dropped ${(mag * 100).round()}% this month, consider adding a protein-rich meal earlier in the day.',
+          message: 'You hit protein on $proteinHitDays of $totalLoggedDays logged days, against $priorHits of ${priorMonth.totalLoggedDays} in $before. '
+              'More of it early in the day makes the rest easy.',
           magnitude: mag,
         ));
       }
@@ -1242,7 +1305,7 @@ class InsightsEngine {
         final mag = -qualityDelta;
         regressions.add(RegressionAlert(
           type: RegressionType.mealQuality,
-          message: 'Meal quality dipped ${mag.round()} points vs last month, more whole foods may help.',
+          message: 'Meal quality slipped from ${(pScore.mealQuality * 100).round()} to ${(mealQuality * 100).round()} out of 100. More whole foods will lift it.',
           magnitude: mag,
         ));
       }
@@ -1250,7 +1313,7 @@ class InsightsEngine {
         final mag = -loggingDelta;
         regressions.add(RegressionAlert(
           type: RegressionType.loggingConsistency,
-          message: 'Logging was less consistent this month, even rough estimates keep the trend data accurate.',
+          message: 'You logged ${plural(totalLoggedDays, 'day')} this month, against ${priorMonth.totalLoggedDays} in $before. A rough guess still counts.',
           magnitude: mag,
         ));
       }
@@ -1259,7 +1322,7 @@ class InsightsEngine {
         final mag = -gymAttendanceDelta;
         regressions.add(RegressionAlert(
           type: RegressionType.gymAttendance,
-          message: 'Fewer sessions this month than last, recovery weeks are fine if intentional.',
+          message: 'You trained ${plural(totalGymDays, 'day')} this month, against ${priorMonth.totalGymDays} in $before. A lighter month is fine if you meant it.',
           magnitude: mag,
         ));
       }

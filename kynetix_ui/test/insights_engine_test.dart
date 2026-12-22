@@ -421,7 +421,7 @@ void main() {
       expect(report, isNotNull);
       expect(report!.regressions.length, greaterThanOrEqualTo(1));
       final proteinRegression = report.regressions.firstWhere((r) => r.type == RegressionType.proteinConsistency);
-      expect(proteinRegression.message, contains('Protein consistency dropped'));
+      expect(proteinRegression.message, matches(RegExp(r'^You hit protein on \d of \d (logged )?days, against \d of \d in the week before\.')));
     });
 
     test('Does not emit regression alert when drop is below the threshold', () {

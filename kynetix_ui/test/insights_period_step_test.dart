@@ -6,6 +6,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/nutrition_result.dart';
+import 'package:kynetix/models/workout_session.dart';
+import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/insights_screen.dart';
 import 'package:kynetix/screens/onboarding_screen.dart'; // UserProfile, currentUserProfile
 import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange;
@@ -204,9 +206,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(haptics, hasLength(2), reason: 'no tick at the first report either');
       expect(find.text('May 18 to May 24, 2026'), findsOneWidget);
-
-      // Let the achievements-viewed timer fire before teardown.
-      await tester.pump(const Duration(seconds: 4));
     });
 
     testWidgets('at text x2.0 the period name wraps instead of being cut', (tester) async {
@@ -230,8 +229,59 @@ void main() {
       expect(label.overflow, isNot(TextOverflow.fade));
       expect(tester.getSize(find.text('Jun 1 to Jun 7, 2026')).height, greaterThan(40),
           reason: 'two lines at this size, never one faded line');
+    });
 
-      await tester.pump(const Duration(seconds: 4));
+    testWidgets('week, month and year hold on a small phone at large text', (tester) async {
+      await _seedThreeWeeks();
+      const bench = Exercise(id: 'bench', name: 'Incline dumbbell bench press', muscleGroup: 'Chest', type: ExerciseType.barbellCompound);
+      const curl = Exercise(id: 'curl', name: 'Lying leg curl', muscleGroup: 'Hamstrings', type: ExerciseType.isolation);
+      for (final d in [DateTime(2026, 5, 20), DateTime(2026, 5, 28), DateTime(2026, 6, 2), DateTime(2026, 6, 4)]) {
+        await WorkoutService.instance.saveSession(WorkoutSession(
+          id: 's${d.day}',
+          date: d,
+          splitDayName: 'Push',
+          entries: [
+            for (final e in [bench, curl]) ExerciseEntry(exercise: e, sets: const [SetEntry(weight: 60, reps: 8), SetEntry(weight: 62.5, reps: 6)]),
+          ],
+        ));
+      }
+      addTearDown(tester.view.reset);
+      tester.view.physicalSize = const Size(320, 7000);
+      tester.view.devicePixelRatio = 1;
+      for (final scale in [1.0, 1.5, 2.0]) {
+        await tester.pumpWidget(MaterialApp(
+          key: ValueKey(scale),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: const InsightsScreen(),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'week at x$scale');
+        await tester.tap(find.text('Month'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'month at x$scale');
+        await tester.tap(find.text('Year'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'year at x$scale');
+      }
+    });
+
+    testWidgets('tapping back through the weeks faster than anything settles stays in step', (tester) async {
+      await _seedThreeWeeks();
+      await tester.pumpWidget(const MaterialApp(home: InsightsScreen()));
+      await tester.pumpAndSettle();
+      final left = find.byIcon(Icons.chevron_left_rounded), right = find.byIcon(Icons.chevron_right_rounded);
+      final at = tester.getCenter(left);
+      for (final chevron in [left, left, right, right, left]) {
+        await tester.tap(chevron);
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(tester.getCenter(left), at, reason: 'the arrows never move under the thumb');
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('May 25 to May 31, 2026'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }
