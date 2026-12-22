@@ -19,7 +19,8 @@ Kynetix talks like your gym buddy who knows nutrition: chill, confident, a littl
 | Moment | Write like this |
 |---|---|
 | Welcome | "Real food. Real lifts. Let's get you set up." |
-| Sign in | "Welcome back." · Button: "Sign in" |
+| Sign in, first time on this phone | "Real food. Real lifts." · Button: "Sign in" |
+| Sign in, someone has used this phone before | "Welcome back." · Button: "Sign in" |
 | Sign up | "Make it official." · Button: "Create account" |
 | Password field | Hint: "At least 8 characters" · Toggle: "Show" / "Hide" |
 | Onboarding step | Title: "How tall are you?" · Helper: "Helps us size your targets." |
