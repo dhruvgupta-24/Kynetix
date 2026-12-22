@@ -148,9 +148,22 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Android raises accessibleNavigation for any accessibility service: a
+  // password manager must not freeze the film.
+  testWidgets('with an accessibility service on it plays, and is still one sentence', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await show(tester, media: const MediaQueryData(size: Size(412, 915), accessibleNavigation: true));
+    await tester.pump();
+    expect(_film(tester).playing, isTrue);
+    final node = tester.getSemantics(find.byType(SignInFilm));
+    expect(node.label, SignInFilmScript.spoken);
+    expect(node.childrenCount, 0);
+    await tester.pumpWidget(const SizedBox());
+    semantics.dispose();
+  });
+
   for (final (name, media) in [
     ('reduced motion', const MediaQueryData(size: Size(412, 915), disableAnimations: true)),
-    ('a screen reader', const MediaQueryData(size: Size(412, 915), accessibleNavigation: true)),
   ]) {
     testWidgets('$name gets one finished still and one sentence', (tester) async {
       final semantics = tester.ensureSemantics();

@@ -31,6 +31,9 @@ import '../widgets/k_success_check.dart';
 
 enum KToastKind { info, success, error }
 
+/// How long a toast with an action stays when an accessibility service is on.
+const kToastUnhurried = Duration(seconds: 15);
+
 /// Why a toast went away.
 enum KToastClose { timeout, action, swipe, replaced, hidden }
 
@@ -208,11 +211,12 @@ class _KToastViewState extends State<_KToastView>
 
   void _arm() {
     _timer?.cancel();
-    // A screen reader user needs time to reach the action; keep it up.
-    final waitForAction = widget.onAction != null &&
-        MediaQuery.accessibleNavigationOf(context);
-    if (waitForAction) return;
-    _timer = Timer(widget.duration, () => widget.handle.close(KToastClose.timeout));
+    // A screen reader user needs time to reach the action. Not forever: any
+    // accessibility service (a password manager, remote support) raises the
+    // same flag, and their Undo would never leave the screen.
+    final unhurried = widget.onAction != null && MediaQuery.accessibleNavigationOf(context);
+    final stay = unhurried && widget.duration < kToastUnhurried ? kToastUnhurried : widget.duration;
+    _timer = Timer(stay, () => widget.handle.close(KToastClose.timeout));
   }
 
   void _exit({required bool fast}) {

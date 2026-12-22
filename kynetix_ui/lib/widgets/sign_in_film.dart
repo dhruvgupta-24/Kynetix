@@ -211,8 +211,11 @@ class SignInFilmState extends State<SignInFilm> with WidgetsBindingObserver {
 
   void _sync() {
     if (!mounted) return;
+    // Not gated on accessibleNavigation: Android raises it as soon as any
+    // accessibility service reads the screen (password managers, remote
+    // support), not only a screen reader. A reader gets one fixed sentence
+    // whatever the picture is doing.
     _allowed = !KMotion.reduced(context) &&
-        !MediaQuery.accessibleNavigationOf(context) &&
         (KMotion.ambientAllowed(context) || SignInFilm.debugPlay);
     final run = _allowed &&
         !widget.paused &&

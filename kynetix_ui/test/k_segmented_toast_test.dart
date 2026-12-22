@@ -75,4 +75,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Second'), findsNothing);
   });
+
+  // Android raises accessibleNavigation for password managers and remote
+  // support too: Undo gets more time there, but always leaves.
+  testWidgets('KToast with an action stays longer with an accessibility service on, never for good', (tester) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
+        child: child!,
+      ),
+      home: Scaffold(body: Builder(builder: (c) {
+        ctx = c;
+        return const SizedBox();
+      })),
+    ));
+    final closed = showKToast(ctx, 'Deleted dal.', actionLabel: 'Undo', onAction: () {});
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('Undo'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.text('Undo'), findsNothing);
+    expect(await closed, KToastClose.timeout);
+  });
 }

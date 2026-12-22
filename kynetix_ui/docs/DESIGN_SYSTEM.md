@@ -119,7 +119,8 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 ## Sign-in film (`SignInFilm` in `lib/widgets/sign_in_film.dart`)
 - The sign-in screen shows the app working instead of a photo: a typed meal becomes calories, protein and today's rings; a typed set becomes a new best. Large type is the picture, one thing moves at a time, and every hold schedules no frames.
 - Its numbers come from the app (`SignInFilmScript`; `test/sign_in_film_test.dart` runs them through the food table and the one rep max formula). Change them there, never by eye.
-- It holds its place while the keyboard is up, a sheet or page is on top, or the app is in the background. Under reduced motion or a screen reader it is one finished still.
+- It holds its place while the keyboard is up, a sheet or page is on top, or the app is in the background. Under reduced motion it is one finished still. A screen reader hears one fixed sentence.
+- **`accessibleNavigation` does not mean "screen reader".** Android raises it as soon as any accessibility service reads the screen: password managers, AnyDesk, TeamViewer. Use it to give more time, never to switch something off or keep something up for good.
 
 ## Kyno on its own tab
 - One Kyno at a time: on a blank chat it stands on the page beside its greeting; with a conversation it sits in the header. Words share a row with it and wrap beside it. Nothing is ever drawn behind text.
