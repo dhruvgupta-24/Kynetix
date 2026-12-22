@@ -5,6 +5,7 @@ import '../models/insights_models.dart';
 import '../services/insights_engine.dart';
 import '../services/nutrition_momentum.dart';
 import '../ui/k_rolling.dart';
+import 'badge_book.dart';
 import 'k_badge_medal.dart';
 
 // ─── Nutrition momentum on the home screen ────────────────────────────────────
@@ -243,12 +244,14 @@ class ThisWeekCard extends StatelessWidget {
     super.key,
     required this.momentum,
     required this.nextBadge,
-    required this.onOpenBadges,
+    this.onOpenBadges,
   });
 
   final NutritionMomentum momentum;
   final AchievementProgress? nextBadge;
-  final VoidCallback onOpenBadges;
+
+  /// Retired: the next badge opens itself up close. Kept so callers compile.
+  final VoidCallback? onOpenBadges;
 
   @override
   Widget build(BuildContext context) {
@@ -292,7 +295,7 @@ class ThisWeekCard extends StatelessWidget {
               ],
               if (nextBadge != null) ...[
                 const KHairline(),
-                _NextBadgeRow(progress: nextBadge!, onTap: onOpenBadges),
+                _NextBadgeRow(progress: nextBadge!),
               ],
             ],
           ),
@@ -434,24 +437,25 @@ Future<void> _showChallengeSheet(BuildContext context, WeeklyChallenge c) {
 }
 
 class _NextBadgeRow extends StatelessWidget {
-  const _NextBadgeRow({required this.progress, required this.onTap});
+  const _NextBadgeRow({required this.progress});
   final AchievementProgress progress;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final meta = AchievementRegistry.fromId(progress.id);
     if (meta == null) return const SizedBox.shrink();
+    final entry = BadgeEntry(badge: meta, state: KMedalState.progress, progress: progress);
+    final tag = 'next:${progress.id}';
     return Pressable(
-      onTap: onTap,
-      semanticLabel: 'Next badge: ${meta.title}, ${progress.current} of ${progress.target}. Opens badges',
+      onTap: () => openBadge(context, progress.id, heroTag: tag),
+      semanticLabel: 'Next badge: ${meta.title}, ${progress.current} of ${progress.target}. Opens it',
       borderRadius: KRadius.md,
       scale: 0.99,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(
           children: [
-            KBadgeMedal(id: progress.id, size: 40, state: KMedalState.progress, progress: progress.fraction),
+            BadgeHero(entry: entry, size: 40, tag: tag),
             const SizedBox(width: KSpacing.md),
             Expanded(
               child: Column(

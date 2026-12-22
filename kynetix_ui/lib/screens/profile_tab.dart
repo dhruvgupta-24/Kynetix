@@ -10,12 +10,12 @@ import '../models/user_profile.dart';
 import '../services/adaptive_expenditure_service.dart';
 import '../services/avatar_service.dart';
 import '../services/body_metrics_service.dart';
-import '../services/insights_report_service.dart';
 import '../services/nutrition_target_engine.dart';
 import '../services/persistence_service.dart';
 import '../services/profile_service.dart';
 import '../services/workout_service.dart';
 import '../ui/k_rolling.dart';
+import '../widgets/badge_book.dart';
 import '../widgets/consistency_heatmap.dart';
 import '../widgets/k_avatar.dart';
 import '../widgets/feedback_sheet.dart';
@@ -183,22 +183,27 @@ class _ProfileTabState extends State<ProfileTab> {
     final workouts = WorkoutService.instance.sessions.length;
     final weight = BodyMetricsService.instance.trend().latest?.trendKg ?? profile.weight;
 
+    // The page keeps its margins block by block, so the badge shelf can run
+    // edge to edge.
+    Widget inset(Widget child) => Padding(padding: const EdgeInsets.symmetric(horizontal: KSpacing.p), child: child);
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: ListView(
           controller: _scrollController,
-          padding: EdgeInsets.fromLTRB(KSpacing.p, KSpacing.md, KSpacing.p, KSpacing.dockClearance + bottom),
+          padding: EdgeInsets.fromLTRB(0, KSpacing.md, 0, KSpacing.dockClearance + bottom),
           children: [
-            Row(
+            // ── Who you are
+            inset(Row(
               children: [
                 Expanded(
                   child: Semantics(header: true, child: Text('Profile', style: KText.display.copyWith(fontSize: 28))),
                 ),
                 _GearButton(onTap: () => _push(const ProfileScreen())),
               ],
-            ),
+            )),
             const SizedBox(height: KSpacing.xl),
             Center(
               child: Pressable(
@@ -230,97 +235,104 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
             ),
             const SizedBox(height: KSpacing.lg),
-            Text(
+            inset(Text(
               profile.name.trim().isEmpty ? 'You' : profile.name.trim(),
               textAlign: TextAlign.center,
               style: KText.h1,
-            ),
+            )),
             const SizedBox(height: 4),
-            Text(
+            inset(Text(
               '${profile.goal}, ${thousands(plan.avgDailyCalories)} kcal and ${plan.avgDailyProtein.round()} g protein a day',
               textAlign: TextAlign.center,
               style: KText.body.copyWith(color: KColor.textSecondary),
-            ),
-            const SizedBox(height: KSpacing.xl),
-            KCard(
-              padding: const EdgeInsets.symmetric(vertical: KSpacing.lg),
-              // Three equal columns with hairline rules, no intrinsic pass.
-              child: KEqualHeightRow(
-                gap: 1,
-                ruleColor: KColor.divider,
-                children: [
-                  _Stat(value: thousands(daysLogged), label: daysLogged == 1 ? 'day logged' : 'days logged'),
-                  _Stat(value: thousands(meals), label: meals == 1 ? 'meal' : 'meals'),
-                  _Stat(value: thousands(workouts), label: workouts == 1 ? 'workout' : 'workouts'),
-                ],
-              ),
-            ),
-            const SizedBox(height: KSpacing.md),
-            _BodyTiles(
+            )),
+            const SizedBox(height: KSpacing.xxl),
+
+            // ── What you have done: the count, the medals, the days
+            // Three equal columns with hairline rules, no intrinsic pass and
+            // no card: numbers sit on the page, medals and days follow.
+            inset(KEqualHeightRow(
+              gap: 1,
+              ruleColor: KColor.divider,
+              children: [
+                _Stat(value: thousands(daysLogged), label: daysLogged == 1 ? 'day logged' : 'days logged'),
+                _Stat(value: thousands(meals), label: meals == 1 ? 'meal' : 'meals'),
+                _Stat(value: thousands(workouts), label: workouts == 1 ? 'workout' : 'workouts'),
+              ],
+            )),
+            const SizedBox(height: KSpacing.xxl),
+            const BadgeShelf(),
+            const SizedBox(height: KSpacing.xxxl),
+            // The last sixteen weeks, one square a day.
+            inset(const _Heading('Consistency')),
+            inset(KCard(
+              padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.sm, KSpacing.lg, KSpacing.lg),
+              child: ConsistencyHeatmap(avgTarget: plan.avgDailyCalories),
+            )),
+            const SizedBox(height: KSpacing.xxxl),
+
+            // ── Your body, then the ways further in
+            inset(const _Heading('Body')),
+            inset(_BodyTiles(
               tiles: [
                 _BodyTile(label: 'Weight', value: weight.toStringAsFixed(1), unit: 'kg'),
                 _BodyTile(label: 'Height', value: profile.height.round().toString(), unit: 'cm'),
                 _BodyTile(label: 'BMI', value: profile.bmi.toStringAsFixed(1)),
               ],
-            ),
-            const SizedBox(height: KSpacing.xl),
-            // ── Consistency: the last sixteen weeks, one square a day.
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: KSpacing.sm),
-              child: Semantics(
-                header: true,
-                child: Text('Consistency', style: KText.h3.copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
-              ),
-            ),
-            KCard(
-              padding: const EdgeInsets.all(KSpacing.lg),
-              child: ConsistencyHeatmap(avgTarget: plan.avgDailyCalories),
-            ),
-            const SizedBox(height: KSpacing.xl),
-            _TalkToUsCard(onTap: () => showFeedbackSheet(context)),
-            const SizedBox(height: KSpacing.md),
-            KCard(
+            )),
+            const SizedBox(height: KSpacing.xxxl),
+            inset(KCard(
               padding: const EdgeInsets.symmetric(vertical: KSpacing.xs),
-              child: ListenableBuilder(
-                listenable: InsightsReportService.instance,
-                builder: (context, _) {
-                  final fresh = InsightsReportService.instance.newAchievementCount;
-                  return Column(
-                    children: [
-                      _MenuRow(
-                        icon: Icons.insights_rounded,
-                        label: 'Insights and reports',
-                        trailing: fresh > 0 ? '$fresh new' : null,
-                        onTap: () => _push(const InsightsScreen()),
-                      ),
-                      const KHairline(indent: 56),
-                      _MenuRow(
-                        icon: KIcons.train,
-                        label: 'Workout history',
-                        onTap: () => _push(const WorkoutHistoryScreen()),
-                      ),
-                      const KHairline(indent: 56),
-                      _MenuRow(
-                        icon: Icons.menu_book_outlined,
-                        label: 'Food library',
-                        onTap: () => _push(const NutritionIntelligenceScreen()),
-                      ),
-                      const KHairline(indent: 56),
-                      _MenuRow(
-                        icon: Icons.bolt_outlined,
-                        label: 'Run Kyno on ChatGPT',
-                        onTap: () => _push(const ConnectChatGptScreen()),
-                      ),
-                    ],
-                  );
-                },
+              child: Column(
+                children: [
+                  _MenuRow(
+                    icon: Icons.insights_rounded,
+                    label: 'Insights and reports',
+                    onTap: () => _push(const InsightsScreen()),
+                  ),
+                  const KHairline(indent: 56),
+                  _MenuRow(
+                    icon: KIcons.train,
+                    label: 'Workout history',
+                    onTap: () => _push(const WorkoutHistoryScreen()),
+                  ),
+                  const KHairline(indent: 56),
+                  _MenuRow(
+                    icon: Icons.menu_book_outlined,
+                    label: 'Food library',
+                    onTap: () => _push(const NutritionIntelligenceScreen()),
+                  ),
+                  const KHairline(indent: 56),
+                  _MenuRow(
+                    icon: Icons.bolt_outlined,
+                    label: 'Run Kyno on ChatGPT',
+                    onTap: () => _push(const ConnectChatGptScreen()),
+                  ),
+                ],
               ),
-            ),
+            )),
+            const SizedBox(height: KSpacing.md),
+            inset(_TalkToUsCard(onTap: () => showFeedbackSheet(context))),
           ],
         ),
       ),
     );
   }
+}
+
+/// A section's name, in line with the page edge.
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: KSpacing.md),
+        child: Semantics(
+          header: true,
+          child: Text(text, style: KText.h3.copyWith(fontSize: 16, fontWeight: FontWeight.w700)),
+        ),
+      );
 }
 
 /// The settings gear. A tap turns it a sixth of a turn (60 degrees) as the
@@ -534,17 +546,16 @@ class _TalkToUsCard extends StatelessWidget {
 }
 
 class _MenuRow extends StatelessWidget {
-  const _MenuRow({required this.icon, required this.label, required this.onTap, this.trailing});
+  const _MenuRow({required this.icon, required this.label, required this.onTap});
   final IconData icon;
   final String label;
-  final String? trailing;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
         scale: 0.98,
-        semanticLabel: trailing == null ? label : '$label, $trailing',
+        semanticLabel: label,
         borderRadius: KRadius.md,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: 15),
@@ -553,10 +564,6 @@ class _MenuRow extends StatelessWidget {
               Icon(icon, size: 20, color: KColor.textSecondary),
               const SizedBox(width: KSpacing.lg),
               Expanded(child: Text(label, style: KText.bodyMedium.copyWith(fontSize: 15))),
-              if (trailing != null) ...[
-                Text(trailing!, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textPrimary)),
-                const SizedBox(width: KSpacing.sm),
-              ],
               Icon(Icons.chevron_right_rounded, size: 20, color: KColor.textMuted),
             ],
           ),

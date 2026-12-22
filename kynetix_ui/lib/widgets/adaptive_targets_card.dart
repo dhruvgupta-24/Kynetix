@@ -104,7 +104,7 @@ class _Figure extends StatelessWidget {
             Text(label, style: KText.caption.copyWith(color: KColor.textMuted, fontSize: 11.5)),
             const SizedBox(height: 2),
             Text(
-              '${kcal.round()} kcal',
+              '${thousands(kcal)} kcal',
               style: KText.numSmall.copyWith(fontSize: 14, color: strong ? KColor.ember : null),
             ),
           ],

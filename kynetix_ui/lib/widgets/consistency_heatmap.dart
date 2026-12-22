@@ -7,13 +7,27 @@ import '../models/day_log.dart';
 import '../models/day_status.dart';
 import '../screens/day_detail_screen.dart';
 import '../services/persistence_service.dart';
+import 'analytics_charts.dart' show dayDate;
 
 // ─── Consistency heatmap ──────────────────────────────────────────────────────
 // The last sixteen weeks as a grid: one column per week (Monday on top), one
 // square per day. Empty days sit on the track, logged days are a soft brass,
 // days that met the calorie target are full brass, today wears an ink ring.
-// The whole grid is one CustomPainter; taps resolve by position through the
-// same geometry the painter used, and open that day.
+// The whole grid is one CustomPainter; a finger resolves by position through
+// the same geometry the painter used.
+//
+// Tap a square, or slide along the grid, and the line above reads that day
+// out ("Tue 14 Oct", "2,140 kcal, 118 g protein. Target met"), with the way
+// into it beside. The squares are far smaller than a fingertip, so reading
+// comes before opening and a near miss costs nothing.
+//
+// Moment declaration: the wave
+//   trigger: the first time in a session that the grid is on screen
+//   change:  the empty grid is there from the start; logged days press in
+//            along the diagonal, oldest first, and today's ring closes it
+//   duration role: slow (nothing waits on it)
+//   haptic:  none
+//   reduced motion: every square is already in place
 
 const _kMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -78,10 +92,17 @@ class ConsistencyScene {
   int get todayCol => _daysBetween(start, today) ~/ 7;
   int get todayRow => today.weekday - 1;
 
+  String get _days => loggedDays == 1 ? '1 day logged' : '$loggedDays days logged';
+
+  /// "5 days in a row", or the count when no run is going.
+  String get headline => streak > 1 ? '$streak days in a row' : _days;
+
+  /// The line under [headline].
+  String get window => streak > 1 ? '$_days in the last $weeks weeks' : 'In the last $weeks weeks';
+
   /// "23 days logged in the last 16 weeks · 5 day streak".
   String get summary {
-    final days = loggedDays == 1 ? '1 day' : '$loggedDays days';
-    final base = '$days logged in the last $weeks weeks';
+    final base = '$_days in the last $weeks weeks';
     return streak > 0 ? '$base · $streak day streak' : base;
   }
 }
@@ -131,14 +152,20 @@ class ConsistencyHeatmap extends StatefulWidget {
 }
 
 class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTickerProviderStateMixin {
-  /// The fill-in plays once per app session, the first time the grid shows.
+  /// The wave plays once per app session, the first time the grid shows.
   static bool _played = false;
 
   late final AnimationController _fill = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 560),
+    duration: KMotion.slow,
     value: _played ? 1 : 0,
   );
+
+  final GlobalKey _gridKey = GlobalKey();
+  ScrollPosition? _scroll;
+
+  /// The day being read, as (column, row). Null reads out the whole grid.
+  (int, int)? _picked;
 
   ConsistencyScene? _scene;
   Object? _sceneKey;
@@ -154,20 +181,40 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Wait until the tab is actually on screen (the shell keeps it alive
-    // with tickers muted), then play once.
-    if (_fill.value == 1 || _fill.isAnimating || !TickerMode.valuesOf(context).enabled) return;
+    if (_played || _fill.value == 1) return;
     if (KMotion.reduced(context)) {
+      _played = true;
       _fill.value = 1;
-    } else {
-      _fill.forward();
+      return;
     }
+    // Wait until the grid is really on screen: the shell keeps this tab
+    // alive with its tickers muted, and the grid starts below the fold.
+    if (!TickerMode.valuesOf(context).enabled) return;
+    final scroll = Scrollable.maybeOf(context)?.position;
+    if (scroll != _scroll) {
+      _scroll?.removeListener(_playIfSeen);
+      _scroll = scroll?..addListener(_playIfSeen);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _playIfSeen());
+  }
+
+  /// Starts the wave once more than half of the grid is above the dock.
+  void _playIfSeen() {
+    if (!mounted || _played || !TickerMode.valuesOf(context).enabled) return;
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || !box.attached) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    if (top + box.size.height * 0.55 > MediaQuery.sizeOf(context).height - 96) return;
     _played = true;
+    _scroll?.removeListener(_playIfSeen);
+    _scroll = null;
+    _fill.forward();
   }
 
   @override
   void dispose() {
     PersistenceService.dayLogNotifier.removeListener(_onLogs);
+    _scroll?.removeListener(_playIfSeen);
     _labels?.dispose();
     _fill.dispose();
     super.dispose();
@@ -182,6 +229,8 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
     final key = (PersistenceService.dayLogNotifier.value, widget.avgTarget, today);
     if (_scene == null || _sceneKey != key) {
       final marks = DayMarks(widget.avgTarget);
+      // The grid moved on a week: a picked square is another day now.
+      if (_scene != null && _scene!.today != today) _picked = null;
       _scene = ConsistencyScene.build(today, (d) => marks.of(dateKey(d)));
       _sceneKey = key;
     }
@@ -198,10 +247,35 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
     return _labels!;
   }
 
-  void _open(DateTime day) {
-    KHaptics.commit();
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => DayDetailScreen(date: day)));
+  void _pick(ConsistencyScene scene, (int, int)? cell) {
+    if (cell == null || cell == _picked) return;
+    if (scene.markAt(cell.$1, cell.$2) == null) return; // a day still to come
+    KHaptics.select();
+    setState(() => _picked = cell);
   }
+
+  /// One day back or forward from the picked one (today when none is).
+  (int, int)? _step(ConsistencyScene scene, int by) {
+    final from = _picked == null ? scene.todayCol * 7 + scene.todayRow + (by > 0 ? 0 : 1) : _picked!.$1 * 7 + _picked!.$2;
+    final to = from + by;
+    if (to < 0 || to >= ConsistencyScene.weeks * 7 || scene.marks[to] == null) return null;
+    return (to ~/ 7, to % 7);
+  }
+
+  void _open(DateTime day) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => DayDetailScreen(date: day)));
+
+  /// What a day came to, in words.
+  String _dayText(ConsistencyScene scene, (int, int) cell) {
+    final mark = scene.markAt(cell.$1, cell.$2);
+    final log = dayLogStore[dateKey(scene.dayAt(cell.$1, cell.$2))];
+    if (log == null || mark == null || mark == DayMark.none) return 'Nothing logged';
+    final eaten = '${thousands(log.totalCaloriesMid)} kcal, ${log.totalProteinMid.round()} g protein';
+    return mark == DayMark.completed ? '$eaten. Target met' : eaten;
+  }
+
+  String _spoken(ConsistencyScene scene, (int, int)? cell) =>
+      cell == null ? 'No day picked' : '${dayDate(scene.dayAt(cell.$1, cell.$2))}, ${_dayText(scene, cell)}';
 
   @override
   Widget build(BuildContext context) {
@@ -211,14 +285,17 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
       KText.caption.copyWith(fontSize: 10, height: 1.0, color: KColor.textMuted),
       MediaQuery.textScalerOf(context),
     );
+    final picked = _picked;
+    final day = picked == null ? null : scene.dayAt(picked.$1, picked.$2);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Spoken once, by the grid's label below.
-        ExcludeSemantics(
-          child: Text(scene.summary, style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary)),
+        _Readout(
+          title: day == null ? scene.headline : dayDate(day),
+          detail: picked == null ? scene.window : _dayText(scene, picked),
+          onOpen: day == null ? null : () => _open(day),
         ),
-        const SizedBox(height: KSpacing.md),
+        const SizedBox(height: KSpacing.sm),
         LayoutBuilder(
           builder: (context, box) {
             final left = labels.weekdayWidth + 6;
@@ -228,20 +305,24 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
                 .clamp(7.0, 18.0);
             final geo = ConsistencyGeometry(origin: Offset(left, top), cell: cell, gap: gap);
             final size = Size(left + geo.gridSize.width, top + geo.gridSize.height);
+            final back = _step(scene, -1), forward = _step(scene, 1);
             return Semantics(
               label: 'Consistency, ${scene.summary.replaceAll(' · ', ', ')}',
+              value: _spoken(scene, picked),
+              decreasedValue: _spoken(scene, back ?? picked),
+              increasedValue: _spoken(scene, forward ?? picked),
+              onDecrease: () => _pick(scene, back),
+              onIncrease: () => _pick(scene, forward),
               child: ExcludeSemantics(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: (d) {
-                    final hit = geo.cellAt(d.localPosition);
-                    if (hit == null) return;
-                    final (col, row) = hit;
-                    if (scene.markAt(col, row) == null) return; // a day still to come
-                    _open(scene.dayAt(col, row));
-                  },
+                  onTapUp: (d) => _pick(scene, geo.cellAt(d.localPosition)),
+                  // Sideways only, so the page still scrolls under a thumb.
+                  onHorizontalDragStart: (d) => _pick(scene, geo.cellAt(d.localPosition)),
+                  onHorizontalDragUpdate: (d) => _pick(scene, geo.cellAt(d.localPosition)),
                   child: RepaintBoundary(
                     child: CustomPaint(
+                      key: _gridKey,
                       size: size,
                       painter: ConsistencyPainter(
                         scene: scene,
@@ -251,6 +332,7 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
                         track: KColor.track,
                         fill: KColor.goal,
                         ring: KColor.ink,
+                        picked: picked,
                       ),
                     ),
                   ),
@@ -259,7 +341,87 @@ class _ConsistencyHeatmapState extends State<ConsistencyHeatmap> with SingleTick
             );
           },
         ),
+        const SizedBox(height: KSpacing.md),
+        const _Key(),
       ],
+    );
+  }
+}
+
+/// The two lines above the grid: the whole run, or the day under the
+/// finger. Its height is the same either way, so nothing below it moves.
+class _Readout extends StatelessWidget {
+  const _Readout({required this.title, required this.detail, required this.onOpen});
+  final String title, detail;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Row(
+          children: [
+            Expanded(
+              // Spoken by the grid itself.
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: KText.h3),
+                    const SizedBox(height: 1),
+                    Text(
+                      detail,
+                      style: KText.caption.copyWith(
+                        fontSize: 12.5, color: KColor.textSecondary, fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedOpacity(
+              opacity: onOpen == null ? 0 : 1,
+              duration: KMotion.of(context, KMotion.quick),
+              child: IgnorePointer(
+                ignoring: onOpen == null,
+                child: ExcludeSemantics(
+                  excluding: onOpen == null,
+                  child: KTextAction('Open', semanticLabel: 'Open $title', haptic: false, onTap: onOpen ?? () {}),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// What the three kinds of square mean.
+class _Key extends StatelessWidget {
+  const _Key();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(Color c, String label) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(color: c, borderRadius: const BorderRadius.all(Radius.circular(2.5))),
+            ),
+            const SizedBox(width: 6),
+            Flexible(child: Text(label, style: KText.caption.copyWith(fontSize: 11.5, color: KColor.textMuted))),
+          ],
+        );
+    return ExcludeSemantics(
+      child: Wrap(
+        spacing: KSpacing.lg,
+        runSpacing: 4,
+        children: [
+          item(KColor.track, 'Nothing logged'),
+          item(ConsistencyPainter.softOf(KColor.goal), 'Logged'),
+          item(KColor.goal, 'Target met'),
+        ],
+      ),
     );
   }
 }
@@ -310,6 +472,7 @@ class ConsistencyPainter extends CustomPainter {
     required this.fill,
     required this.ring,
     this.labels,
+    this.picked,
   }) : super(repaint: progress);
 
   final ConsistencyScene scene;
@@ -317,6 +480,12 @@ class ConsistencyPainter extends CustomPainter {
   final Animation<double> progress;
   final Color track, fill, ring;
   final ConsistencyLabels? labels;
+
+  /// The square being read, ringed in ink.
+  final (int, int)? picked;
+
+  /// A logged day short of the target: the same brass, set back.
+  static Color softOf(Color fill) => fill.withValues(alpha: 0.38);
 
   final Paint _fill = Paint();
   final Paint _stroke = Paint()
@@ -341,37 +510,53 @@ class ConsistencyPainter extends CustomPainter {
 
     final p = progress.value;
     final radius = Radius.circular(math.min(3.0, geometry.cell / 4));
-    final soft = fill.withValues(alpha: 0.38);
+    final soft = softOf(fill);
     for (var c = 0; c < ConsistencyScene.weeks; c++) {
       for (var r = 0; r < 7; r++) {
         final mark = scene.markAt(c, r);
         if (mark == null) continue; // days still to come stay blank
-        // Diagonal stagger: top left first, bottom right last. Each cell
-        // takes the last 40% of the timeline from its start.
-        var t = 1.0;
-        if (p < 1) {
-          final begin = (c + r) / _span * 0.6;
-          t = ((p - begin) / 0.4).clamp(0.0, 1.0);
-          if (t == 0) continue;
-        }
-        final base = switch (mark) {
-          DayMark.none => track,
-          DayMark.logged => soft,
-          DayMark.completed => fill,
-        };
         final rect = geometry.rectFor(c, r);
-        final scale = 0.6 + 0.4 * KMotion.easeOut.transform(t);
-        final cellRect = scale == 1
-            ? rect
-            : Rect.fromCenter(center: rect.center, width: rect.width * scale, height: rect.height * scale);
-        _fill.color = t == 1 ? base : base.withValues(alpha: base.a * t);
-        canvas.drawRRect(RRect.fromRectAndRadius(cellRect, radius), _fill);
-        if (c == scene.todayCol && r == scene.todayRow) {
+        // The empty grid is always there; the wave only presses days into it.
+        final t = _arrived(p, c, r);
+        if (mark == DayMark.none || t < 1) {
+          _fill.color = track;
+          canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), _fill);
+        }
+        if (mark != DayMark.none && t > 0) {
+          final base = mark == DayMark.completed ? fill : soft;
+          final scale = 0.35 + 0.65 * KMotion.easeOut.transform(t);
+          final cell = scale == 1
+              ? rect
+              : Rect.fromCenter(center: rect.center, width: rect.width * scale, height: rect.height * scale);
+          _fill.color = base;
+          canvas.drawRRect(RRect.fromRectAndRadius(cell, radius), _fill);
+        }
+        if (c == scene.todayCol && r == scene.todayRow && picked != (c, r) && t > 0) {
           _stroke.color = t == 1 ? ring : ring.withValues(alpha: ring.a * t);
-          canvas.drawRRect(RRect.fromRectAndRadius(cellRect.deflate(0.75), radius), _stroke);
+          canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(0.75), radius), _stroke);
         }
       }
     }
+    final at = picked;
+    if (at != null) {
+      _stroke
+        ..color = ring
+        ..strokeWidth = 2;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(geometry.rectFor(at.$1, at.$2).inflate(1), radius + const Radius.circular(1)),
+        _stroke,
+      );
+      _stroke.strokeWidth = 1.5;
+    }
+  }
+
+  /// How far the square at ([c], [r]) has pressed in when the wave is at
+  /// [p]: top left first, bottom right last, each over the final third of
+  /// the time from its start.
+  static double _arrived(double p, int c, int r) {
+    if (p >= 1) return 1;
+    final begin = (c + r) / _span * 0.67;
+    return ((p - begin) / 0.33).clamp(0.0, 1.0);
   }
 
   @override
@@ -382,5 +567,6 @@ class ConsistencyPainter extends CustomPainter {
       old.track != track ||
       old.fill != fill ||
       old.ring != ring ||
+      old.picked != picked ||
       !identical(old.labels, labels);
 }

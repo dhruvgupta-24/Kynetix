@@ -100,9 +100,12 @@ void main() {
       
       // Verify Training Volume Score deductions
       expect(report!.trainingVolumeScore, lessThan(100));
-      expect(report.trainingVolumeExplanation, contains('Chest'));
-      expect(report.coachingNeedsImprovement, anyElement(contains('Chest volume below recommended range.')));
-      expect(report.coachingRecommendations, anyElement(contains('Add 2-4 sets for Chest next week.')));
+      expect(report.trainingVolumeExplanation, contains('chest'));
+      expect(report.coachingNeedsImprovement, anyElement('Chest got 2 sets. Aim for at least 6 a week.'));
+      expect(report.coachingNeedsImprovement, anyElement('No sets for legs, back, shoulders, biceps and triceps this week.'));
+      expect(report.coachingRecommendations, anyElement('Add 2 to 4 sets for chest next week.'));
+      expect(report.coachingRecommendations, anyElement('Add 4 to 6 sets each for quads, hamstrings, back, shoulders, biceps and triceps next week.'));
+      expect(report.coachingNeedsImprovement, anyElement(startsWith('You trained 1 day. Your plan is ')));
     });
 
     test('Overtrained muscle group detection (consecutive days training / sets > 20)', () {
@@ -166,12 +169,12 @@ void main() {
       
       // Verify spacing/recovery score deductions
       expect(report!.trainingRecoveryScore, lessThan(100));
-      expect(report.trainingRecoveryExplanation, contains('Chest was trained on consecutive days.'));
-      expect(report.coachingNeedsImprovement, anyElement(contains('Insufficient recovery windows detected on consecutive training days.')));
+      expect(report.trainingRecoveryExplanation, contains('You trained chest two days running.'));
+      expect(report.coachingNeedsImprovement, anyElement('You trained chest two days running.'));
 
       // Verify volume score overtraining detection
-      expect(report.trainingVolumeExplanation, contains('Overtrained muscles: Chest'));
-      expect(report.coachingNeedsImprovement, anyElement(contains('Chest received unusually high weekly volume.')));
+      expect(report.trainingVolumeExplanation, contains('Too many sets for chest.'));
+      expect(report.coachingNeedsImprovement, anyElement(matches(RegExp(r'^Chest got \d+ sets\. More than 20 a week is hard to recover from\.$'))));
     });
 
     test('Push/Pull imbalance detection (push sets > 2 * pull sets)', () {
@@ -215,8 +218,7 @@ void main() {
       
       // Verify Balance score deduction
       expect(report!.trainingBalanceScore, lessThan(100));
-      expect(report.trainingBalanceExplanation, contains('Push volume'));
-      expect(report.trainingBalanceExplanation, contains('is much higher than pull volume'));
+      expect(report.trainingBalanceExplanation, contains('You did 15 push sets and only 4 pull.'));
     });
 
     test('Progressive Overload Achievement tracking', () {
@@ -291,7 +293,65 @@ void main() {
       );
 
       expect(reportWithPriorSessions, isNotNull);
-      expect(reportWithPriorSessions!.coachingWhatWentWell, anyElement(contains('Progressive overload achieved on Bench Press (increased weight to 65 kg from 60 kg).')));
+      expect(reportWithPriorSessions!.coachingWhatWentWell, anyElement('Bench Press went up to 65 kg, from 60 kg.'));
+    });
+
+    test('no report falls back into machine phrasing', () {
+      // Weeks from idle to every day, light to overloaded, finished and running.
+      final said = <String>{};
+      WeeklyReport? prior;
+      for (var trained = 0; trained <= 7; trained++) {
+        for (final sets in [2, 8, 24]) {
+          for (final now in [DateTime(2026, 6, 4), DateTime(2026, 7, 1)]) {
+            final days = [for (var i = 0; i < 7; i++) DateTime(2026, 6, 1 + i)];
+            final report = InsightsEngine.computeWeek(
+              weekKey: '2026-W23',
+              profile: profile,
+              now: now,
+              logs: {
+                for (final (i, d) in days.indexed) InsightsEngine.dateKeyOf(d): _makeDummyLog(d, didGym: i < trained),
+              },
+              sessions: [
+                for (var i = 0; i < trained; i++)
+                  WorkoutSession(
+                    id: 's$i',
+                    date: days[i],
+                    splitDayName: 'Day',
+                    entries: [
+                      for (final m in i.isEven ? ['Chest', 'Quads'] : ['Back', 'Hamstrings'])
+                        ExerciseEntry(
+                          exercise: Exercise(id: m, name: m, muscleGroup: m, type: ExerciseType.barbellCompound),
+                          sets: List.generate(sets, (_) => SetEntry(weight: 60.0 + trained, reps: 8)),
+                        ),
+                    ],
+                  ),
+              ],
+              priorWeek: prior,
+            )!;
+            prior = report;
+            said.addAll([
+              ...report.coachingWhatWentWell,
+              ...report.coachingNeedsImprovement,
+              ...report.coachingRecommendations,
+              for (final r in report.regressions) r.message,
+              report.trainingQualityExplanation,
+              report.trainingRecoveryExplanation,
+              report.trainingVolumeExplanation,
+              report.trainingBalanceExplanation,
+              report.trainingConsistencyExplanation,
+            ]);
+          }
+        }
+      }
+      expect(said.length, greaterThan(20));
+      final jargon = RegExp(
+        r'optimal|volume|recommended|insufficient|exposure|stimulus|systemic|overload|undertrained|overtrained|frequency|adequate|trend data|intentional|[-\u2013\u2014]|\b1 (days|sets|reps)\b',
+        caseSensitive: false,
+      );
+      for (final s in said) {
+        expect(s, isNot(matches(jargon)));
+        expect(s, matches(RegExp(r"^[A-Z0-9][^\n]*[.]$")), reason: 'a whole sentence');
+      }
     });
   });
 }

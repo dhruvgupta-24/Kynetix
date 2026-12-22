@@ -200,14 +200,14 @@ void main() {
     test('carbAnchored has correct displayLabel', () {
       expect(
         PortionAnchor.carbAnchored.displayLabel,
-        'Carb-anchored (roti/rice first)',
+        'Roti or rice first',
       );
     });
 
     test('curryAnchored has correct displayLabel', () {
       expect(
         PortionAnchor.curryAnchored.displayLabel,
-        'Curry-anchored (dal/sabzi first)',
+        'Dal or curry first',
       );
     });
 

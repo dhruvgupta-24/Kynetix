@@ -829,7 +829,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Container(
             decoration: BoxDecoration(
               border: Border(
-                top: BorderSide(color: KColor.textPrimary, width: 1.5),
+                top: BorderSide(
+                  color: KColor.fg.withValues(alpha: 0.1),
+                ),
                 bottom: BorderSide(
                   color: KColor.fg.withValues(alpha: KColor.isDark ? 0.1 : 0.1),
                 ),
@@ -863,7 +865,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _StatTile(
                   icon: Icons.local_fire_department_rounded,
                   // A weekly average; training/rest days differ, so say so.
-                  label: 'kcal a day',
+                  label: 'Calories a day',
                   value: plan.avgDailyCalories,
                   unit: 'kcal',
                   tint: KColor.ember,
@@ -1099,8 +1101,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _buildGoalCard() {
     final freqLabel = _profile.workoutDaysMin == _profile.workoutDaysMax
-        ? '${_profile.workoutDaysMin}×/week'
-        : '${_profile.workoutDaysMin}-${_profile.workoutDaysMax}×/week';
+        ? '${_profile.workoutDaysMin} a week'
+        : '${_profile.workoutDaysMin} to ${_profile.workoutDaysMax} a week';
     final plan = _plan;
 
     return _Group(
@@ -1132,13 +1134,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
           icon: Icons.local_fire_department_rounded,
           tint: KColor.ember,
           label: 'Maintenance',
-          value: '${plan.maintenanceCalories.toStringAsFixed(0)} kcal',
+          value: '${thousands(plan.maintenanceCalories)} kcal',
         ),
         _SettingRow(
           icon: Icons.bolt_rounded,
           tint: KColor.ember,
           label: 'Base target',
-          value: '${plan.avgDailyCalories.toStringAsFixed(0)} kcal',
+          value: '${thousands(plan.avgDailyCalories)} kcal',
         ),
         _SettingRow(
           icon: Icons.egg_outlined,
@@ -1286,7 +1288,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: Icons.directions_walk_rounded,
             tint: KColor.textSecondary,
             label: 'Avg steps',
-            value: steps != null ? '${steps.toStringAsFixed(0)}/day' : '-',
+            value: steps != null ? '${thousands(steps)} a day' : '-',
           ),
           _SettingRow(
             icon: Icons.tune_rounded,
@@ -1313,8 +1315,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _profile.copyWith(averageDailySteps: steps),
       null,
     );
-    final sign = rawOffset >= 0 ? '+' : '';
-    return '$sign$rawOffset kcal vs baseline';
+    if (rawOffset == 0) return 'No change';
+    return '${rawOffset > 0 ? '+' : ''}${thousands(rawOffset)} kcal vs baseline';
   }
 
   ActivityTier _tierFromPersistedSteps(int steps) {
@@ -1914,19 +1916,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
             icon: Icons.local_fire_department_rounded,
             tint: KColor.ember,
             label: 'Maintenance calories',
-            value: '${activePlan.maintenanceCalories.toStringAsFixed(0)} kcal',
+            value: '${thousands(activePlan.maintenanceCalories)} kcal',
           ),
           _SettingRow(
             icon: Icons.bolt_rounded,
             tint: KColor.ember,
             label: 'Training day calories',
-            value: '${activePlan.trainingDayCalories.toStringAsFixed(0)} kcal',
+            value: '${thousands(activePlan.trainingDayCalories)} kcal',
           ),
           _SettingRow(
             icon: Icons.nightlight_round,
             tint: KColor.textSecondary,
             label: 'Rest day calories',
-            value: '${activePlan.restDayCalories.toStringAsFixed(0)} kcal',
+            value: '${thousands(activePlan.restDayCalories)} kcal',
           ),
           _SettingRow(
             icon: Icons.egg_outlined,
@@ -1940,7 +1942,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             tint: KColor.ember,
             label: 'Maintenance calories',
             value:
-                '${(profile.customMaintenanceCalories ?? enginePlan.maintenanceCalories).toStringAsFixed(0)} kcal',
+                '${thousands(profile.customMaintenanceCalories ?? enginePlan.maintenanceCalories)} kcal',
             isEditable: true,
             onTap: () => _editCustomTargetValue(
               title: 'maintenance calories',
@@ -1962,7 +1964,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             tint: KColor.ember,
             label: 'Training day calories',
             value:
-                '${(profile.customTrainingDayCalories ?? enginePlan.trainingDayCalories).toStringAsFixed(0)} kcal',
+                '${thousands(profile.customTrainingDayCalories ?? enginePlan.trainingDayCalories)} kcal',
             isEditable: true,
             onTap: () => _editCustomTargetValue(
               title: 'training day calories',
@@ -1984,7 +1986,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             tint: KColor.textSecondary,
             label: 'Rest day calories',
             value:
-                '${(profile.customRestDayCalories ?? enginePlan.restDayCalories).toStringAsFixed(0)} kcal',
+                '${thousands(profile.customRestDayCalories ?? enginePlan.restDayCalories)} kcal',
             isEditable: true,
             onTap: () => _editCustomTargetValue(
               title: 'rest day calories',
@@ -2156,7 +2158,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildThresholdChip(int kcal) {
     final selected = _profile.carryForwardThreshold == kcal;
     return _ChoicePill(
-      label: '$kcal kcal',
+      label: '${thousands(kcal)} kcal',
       selected: selected,
       onTap: () {
         _saveProfile(_profile.copyWith(carryForwardThreshold: kcal));
@@ -2169,7 +2171,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final isPreset = const [100, 150, 200, 250].contains(currentThreshold);
     final selected = !isPreset;
 
-    final label = selected ? 'Custom ($currentThreshold kcal)' : 'Custom…';
+    final label = selected ? 'Custom (${thousands(currentThreshold)} kcal)' : 'Custom…';
 
     return _ChoicePill(
       label: label,
@@ -3145,7 +3147,7 @@ class _StatTile extends StatelessWidget {
   final int decimals;
   final VoidCallback? onTap;
 
-  String _fmt(double v) => decimals == 0 ? whole(v) : amount(v);
+  String _fmt(double v) => decimals == 0 ? thousands(v) : amount(v);
 
   @override
   Widget build(BuildContext context) {

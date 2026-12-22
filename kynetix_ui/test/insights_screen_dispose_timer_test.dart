@@ -6,8 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Leaving Insights within three seconds used to leave the "achievements
-/// viewed" timer running after the screen was gone. It is now cancelled on
-/// dispose, so a quick visit leaves nothing behind.
+/// viewed" timer running after the screen was gone. That timer now belongs to
+/// the badges page (badge_book_test.dart); Insights must stay free of any.
 void main() {
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -21,8 +21,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: InsightsScreen()));
     await tester.pump(const Duration(milliseconds: 500));
 
-    // Leave before the 3 s timer fires. The test binding fails the test if any
-    // timer is still pending once the tree is torn down.
+    // The test binding fails the test if any timer is still pending once the
+    // tree is torn down.
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
