@@ -30,6 +30,8 @@ Google sign-in can only be tried on a build with the real package and a register
 
 **Test and release > Production > Create new release**: upload `build/app/outputs/bundle/release/app-release.aab`, keep the release name Play suggests (`<versionCode> (<versionName>)`), write release notes (under 500 characters, plain words, no dashes), **Next**, read every error and warning, **Save**, then send it for review / start the rollout. Watch **Quality > Android vitals** for the first days.
 
+From 1.2.1 the app checks Google Play for updates on launch and when it comes back to the foreground (only when Play installed it). An ordinary release shows Play's own update dialog, downloads in the background and then offers "Restart". For a fix everyone must take now, release with `python tool/play/publish.py ... --priority 5` (4 or 5 = Play's full-screen update; Play Console has no field for this, only the API). Installs older than 1.2.1 have no prompt; Play's auto-update moves them.
+
 Backend changes ship separately: a push to `main` applies new `supabase/migrations` and redeploys the edge functions (see `supabase/`), so push and check those before the app that needs them.
 
 ## 4. Play Console answers

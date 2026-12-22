@@ -19,6 +19,7 @@ import '../widgets/k_avatar.dart';
 import '../services/analytics_service.dart';
 import '../config/distribution.dart';
 import '../widgets/update_sheet.dart';
+import '../services/play_update_service.dart';
 import 'auth_gate.dart' show introRevealed;
 
 // ─── AppShell ─────────────────────────────────────────────────────────────────
@@ -88,7 +89,25 @@ class AppShellState extends State<AppShell> {
       _checkAndShowResumeDialog();
     });
     _celebrateAfterIntro();
-    if (kSideload) _promptUpdateAfterIntro();
+    _promptUpdateAfterIntro();
+    // Back from the background: a Play download may have finished meanwhile.
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (!kSideload) PlayUpdateService.instance.run(onReady: _offerRestart, minGap: const Duration(minutes: 30));
+    });
+  }
+
+  AppLifecycleListener? _lifecycle;
+
+  /// A Play update has downloaded: restarting installs it.
+  void _offerRestart() {
+    if (!mounted) return;
+    showKToast(
+      context,
+      'The new version of Kynetix is ready.',
+      actionLabel: 'Restart',
+      onAction: PlayUpdateService.instance.restart,
+      duration: const Duration(seconds: 12),
+    );
   }
 
   /// Birthday party (once a year), after the intro has lifted so it isn't
@@ -106,14 +125,20 @@ class AppShellState extends State<AppShell> {
     go();
   }
 
-  /// Sideload builds: once the intro has lifted and the app has settled, ask
-  /// version.json (at most every 12 h) and offer a newer build.
+  /// Once the intro has lifted and the app has settled, look for a newer
+  /// version: website builds ask version.json (at most every 12 h), Play
+  /// builds ask Google Play (only when Play installed the app).
   void _promptUpdateAfterIntro() {
     void go() {
       if (!introRevealed.value) return;
       introRevealed.removeListener(go);
       Future<void>.delayed(const Duration(milliseconds: 1500), () {
-        if (mounted) maybePromptUpdate(context);
+        if (!mounted) return;
+        if (kSideload) {
+          maybePromptUpdate(context);
+        } else {
+          PlayUpdateService.instance.run(onReady: _offerRestart);
+        }
       });
     }
 
@@ -128,6 +153,7 @@ class AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _coverAnim?.removeStatusListener(_onCovered);
     _compact.dispose();
     // The handler captures this state. A replacement shell can mount before

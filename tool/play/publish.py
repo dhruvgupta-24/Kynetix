@@ -10,6 +10,9 @@ read, never printed.
   python tool/play/publish.py --upload PATH.aab --track alpha --notes "..."
       Uploads the bundle and releases it on the track (alpha = closed testing).
       Add --rollout 0.2 for a 20% staged rollout (production only).
+      Add --priority 0-5 for the in-app update priority (Play Console has no
+      field for it): 4 or 5 makes 1.2.1+ show Play's full-screen update,
+      lower shows the dismissible one. Default 0.
 
   python tool/play/publish.py --promote alpha production --rollout 0.2
       Takes the newest release on one track and releases it on another.
@@ -118,6 +121,7 @@ def main():
     p.add_argument('--notes', default='')
     p.add_argument('--name', default='')
     p.add_argument('--rollout', type=float, help='staged rollout fraction, production only (0 < x < 1)')
+    p.add_argument('--priority', type=int, choices=range(6), help='in-app update priority 0-5 (4+ = immediate update)')
     p.add_argument('--promote', nargs=2, metavar=('FROM', 'TO'))
     p.add_argument('--rollout-to', type=float, help='set a production rollout fraction (1.0 = everyone)')
     p.add_argument('--screenshots', metavar='DIR', help='replace phone screenshots with the numbered PNGs in DIR')
@@ -155,9 +159,12 @@ def main():
             }
             if args.rollout:
                 release.update(status='inProgress', userFraction=args.rollout)
+            if args.priority is not None:
+                release['inAppUpdatePriority'] = args.priority
             lines += [f"Release version code {code} as \"{release['name']}\" on {TRACK_NAMES.get(args.track, args.track)}",
                      f"Status: {release['status']}" + (f" at {round(args.rollout * 100)}%" if args.rollout else ''),
-                     f"Notes ({LANG}): {args.notes or '(none)'}"]
+                     f"Notes ({LANG}): {args.notes or '(none)'}",
+                     f"In-app update priority: {args.priority if args.priority is not None else '0 (default)'}"]
             edits.tracks().update(packageName=PACKAGE, editId=edit_id, track=args.track,
                                   body={'track': args.track, 'releases': [release]}).execute()
 

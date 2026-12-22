@@ -100,7 +100,7 @@ class UpdateCheckService {
     bool? sideload,
   })  : _fetch = fetch ?? _httpFetch,
         _buildNumber = buildNumber ?? _packageBuildNumber,
-        _installer = installer ?? _installerPackage,
+        _installer = installer ?? installerPackage,
         _now = now ?? DateTime.now,
         _sideload = sideload ?? kSideload;
 
@@ -211,5 +211,7 @@ class UpdateCheckService {
 
   static const _channel = MethodChannel('com.kynetix.app/install');
 
-  static Future<String?> _installerPackage() => _channel.invokeMethod<String>('installerPackage');
+  /// The package that installed the app (`com.android.vending` for Google
+  /// Play), from MainActivity.
+  static Future<String?> installerPackage() => _channel.invokeMethod<String>('installerPackage');
 }
