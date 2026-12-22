@@ -98,6 +98,24 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - The round ember "+" beside the island is Nutrition's log action and slides away on other tabs.
 - **Text size:** each name is measured at the user's text size (never clamped). The pill widens to fit it while the other icon slots keep the 48dp floor; if the name still can't fit, the pill shows the icon alone and a long press shows the name. Every tab keeps its spoken name and selected state.
 
+## Show, then tell (pictures that carry data)
+- **A chart plays once, when it is seen.** `KWhenSeen` starts it as it scrolls into view on a showing tab; at rest it schedules no frames. `KSparkline` and `kSmoothPath` are the one line style: smooth, 2 px, a wash under it, a dot where it stands now. `marks` are for a real best, and only the newest one.
+- **The body is a control.** `BodyHub` on Train: tap a muscle on the drawing to read it. Recovery runs ember (tired) to ink (fresh); "This week" runs quiet to ink by sets.
+- **Muscles up close.** `MuscleCrop` is the small muscle picture on cards and rows. A whole body (`MuscleBodyMap`) is for when the whole body is the point.
+- **A fast sits on a clock.** `FastDial` is a 24-hour dial, midnight on top. The arc is the whole fast, ink is what is done, the dot is now. The same dial at 52 px follows a running fast on its tile.
+- **Weight moved** is `totalVolume` (drop sets count) anywhere a person reads it. `totalWorkingVolume` is only for judging a lift against itself.
+- **Say "estimated max", not 1RM,** in anything a person reads.
+
+## Logging a meal
+- The log sheet's three tiles (`LogMealTiles`) each play their idea once and rest.
+- **An estimate is a list you nudge, not a form.** One row a food: name, `AmountStepper`, live calories and protein. The five fields open on a tap. Steps suit the unit (`nextAmount`): whole pieces, half katoris, grams that widen; at the least, minus is a bin.
+- The button and saved meals step away once the words have an answer. The bar says what the meal leaves of the day.
+
+## Medals (`KBadgeMedal`, `MedalStage`, `BadgeBook`)
+- Struck metal in ink and ground tones only, lit from above. The outline is the family: milled coin (logging), hexagon (training), petals (nutrition), star (milestones).
+- Open one with `openBadge`. Earned medals tilt under a finger, spin on a flick and turn over on a tap. The back has the person's name and the date. Unearned ones are engraved outlines that ink in around the rim.
+- A resting medal is a cached image, so a shelf of them costs nothing to scroll.
+
 ## Sign-in film (`SignInFilm` in `lib/widgets/sign_in_film.dart`)
 - The sign-in screen shows the app working instead of a photo: a typed meal becomes calories, protein and today's rings; a typed set becomes a new best. Large type is the picture, one thing moves at a time, and every hold schedules no frames.
 - Its numbers come from the app (`SignInFilmScript`; `test/sign_in_film_test.dart` runs them through the food table and the one rep max formula). Change them there, never by eye.
@@ -117,7 +135,8 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - **Size changes:** `KEaseSize` (never a bare `AnimatedSize`, which asserts at the zero duration reduced motion gives).
 - **Animated data:** `KRing`, `KDabbaRings`, `KAnimatedCount`, `KRollingNumber`.
 - **States:** `KShimmer*`, `KEmptyState`, `KErrorCard`, `KSuccessBanner`, `showKToast`.
-- **Small pieces:** `KChip`, `KSectionTitle` (sentence case), `KSheetHeader`, `KDragHandle`, `showKSheet`, `KSegmented`.
+- **Data pictures:** `KSparkline`, `KWhenSeen`, `BodyHub`, `MuscleCrop`, `FastDial`, `LiftTrend`, `KBadgeMedal`.
+- **Small pieces:** `AmountStepper`, `KChip`, `KSectionTitle` (sentence case), `KSheetHeader`, `KDragHandle`, `showKSheet`, `KSegmented`.
 - **Editorial:** `KHairline`, `KDotStat`, `KDotStats`, `KOptionRow`, `KTextAction`, `KAskKyno`, `KDot`, `KIcon`, `KynoMark`.
 - **Brand:** `KShearWordmark`, `KShearText`, `KBrandIntro` (`lib/ui/k_brand_intro.dart`, `lib/ui/k_shear_text.dart`).
 

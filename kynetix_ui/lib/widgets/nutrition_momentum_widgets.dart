@@ -244,14 +244,10 @@ class ThisWeekCard extends StatelessWidget {
     super.key,
     required this.momentum,
     required this.nextBadge,
-    this.onOpenBadges,
   });
 
   final NutritionMomentum momentum;
   final AchievementProgress? nextBadge;
-
-  /// Retired: the next badge opens itself up close. Kept so callers compile.
-  final VoidCallback? onOpenBadges;
 
   @override
   Widget build(BuildContext context) {

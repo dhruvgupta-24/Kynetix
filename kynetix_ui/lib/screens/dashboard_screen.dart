@@ -38,7 +38,6 @@ import '../services/insights_report_service.dart';
 import '../services/nutrition_momentum.dart';
 import '../widgets/nutrition_momentum_widgets.dart';
 import '../models/insights_models.dart';
-import 'insights_screen.dart';
 import 'workout_screen.dart';
 import 'add_meal_screen.dart';
 import 'meal_camera_screen.dart';
@@ -1394,9 +1393,6 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       child: ThisWeekCard(
         momentum: m,
         nextBadge: _nextNutritionBadge,
-        onOpenBadges: () => Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const InsightsScreen()),
-        ),
       ),
     );
   }

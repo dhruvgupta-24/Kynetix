@@ -185,7 +185,6 @@ void main() {
 
   testWidgets('Next badge on Nutrition opens that badge, not Insights', (tester) async {
     await _seed(const []);
-    var old = 0;
     await tester.pumpWidget(_app(Scaffold(
       body: ThisWeekCard(
         momentum: const NutritionMomentum(
@@ -193,7 +192,6 @@ void main() {
           challenges: [],
         ),
         nextBadge: _going('logged_7_days', 2, 7),
-        onOpenBadges: () => old++,
       ),
     )));
     await tester.pumpAndSettle();
@@ -202,7 +200,6 @@ void main() {
     final page = tester.widget<BadgePage>(find.byType(BadgePage));
     expect(page.id, 'logged_7_days');
     expect(find.byType(InsightsScreen), findsNothing);
-    expect(old, 0);
     expect(find.text('A week of logs'), findsOneWidget);
     expect(find.byType(KTextAction), findsOneWidget, reason: 'and the way to the rest is on it');
   });
