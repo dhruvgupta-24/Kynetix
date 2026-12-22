@@ -13,6 +13,8 @@ import 'package:kynetix/screens/add_meal_screen.dart';
 import 'package:kynetix/screens/barcode_scanner_screen.dart';
 import 'package:kynetix/services/barcode_food_service.dart';
 
+import 'support/open_numbers.dart';
+
 /// End-to-end for the one thing a barcode has to get right: the figures that
 /// come off the pack are the figures that reach the edit screen, unchanged and
 /// un-re-estimated, with the person still able to change them.
@@ -137,6 +139,7 @@ void main() {
 
     // 536 kcal/100 g × 30 g = 160.8 → the calorie field reads 161, and the
     // protein field 2.0 (6.6 × 0.3). These are editable fields, not labels.
+    await openNumbers(tester);
     expect(find.widgetWithText(TextField, '161'), findsWidgets);
     expect(find.widgetWithText(TextField, '2.0'), findsWidgets);
   });
@@ -157,6 +160,7 @@ void main() {
     await settle(tester);
 
     expect(find.text("60 g Lay's Classic Salted"), findsWidgets);
+    await openNumbers(tester);
     expect(find.widgetWithText(TextField, '322'), findsWidgets);
   });
 

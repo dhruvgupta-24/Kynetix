@@ -12,6 +12,8 @@ import 'package:kynetix/services/nutrition_hydration_guard.dart';
 import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange;
 import 'package:kynetix/services/personal_nutrition_memory.dart';
 
+import 'support/open_numbers.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -161,6 +163,7 @@ void main() {
     final semantics = tester.ensureSemantics();
     expect(find.bySemanticsLabel('230 kcal'), findsOneWidget);
 
+    await openNumbers(tester);
     // Find the textfield for egg calories. The text should be '150'.
     // Let's enter a new value for egg calories: '400'.
     final calFields = find.byWidgetPredicate((widget) =>

@@ -24,8 +24,10 @@ import '../services/persistence_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/saved_meal_service.dart';
 import '../services/kyno_context_service.dart';
+import '../services/day_fuel.dart';
 import '../ui/k_rolling.dart';
 import '../ui/k_toast.dart';
+import '../widgets/amount_stepper.dart';
 import '../widgets/k_progress_line.dart';
 import '../widgets/k_success_check.dart';
 import 'barcode_scanner_screen.dart';
@@ -148,6 +150,11 @@ class _IngredientRow {
 
   /// Brought back by Undo after it had gone: grows back in place.
   bool restored = false;
+
+  /// The number fields are showing. Closed, the row is its amount and two
+  /// numbers. A row with nothing in it yet (a food the phone could not price,
+  /// one added by hand) starts open.
+  late bool open = originalCalories == 0;
   bool disposed = false;
 
   _IngredientRow({
@@ -250,6 +257,17 @@ class _AddMealScreenState extends State<AddMealScreen> {
   List<SavedMealMatch> _savedMealMatches = const [];
   Timer? _searchDebounceTimer;
 
+  /// The meal text the rows on screen answer.
+  String _answeredText = '';
+
+  /// Whether the text still wants an estimate: none yet, the words changed
+  /// since, or it was only a rough offline guess. Otherwise the Estimate
+  /// button and the saved meals step away and the answer sits right under
+  /// the words.
+  bool get _asking =>
+      _result == null || _controller.text.trim() != _answeredText || _rows.any((r) => r.offlineGuess && !r.edited);
+  bool _askingShown = true;
+
   @override
   void initState() {
     super.initState();
@@ -285,6 +303,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
   }
 
   void _onTextChanged() {
+    if (_asking != _askingShown) setState(() {});
     final text = _controller.text.trim();
     if (text.length < 2) {
       _searchDebounceTimer?.cancel();
@@ -457,6 +476,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
       _rows.add(row);
       _shown.add(row);
     }
+    _answeredText = _controller.text.trim();
     _updateTotalsAndValidate();
   }
 
@@ -487,6 +507,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
       _rows.add(row);
       _shown.add(row);
     }
+    _answeredText = _controller.text.trim();
     _updateTotalsAndValidate();
     debugPrint('''
 =================== REAL APP RUNTIME AUDIT TRACE (EDIT SCREEN INITIALIZED) ===================
@@ -570,6 +591,32 @@ class _AddMealScreenState extends State<AddMealScreen> {
         }
       }
     } else if (p.quantity != row.parsed.quantity && row.parsed.quantity > 0) {
+      _scaleRow(row, p);
+    }
+  }
+
+  /// One tap on the row's minus or plus. Words still being typed in the row
+  /// are read first, so the tap never works from an old amount.
+  void _stepRow(_IngredientRow row, double quantity) {
+    if (row.disposed || row.isEstimating || !_rows.contains(row)) return;
+    KHaptics.select();
+    if (row.textCtrl.text.trim() != row.lastParsedText) {
+      row.focusNode.unfocus();
+      _onFocusLost(row);
+      return;
+    }
+    final p = ParsedFoodItem(
+      rawChunk: row.parsed.rawChunk,
+      normalizedName: row.parsed.normalizedName,
+      quantity: quantity,
+      unit: row.parsed.unit,
+    );
+    row.lastParsedText = row.textCtrl.text = _constructItemString(p);
+    _scaleRow(row, p);
+  }
+
+  /// The same food in a new amount: every number follows it.
+  void _scaleRow(_IngredientRow row, ParsedFoodItem p) {
       final scale = p.quantity / row.parsed.quantity;
       final wasEdited = row.edited;
       final oldCal = double.tryParse(row.calCtrl.text) ?? 0.0;
@@ -603,7 +650,6 @@ class _AddMealScreenState extends State<AddMealScreen> {
         _resizeCarbSizedCurries();
       }
       _updateTotalsAndValidate();
-    }
   }
 
   static bool _sameUnit(String a, String b) {
@@ -773,6 +819,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
       originalCalories: 100,
     );
     _wireRow(row);
+    row.open = true; // placeholder numbers: they are here to be typed over
 
     setState(() {
       _rows.add(row);
@@ -1396,17 +1443,6 @@ class _AddMealScreenState extends State<AddMealScreen> {
     );
   }
 
-  Widget _buildRoleBadge(FoodRole role) {
-    final (label, color) = switch (role) {
-      FoodRole.primary => ('Base / carb', KColor.textSecondary),
-      FoodRole.protein => ('Protein', KColor.protein),
-      FoodRole.accompaniment => ('Side / curry', KColor.textSecondary),
-      FoodRole.addOn => ('Add-on', KColor.textSecondary),
-      FoodRole.completeMeal => ('Single unit', KColor.textMuted),
-    };
-    return _Tag(label: label, color: color);
-  }
-
   /// Whose numbers an unsaved row shows. Changed by the person, or taken
   /// from their own earlier logs: theirs. Otherwise the list's or Kyno's
   /// (Reset brings the app's numbers back, label included).
@@ -1889,36 +1925,10 @@ class _AddMealScreenState extends State<AddMealScreen> {
               ),
               const SizedBox(width: KSpacing.sm),
               Flexible(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: KColor.fg.withValues(alpha: KColor.isDark ? 0.06 : 0.05),
-                    borderRadius: KRadius.pill,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.edit_rounded,
-                        size: 13,
-                        color: KColor.textSecondary,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          'Tap any number to adjust',
-                          style: KText.label.copyWith(
-                            fontSize: 12,
-                            letterSpacing: 0,
-                            color: KColor.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                child: Text(
+                  'Tap numbers to edit',
+                  textAlign: TextAlign.end,
+                  style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textMuted),
                 ),
               ),
             ],
@@ -1941,16 +1951,11 @@ class _AddMealScreenState extends State<AddMealScreen> {
         row.revealIndex,
         enabled: !row.restored,
         Container(
-        margin: const EdgeInsets.only(bottom: KSpacing.lg),
-        padding: const EdgeInsets.fromLTRB(KSpacing.lg, 10, 6, 10),
-        decoration: BoxDecoration(
-          gradient: KShade.raised(KColor.card),
-          borderRadius: KRadius.lg,
-          border: Border.all(color: KColor.isDark ? KColor.fg.withValues(alpha: 0.08) : KColor.border),
-          boxShadow: KShadow.card,
-        ),
+        margin: const EdgeInsets.only(bottom: KSpacing.md),
+        padding: const EdgeInsets.fromLTRB(KSpacing.lg, 10, 10, 4),
+        decoration: KShade.surface(KRadius.lg),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
@@ -1959,8 +1964,13 @@ class _AddMealScreenState extends State<AddMealScreen> {
                     controller: row.textCtrl,
                     focusNode: row.focusNode,
                     cursorColor: KColor.ink,
+                    // A long name takes a second line; Enter still means done.
+                    minLines: 1,
+                    maxLines: 2,
+                    keyboardType: TextInputType.text,
+                    textInputAction: TextInputAction.done,
                     style: KText.h3.copyWith(
-                      fontSize: 15,
+                      fontSize: 16,
                       color: KColor.textPrimary,
                     ),
                     decoration: InputDecoration(
@@ -1974,16 +1984,179 @@ class _AddMealScreenState extends State<AddMealScreen> {
                       border: InputBorder.none,
                       enabledBorder: InputBorder.none,
                       focusedBorder: InputBorder.none,
-                      suffixIcon: row.isEstimating
-                          ? Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: KSpinner(
-                                size: 14,
-                                color: KColor.textSecondary,
-                                semanticsLabel: 'Re-estimating this one',
-                              ),
-                            )
-                          : null,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: KSpacing.sm),
+                AnimatedSwitcher(
+                  duration: KMotion.of(context, KMotion.quick),
+                  child: row.isEstimating
+                      ? SizedBox(
+                          width: 97,
+                          height: 48,
+                          child: Center(
+                            child: KSpinner(
+                              size: 16,
+                              color: KColor.textSecondary,
+                              semanticsLabel: 'Re-estimating this one',
+                            ),
+                          ),
+                        )
+                      : AmountStepper(
+                          unit: row.parsed.unit,
+                          quantity: row.parsed.quantity,
+                          name: row.parsed.normalizedName,
+                          onChanged: (q) => _stepRow(row, q),
+                          onRemove: () => _deleteRow(row),
+                        ),
+                ),
+              ],
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: () => _toggleNumbers(row),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Row(
+                  children: [
+                    Expanded(
+                      // Typing only ticks the totals, so the line follows the
+                      // same tick instead of rebuilding the screen.
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: _totalsTick,
+                        builder: (context, tick, child) => _numbersLine(row),
+                      ),
+                    ),
+                    Semantics(
+                      button: true,
+                      expanded: row.open,
+                      label: row.open ? 'Hide the numbers' : 'Change the numbers',
+                      onTap: () => _toggleNumbers(row),
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: AnimatedRotation(
+                          turns: row.open ? 0.5 : 0,
+                          duration: KMotion.of(context, KMotion.standard),
+                          curve: KMotion.easeOut,
+                          child: Icon(Icons.expand_more_rounded, size: 22, color: KColor.textMuted),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            KEaseSize(
+              curve: KMotion.easeOut,
+              alignment: Alignment.topCenter,
+              child: row.open ? _numberFields(row) : const SizedBox(width: double.infinity),
+            ),
+          ],
+        ),
+      ),
+      ),
+    );
+  }
+
+  void _toggleNumbers(_IngredientRow row) {
+    if (row.leaving) return;
+    KHaptics.select();
+    // Closing puts the keyboard away with the fields it was typing in.
+    if (row.open) FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => row.open = !row.open);
+  }
+
+  /// "200 kcal  6 g protein", rolling as the amount steps, and whose numbers
+  /// they are.
+  Widget _numbersLine(_IngredientRow row) {
+    final cal = (double.tryParse(row.calCtrl.text) ?? 0).toStringAsFixed(0);
+    final pro = amount(double.tryParse(row.proCtrl.text) ?? 0);
+    final number = KText.numSmall.copyWith(fontSize: 16, fontWeight: FontWeight.w700);
+    final unit = KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary);
+    Widget stat(String value, String word) => Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            KRollingNumber(value, style: number, duration: KMotion.standard),
+            Flexible(child: Text(' $word', style: unit)),
+          ],
+        );
+    return Wrap(
+      spacing: KSpacing.md,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Semantics(
+          label: '$cal kcal, $pro g protein',
+          excludeSemantics: true,
+          child: Wrap(
+            spacing: KSpacing.md,
+            runSpacing: 2,
+            children: [stat(cal, 'kcal'), stat(pro, 'g protein ')],
+          ),
+        ),
+        // Kyno's own estimate is the usual case and waits inside the opened
+        // row; anyone else's numbers, or a rough guess, say so here.
+        if (row.isSaved)
+          _buildSourceBadge(row.source)
+        else if (row.open || !_isPlainEstimate(row))
+          _numbersTag(row),
+      ],
+    );
+  }
+
+  bool _isPlainEstimate(_IngredientRow row) => !row.edited && !row.own && !row.shared && !row.offlineGuess;
+
+  /// All five numbers as fields, and what else can be done with the row.
+  Widget _numberFields(_IngredientRow row) => Padding(
+        padding: const EdgeInsets.only(right: 6, top: 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _buildField('Calories (kcal)', row.calCtrl, KColor.calorie, isProminent: true),
+                ),
+                const SizedBox(width: KSpacing.md),
+                Expanded(
+                  child: _buildField('Protein (g)', row.proCtrl, KColor.protein, isProminent: true),
+                ),
+              ],
+            ),
+            const SizedBox(height: KSpacing.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _buildField('Carbs (g)', row.carbCtrl, KColor.carbs)),
+                const SizedBox(width: KSpacing.sm),
+                Expanded(child: _buildField('Fat (g)', row.fatCtrl, KColor.fat)),
+                const SizedBox(width: KSpacing.sm),
+                Expanded(child: _buildField('Fiber (g)', row.fibCtrl, KColor.fiber)),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: () => _resetItemToOriginal(row),
+                      icon: const Icon(Icons.undo_rounded, size: 14),
+                      label: const Text('Reset to estimate'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: KColor.textSecondary,
+                        textStyle: KText.caption.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        padding: const EdgeInsets.only(right: 10),
+                        minimumSize: const Size(48, 48),
+                      ),
                     ),
                   ),
                 ),
@@ -1998,114 +2171,9 @@ class _AddMealScreenState extends State<AddMealScreen> {
                 ),
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  _buildRoleBadge(row.role),
-                  if (row.isSaved)
-                    _buildSourceBadge(row.source)
-                  else
-                    // Typing only ticks the totals, so the label follows
-                    // the same tick instead of rebuilding the screen.
-                    ValueListenableBuilder<int>(
-                      valueListenable: _totalsTick,
-                      builder: (context, tick, child) => _numbersTag(row),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: Divider(
-                color: KColor.isDark ? KColor.fg.withValues(alpha: 0.07) : KColor.divider,
-                height: 22,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _buildField(
-                          'Calories (kcal)',
-                          row.calCtrl,
-                          KColor.calorie,
-                          isProminent: true,
-                        ),
-                      ),
-                      const SizedBox(width: KSpacing.md),
-                      Expanded(
-                        child: _buildField(
-                          'Protein (g)',
-                          row.proCtrl,
-                          KColor.protein,
-                          isProminent: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: KSpacing.md),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _buildField(
-                          'Carbs (g)',
-                          row.carbCtrl,
-                          KColor.carbs,
-                        ),
-                      ),
-                      const SizedBox(width: KSpacing.sm),
-                      Expanded(
-                        child: _buildField(
-                          'Fat (g)',
-                          row.fatCtrl,
-                          KColor.fat,
-                        ),
-                      ),
-                      const SizedBox(width: KSpacing.sm),
-                      Expanded(
-                        child: _buildField(
-                          'Fiber (g)',
-                          row.fibCtrl,
-                          KColor.fiber,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: TextButton.icon(
-                onPressed: () => _resetItemToOriginal(row),
-                icon: const Icon(Icons.undo_rounded, size: 14),
-                label: const Text('Reset to estimate'),
-                style: TextButton.styleFrom(
-                  foregroundColor: KColor.textSecondary,
-                  textStyle: KText.caption.copyWith(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  minimumSize: const Size(48, 48),
-                ),
-              ),
-            ),
           ],
         ),
-      ),
-      ),
-    );
-  }
+      );
 
   Widget _buildAssumptions() {
     final warnings = _result?.userFacingWarnings ?? const <String>[];
@@ -2160,6 +2228,46 @@ class _AddMealScreenState extends State<AddMealScreen> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// "Leaves 1,773 kcal and 80 g protein today": the answer most people log
+  /// for, live while rows change. Null without a target.
+  Widget? _leavesLine() {
+    final day = DayFuel.of(widget.date);
+    if (day.targetKcal <= 0) return null;
+    final before = widget.initialEntry; // already counted in the day
+    final kcal = day.targetKcal - day.kcal + (before?.calMid.round() ?? 0) - _totalCal.round();
+    final protein = day.targetProtein - day.protein + (before?.result.protein.mid.round() ?? 0) - _totalPro.round();
+    final when = DateUtils.isSameDay(widget.date, DateTime.now()) ? 'today' : 'that day';
+    final words = KText.caption.copyWith(fontSize: 13.5, color: KColor.textSecondary);
+    final number = KText.numSmall.copyWith(fontSize: 16, fontWeight: FontWeight.w700);
+    final k = thousands(kcal.abs());
+    final sentence = [
+      if (kcal >= 0) 'Leaves $k kcal' else 'Goes $k kcal over',
+      if (day.targetProtein > 0) protein > 0 ? 'and $protein g protein' : 'with protein done',
+      when,
+    ].join(' ');
+    return Semantics(
+      label: sentence,
+      excludeSemantics: true,
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(kcal >= 0 ? 'Leaves' : 'Goes', style: words),
+          KRollingNumber(k, style: number, duration: KMotion.standard),
+          Text(kcal >= 0 ? 'kcal' : 'kcal over', style: words),
+          if (day.targetProtein > 0 && protein > 0) ...[
+            Text('and', style: words),
+            KRollingNumber('$protein', style: number, duration: KMotion.standard),
+            Text('g protein', style: words),
+          ] else if (day.targetProtein > 0)
+            Text('with protein done', style: words),
+          Text(when, style: words),
+        ],
       ),
     );
   }
@@ -2234,10 +2342,11 @@ class _AddMealScreenState extends State<AddMealScreen> {
                             ),
                           ),
                   ),
-                  // Running total — compact, tabular, always visible while editing rows.
+                  // What the meal leaves of the day; without a target to
+                  // count against, the running total.
                   Padding(
                     padding: const EdgeInsets.only(bottom: KSpacing.md),
-                    child: Wrap(
+                    child: _leavesLine() ?? Wrap(
                       spacing: KSpacing.lg,
                       runSpacing: 2,
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -2328,6 +2437,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.initialEntry != null;
+    final asking = _askingShown = _asking;
     // While the "Logged" moment plays the meal is already saved. Back, Close
     // or a tap anywhere ends the moment at once, and the route still closes
     // through _saveMeal, so the caller receives the entry exactly once.
@@ -2433,12 +2543,18 @@ class _AddMealScreenState extends State<AddMealScreen> {
                     const SizedBox(height: KSpacing.md),
                     // The button holds its place under the thumb: saved meals
                     // that match the text open below it, never above it.
-                    KButton(
-                      label: _result == null ? 'Estimate macros' : 'Re-estimate',
-                      loading: _loading,
-                      // Once a preview exists, re-calculating is secondary to saving.
-                      outlined: _result != null,
-                      onTap: _loading ? null : _calculate,
+                    KEaseSize(
+                      curve: KMotion.easeOut,
+                      alignment: Alignment.topCenter,
+                      child: !asking
+                          ? const SizedBox(width: double.infinity)
+                          : KButton(
+                              label: _result == null ? 'Estimate macros' : 'Re-estimate',
+                              loading: _loading,
+                              // Once a preview exists, re-calculating is secondary to saving.
+                              outlined: _result != null,
+                              onTap: _loading ? null : _calculate,
+                            ),
                     ),
                     // Matches are tappable on the very next frame; the space
                     // they take eases open, and closes faster than it opens.
@@ -2465,7 +2581,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
                             child: child,
                           ),
                         ),
-                        child: _savedMealMatches.isNotEmpty
+                        child: asking && _savedMealMatches.isNotEmpty
                             ? Padding(
                                 key: const ValueKey('saved-matches'),
                                 padding: const EdgeInsets.only(top: KSpacing.md),

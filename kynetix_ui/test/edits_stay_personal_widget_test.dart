@@ -18,6 +18,8 @@ import 'package:kynetix/services/eating_pattern_service.dart';
 import 'package:kynetix/services/food_role_classifier.dart';
 import 'package:kynetix/data/indian_curry_table.dart' show CurryFamily;
 
+import 'support/open_numbers.dart';
+
 // What the edit screen saves. The person's numbers, edits included, go to
 // their own food memory (theirs alone) and their day log. The global food
 // list is filled on the server from logged meals and never changed by an
@@ -100,6 +102,7 @@ void main() {
       home: AddMealScreen(section: MealSection.lunch, date: DateTime(2026, 12, 20), initialText: text),
     ));
     await frames(tester);
+    await openNumbers(tester);
   }
 
   Finder field(String text) => find.byWidgetPredicate(

@@ -21,6 +21,8 @@ import 'package:kynetix/services/meal_photo_service.dart';
 import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange;
 import 'package:kynetix/widgets/barcode_product_sheet.dart';
 
+import 'support/open_numbers.dart';
+
 // The capture flows (editor, product sheet, scanner, meal camera) feel
 // finished: one haptic per commit, a "Logged" face that never makes you
 // wait, rows that leave and come back with Undo, hand-offs that never flash
@@ -210,6 +212,7 @@ void main() {
       expect(find.bySemanticsLabel('380 kcal'), findsOneWidget);
 
       // The person's own number on the row about to go.
+      await openNumbers(tester);
       await tester.enterText(field('180'), '222');
       await tester.pump();
       expect(find.bySemanticsLabel('422 kcal'), findsOneWidget);
@@ -236,6 +239,7 @@ void main() {
 
     testWidgets('an extra joins under the rows without resetting their edits', (tester) async {
       await openEditor(tester, _meal('2 roti, zqx dal', [_item('roti', 200, 6), _item('zqx dal', 180, 9)]));
+      await openNumbers(tester);
       await tester.enterText(field('180'), '222');
       await tester.pump();
       expect(find.text('Your numbers'), findsOneWidget);
@@ -282,6 +286,7 @@ void main() {
         ),
       ));
       await tester.pump();
+      await openNumbers(tester);
       await tester.tap(find.byTooltip('Remove ingredient').first);
       await tester.pump();
       await tester.pump();
