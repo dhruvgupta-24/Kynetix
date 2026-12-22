@@ -377,8 +377,8 @@ class _BarOnHairlinePainter extends CustomPainter {
 
 // ─── The trend ────────────────────────────────────────────────────────────────
 
-/// Where a lift stands, in one line, over its last sessions as a line with
-/// new bests marked in ember. Touch or drag sideways to read a session: the
+/// Where a lift stands, in one line, over its last sessions as a line whose
+/// end is ember when this one was a new best. Touch or drag sideways to read a session: the
 /// line of text (above the finger) becomes that session's date, value and
 /// set. A vertical swipe still scrolls the page.
 class LiftTrend extends StatefulWidget {
@@ -466,7 +466,9 @@ class _LiftTrendState extends State<LiftTrend> {
                   dot: KColor.ink,
                   ring: KColor.card,
                 ),
-                child: KSparkline(values: values, marks: h.records, height: _height),
+                // Ember for the point this session set; on a lift that keeps
+                // improving, a mark on every point would mark nothing.
+                child: KSparkline(values: values, marks: h.records.where((i) => i == values.length - 1).toSet(), height: _height),
               ),
             ),
           ),

@@ -29,6 +29,7 @@ import '../services/warmup_calculator.dart';
 import '../widgets/pr_celebration.dart';
 import '../widgets/workout_share_card.dart';
 import '../widgets/muscle_body_map.dart';
+import '../widgets/muscle_crop.dart';
 import '../data/exercise_classification.dart';
 import '../data/form_cues.dart';
 import '../widgets/workout_session_sheets.dart';
@@ -4436,7 +4437,7 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       if (MuscleThumb.canShow(widget.exercise.muscleGroup)) ...[
-                        MuscleThumb(widget.exercise.muscleGroup, height: 56),
+                        MuscleCrop(widget.exercise.muscleGroup, size: 56),
                         const SizedBox(width: 14),
                       ],
                       Expanded(

@@ -337,7 +337,7 @@ class KynoBriefService {
             'date': _key(s.date),
             'workout': s.splitDayName,
             'working_sets': s.totalWorkingSets,
-            'volume_kg': s.totalWorkingVolume.round(),
+            'volume_kg': s.totalVolume.round(),
           },
       ],
       'lifts': lifts,

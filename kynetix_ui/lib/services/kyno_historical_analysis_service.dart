@@ -259,7 +259,7 @@ class KynoHistoricalAnalysisService {
     final recentSessionSummaries = allSessions.take(5).map((s) {
       final dateStr = '${s.date.month}/${s.date.day}';
       final names = s.entries.where((e) => !e.isSkipped && e.sets.isNotEmpty).map((e) => e.exercise.name).toList();
-      return '$dateStr ${s.splitDayName}: ${names.take(3).join(", ")} (${s.totalWorkingVolume.toStringAsFixed(0)} kg)';
+      return '$dateStr ${s.splitDayName}: ${names.take(3).join(", ")} (${s.totalVolume.toStringAsFixed(0)} kg)';
     }).toList();
 
     // Group workout entries by exercise to analyze progressive overload & plateaus

@@ -415,13 +415,13 @@ class KynoContextService {
       final matches = allSessions.where((s) => s.splitDayName == splitName && s.id != activeOrCompleted?.id).toList();
       if (matches.isNotEmpty) {
         final prev = matches.first;
-        prevSplitSummary = '${prev.splitDayName} on ${prev.date.month}/${prev.date.day}: ${prev.totalWorkingVolume.toStringAsFixed(0)} kg volume across ${plural(prev.entries.length, 'exercise')}';
+        prevSplitSummary = '${prev.splitDayName} on ${prev.date.month}/${prev.date.day}: ${prev.totalVolume.toStringAsFixed(0)} kg volume across ${plural(prev.entries.length, 'exercise')}';
       }
     }
 
     final recentSummaries = allSessions.take(5).map((s) {
       final performed = s.entries.where((e) => !e.isSkipped && e.sets.isNotEmpty).map((e) => e.exercise.name).toList();
-      return '${s.splitDayName}: ${performed.take(3).join(", ")}${performed.length > 3 ? " +${performed.length - 3}" : ""} (${s.totalWorkingVolume.toStringAsFixed(0)} kg)';
+      return '${s.splitDayName}: ${performed.take(3).join(", ")}${performed.length > 3 ? " +${performed.length - 3}" : ""} (${s.totalVolume.toStringAsFixed(0)} kg)';
     }).toList();
 
     return TrainingContext(

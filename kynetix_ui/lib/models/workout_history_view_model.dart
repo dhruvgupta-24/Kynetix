@@ -148,7 +148,7 @@ class WorkoutHistoryViewModel {
     // 3. Simple Stats
     final totalWorkouts = filtered.length;
     final totalSets = filtered.fold<int>(0, (sum, s) => sum + s.totalSets);
-    final totalVolume = filtered.fold<double>(0.0, (sum, s) => sum + s.totalWorkingVolume);
+    final totalVolume = filtered.fold<double>(0.0, (sum, s) => sum + s.totalVolume);
     final totalHours = filtered.fold<double>(
       0.0,
       (sum, s) => sum + (s.durationMinutes ?? 45) / 60.0,
@@ -316,7 +316,7 @@ class WorkoutHistoryViewModel {
       final date = startMonday.add(Duration(days: i));
       final key = _dateKey(date);
       final daysSessions = sessionsByDate[key] ?? [];
-      final vol = daysSessions.fold<double>(0.0, (sum, s) => sum + s.totalWorkingVolume);
+      final vol = daysSessions.fold<double>(0.0, (sum, s) => sum + s.totalVolume);
       if (vol > maxDailyVolume) maxDailyVolume = vol;
 
       heatmapDays.add(HeatmapDay(

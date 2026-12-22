@@ -464,7 +464,7 @@ class WorkoutService extends ChangeNotifier {
               !d.isBefore(start) &&
               d.isBefore(start.add(const Duration(days: 7)));
         })
-        .fold(0.0, (sum, s) => sum + s.totalWorkingVolume);
+        .fold(0.0, (sum, s) => sum + s.totalVolume);
   }
 
   List<String> get muscleGroupsTrainedThisWeek {
@@ -529,7 +529,7 @@ class WorkoutService extends ChangeNotifier {
                 !s.date.isBefore(weekStart) &&
                 s.date.isBefore(weekEnd),
           )
-          .fold(0.0, (sum, s) => sum + s.totalWorkingVolume);
+          .fold(0.0, (sum, s) => sum + s.totalVolume);
     });
   }
 

@@ -173,7 +173,7 @@ class AppShellState extends State<AppShell> {
     final startedAt = service.draftStartedAt ?? draft.date;
     final duration = DateTime.now().difference(startedAt);
     final totalSets = draft.totalSets;
-    final totalVolume = draft.totalWorkingVolume;
+    final totalVolume = draft.totalVolume;
 
     final performed = draft.entries
         .where((e) => !e.isSkipped && e.sets.isNotEmpty)

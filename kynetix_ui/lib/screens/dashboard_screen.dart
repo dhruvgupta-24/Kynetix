@@ -21,7 +21,7 @@ import '../widgets/body_log_widgets.dart';
 import '../widgets/fasting_card.dart';
 import '../widgets/fast_dial.dart';
 import '../widgets/log_meal_tiles.dart';
-import '../widgets/muscle_body_map.dart' show MuscleThumb;
+import '../widgets/muscle_crop.dart';
 import '../widgets/muscle_regions.dart';
 import '../services/fasting_service.dart';
 import '../widgets/nutrients_summary_card.dart';
@@ -1670,7 +1670,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     final isToday = dateKey(_selectedDate) == dateKey(DateTime.now());
     final plan = ws.planFor(_selectedDate);
     final done = ws.sessionsForDate(_selectedDate);
-    // The places it works, as small bodies: one per distinct picture.
+    // The muscles it works, close up: one tile per distinct picture.
     final works = <MuscleTarget, String>{};
     for (final group in done.isNotEmpty
         ? [for (final e in done.first.entries) if (!e.isEmpty) e.exercise.muscleGroup]
@@ -1726,7 +1726,8 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           ? null
           : Row(
               mainAxisSize: MainAxisSize.min,
-              children: [for (final m in works.values.take(3)) MuscleThumb(m, height: 88)],
+              spacing: 5,
+              children: [for (final m in works.values.take(3)) MuscleCrop(m, size: 48)],
             ),
     );
   }

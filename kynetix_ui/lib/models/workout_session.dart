@@ -588,6 +588,9 @@ class WorkoutSession {
       entries.fold(0.0, (sum, e) => sum + e.totalStimulusVolume);
 
   /// Redirected for backwards-compatibility to return primary working volume.
+  ///
+  /// For judging a lift against itself (progression, load ratios). What the app
+  /// tells a person they moved is [totalVolume], drop sets included.
   double get totalWorkingVolume => primaryWorkingVolume;
 
   /// Total logical sets (main working sets + warmups)

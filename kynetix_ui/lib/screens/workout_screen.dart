@@ -13,7 +13,7 @@ import 'workout_setup_screen.dart';
 import 'workout_session_screen.dart';
 import 'workout_history_screen.dart';
 import 'app_shell.dart';
-import '../widgets/muscle_body_map.dart';
+import '../widgets/muscle_crop.dart';
 import '../widgets/muscle_regions.dart';
 import '../widgets/body_hub.dart';
 
@@ -1064,8 +1064,8 @@ class _TodaySplitCard extends StatelessWidget {
                             const SizedBox(width: KSpacing.sm),
                             Expanded(
                               child: Text(
-                                todaySession.totalWorkingVolume > 0
-                                    ? 'Logged ${plural(todaySession.totalSets, 'set')}, ${thousands(todaySession.totalWorkingVolume)} kg moved.'
+                                todaySession.totalVolume > 0
+                                    ? 'Logged ${plural(todaySession.totalSets, 'set')}, ${thousands(todaySession.totalVolume)} kg moved.'
                                     : 'Logged ${plural(todaySession.totalSets, 'set')}, all bodyweight.',
                                 style: KText.bodyMedium.copyWith(
                                   color: KHeroInk.primary,
@@ -1424,8 +1424,6 @@ class _Section extends StatelessWidget {
     );
   }
 }
-
-Color _rule() => KColor.isDark ? KColor.fg.withValues(alpha: 0.09) : KColor.border;
 
 // ─── _WeeklyRingCard ─────────────────────────────────────────────────────────
 // "This week": a Mon–Sun strip where each day's state is told by shape
@@ -1833,7 +1831,7 @@ class _RecentWorkoutCard extends StatelessWidget {
             for (final m in muscles.values.take(3))
               Padding(
                 padding: const EdgeInsets.only(left: KSpacing.xs),
-                child: ExcludeSemantics(child: MuscleThumb(m, height: 52)),
+                child: ExcludeSemantics(child: MuscleCrop(m, size: 42)),
               ),
             const SizedBox(width: KSpacing.xs),
             Icon(Icons.chevron_right_rounded, color: KColor.textMuted, size: KIcons.md),
