@@ -27,6 +27,7 @@ export '../ui/k_reveal.dart';
 export '../ui/k_sparkline.dart';
 export '../ui/k_surfaces.dart';
 export '../ui/k_transitions.dart';
+export '../ui/k_when_seen.dart';
 export '../ui/k_widgets.dart';
 
 // ─── KPalette ─────────────────────────────────────────────────────────────────

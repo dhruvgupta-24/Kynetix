@@ -153,7 +153,8 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: WorkoutScreen()));
     await tester.pumpAndSettle();
-    final details = find.text('View session details');
+    // The whole card opens the workout.
+    final details = find.text('Last workout');
     await tester.scrollUntilVisible(details, 300, scrollable: find.byType(Scrollable).first);
     // Mid-screen: clear of the compact bar at the top and the screen's edge.
     Scrollable.ensureVisible(tester.element(details), alignment: 0.5);

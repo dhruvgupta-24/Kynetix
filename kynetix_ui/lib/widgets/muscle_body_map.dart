@@ -51,7 +51,18 @@ class MuscleBodyMap extends StatefulWidget {
   final Map<String, double>? muscleHeatmap; // 0.0 to 1.0 intensity
   final double? width;
   final double? height;
-  final Function(String muscle)? onMuscleTap;
+
+  /// A finger landed on the body: the region id under it (`chest`,
+  /// `upper-back`), or null for the head, hands, feet and empty space.
+  final ValueChanged<String?>? onMuscleTap;
+
+  /// Region ids to single out: they lift a little off the body and the rest
+  /// steps back.
+  final Set<String> selected;
+
+  /// Colours arrive as a wave from the feet up: on first build from the
+  /// resting body, and again whenever they change.
+  final bool wave;
 
   const MuscleBodyMap({
     super.key,
@@ -62,6 +73,8 @@ class MuscleBodyMap extends StatefulWidget {
     this.width,
     this.height,
     this.onMuscleTap,
+    this.selected = const {},
+    this.wave = false,
   });
 
   /// Preloads anatomical vector definitions into memory.
@@ -213,7 +226,7 @@ class _MuscleBodyMapState extends State<MuscleBodyMap> {
       muscleHeatmap: widget.muscleHeatmap ?? const {},
     );
 
-    return SizedBox(
+    final body = SizedBox(
       width: widget.width,
       height: widget.height ?? 220,
       child: RepaintBoundary(
@@ -221,20 +234,108 @@ class _MuscleBodyMapState extends State<MuscleBodyMap> {
         // glides from its current colour to the new one (interruptible —
         // a mid-flight change continues from wherever it is).
         child: TweenAnimationBuilder<_MuscleFills>(
-          tween: _MuscleFillsTween(begin: target, end: target),
-          duration: KMotion.of(context, KMotion.standard),
-          curve: KMotion.emphasizedCurve,
-          builder: (context, fills, _) => CustomPaint(
-            painter: _AnatomicalBodyPainter(
-              viewBox: vbRect,
-              pathsMap: pathsMap,
-              fills: fills,
-              dark: KColor.isDark,
+          tween: _MuscleFillsTween(begin: widget.wave ? _MuscleFills.empty : target, end: target, wave: widget.wave),
+          duration: KMotion.of(context, widget.wave ? KMotion.slow + KMotion.standard : KMotion.standard),
+          curve: widget.wave ? Curves.linear : KMotion.emphasizedCurve,
+          builder: (context, fills, _) => TweenAnimationBuilder<_Lift>(
+            tween: _LiftTween(begin: _Lift.none, end: _Lift({for (final r in widget.selected) r: 1.0})),
+            duration: KMotion.of(context, KMotion.standard),
+            curve: KMotion.easeOut,
+            builder: (context, lift, _) => CustomPaint(
+              painter: _AnatomicalBodyPainter(
+                viewBox: vbRect,
+                pathsMap: pathsMap,
+                fills: fills,
+                lift: lift,
+                dark: KColor.isDark,
+              ),
             ),
           ),
         ),
       ),
     );
+    final onTap = widget.onMuscleTap;
+    if (onTap == null) return body;
+    return LayoutBuilder(
+      builder: (context, box) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (d) => onTap(bodyRegionAt(
+          d.localPosition,
+          Size(box.maxWidth, widget.height ?? 220),
+          viewBox: vbRect,
+          pathsMap: pathsMap,
+        )),
+        child: body,
+      ),
+    );
+  }
+}
+
+/// The region under [at] on a body drawn in [size], or null. A near miss
+/// counts: fingers are wider than a forearm, so a ring of points around the
+/// touch is tried too, closest first.
+@visibleForTesting
+String? bodyRegionAt(
+  Offset at,
+  Size size, {
+  required Rect viewBox,
+  required Map<String, dynamic> pathsMap,
+}) {
+  final fit = _AnatomicalBodyPainter.fit(viewBox, size);
+  if (fit == null) return null;
+  String? hit(Offset p) {
+    final o = Offset((p.dx - fit.dx) / fit.scale, (p.dy - fit.dy) / fit.scale);
+    String? found;
+    pathsMap.forEach((part, raw) {
+      if (_AnatomicalBodyPainter._inertParts.contains(part)) return;
+      for (final d in raw is List ? raw : [raw]) {
+        if (d is String && d.isNotEmpty && SvgPathParser.parse(d).contains(o)) {
+          found = _AnatomicalBodyPainter._mapToCanonical(part);
+        }
+      }
+    });
+    return found;
+  }
+
+  final direct = hit(at);
+  if (direct != null) return direct;
+  for (final r in const [6.0, 12.0, 18.0]) {
+    for (var i = 0; i < 8; i++) {
+      final near = hit(at + Offset.fromDirection(i * 3.141592653589793 / 4, r));
+      if (near != null) return near;
+    }
+  }
+  return null;
+}
+
+/// How far each singled-out region has lifted, 0 to 1.
+@immutable
+class _Lift {
+  const _Lift(this.amount);
+  final Map<String, double> amount;
+  static const none = _Lift({});
+
+  double get most => amount.values.fold(0, (m, v) => v > m ? v : m);
+
+  @override
+  bool operator ==(Object other) => other is _Lift && mapEquals(other.amount, amount);
+  @override
+  int get hashCode => Object.hashAllUnordered(amount.entries.map((e) => Object.hash(e.key, e.value)));
+}
+
+class _LiftTween extends Tween<_Lift> {
+  _LiftTween({super.begin, super.end});
+
+  @override
+  _Lift lerp(double t) {
+    final a = begin ?? _Lift.none, b = end ?? _Lift.none;
+    if (t >= 1) return b;
+    final out = <String, double>{};
+    for (final k in {...a.amount.keys, ...b.amount.keys}) {
+      final v = ui.lerpDouble(a.amount[k] ?? 0, b.amount[k] ?? 0, t)!;
+      if (v > 0) out[k] = v;
+    }
+    return _Lift(out);
   }
 }
 
@@ -314,7 +415,18 @@ class _MuscleFills {
     }
   }
 
-  static _MuscleFills lerp(_MuscleFills a, _MuscleFills b, double t) {
+  /// How high up the body each region sits, 0 at the feet to 1 at the neck:
+  /// the order a wave reaches them in.
+  static const _height = <String, double>{
+    'calves': 0, 'tibialis': 0.02,
+    'quadriceps': 0.34, 'hamstring': 0.32, 'adductors': 0.4,
+    'gluteal': 0.52, 'hip-flexors': 0.52,
+    'forearm': 0.56, 'abs': 0.66, 'obliques': 0.66, 'lower-back': 0.64,
+    'serratus': 0.76, 'biceps': 0.76, 'triceps': 0.76, 'upper-back': 0.82,
+    'chest': 0.86, 'deltoids': 0.92, 'trapezius': 1,
+  };
+
+  static _MuscleFills lerp(_MuscleFills a, _MuscleFills b, double t, {bool wave = false}) {
     if (t <= 0) return a;
     if (t >= 1) return b;
     final keys = {...a.colors.keys, ...b.colors.keys};
@@ -322,7 +434,12 @@ class _MuscleFills {
     for (final k in keys) {
       final from = a.colors[k] ?? _kBaseFill;
       final to = b.colors[k] ?? _kBaseFill;
-      out[k] = Color.lerp(from, to, t)!;
+      // In a wave each region takes 40% of the time, starting later the
+      // higher it sits.
+      final local = wave
+          ? KMotion.easeOut.transform(((t - (_height[k] ?? 0.5) * 0.6) / 0.4).clamp(0.0, 1.0))
+          : t;
+      out[k] = Color.lerp(from, to, local)!;
     }
     return _MuscleFills(out);
   }
@@ -338,11 +455,12 @@ class _MuscleFills {
 }
 
 class _MuscleFillsTween extends Tween<_MuscleFills> {
-  _MuscleFillsTween({super.begin, super.end});
+  _MuscleFillsTween({super.begin, super.end, this.wave = false});
+  final bool wave;
 
   @override
   _MuscleFills lerp(double t) =>
-      _MuscleFills.lerp(begin ?? _MuscleFills.empty, end ?? _MuscleFills.empty, t);
+      _MuscleFills.lerp(begin ?? _MuscleFills.empty, end ?? _MuscleFills.empty, t, wave: wave);
 }
 
 // ─── Painter ──────────────────────────────────────────────────────────────────
@@ -367,8 +485,26 @@ class _AnatomicalBodyPainter extends CustomPainter {
     required this.pathsMap,
     required this.fills,
     required this.dark,
+    this.lift = _Lift.none,
     this.stroke = 1.0,
   });
+
+  /// Regions singled out by a tap.
+  final _Lift lift;
+
+  /// Where the body lands in [size]: centred, scaled to fit.
+  static ({double scale, double dx, double dy})? fit(Rect viewBox, Size size) {
+    if (viewBox.width <= 0 || viewBox.height <= 0) return null;
+    final scaleX = size.width / viewBox.width;
+    final scaleY = size.height / viewBox.height;
+    final scale = scaleX < scaleY ? scaleX : scaleY;
+    if (scale <= 0) return null;
+    return (
+      scale: scale,
+      dx: (size.width - viewBox.width * scale) / 2.0 - viewBox.left * scale,
+      dy: (size.height - viewBox.height * scale) / 2.0 - viewBox.top * scale,
+    );
+  }
 
   /// Seam width in logical pixels; thumbnails use a finer seam.
   final double stroke;
@@ -391,27 +527,25 @@ class _AnatomicalBodyPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (viewBox.width <= 0 || viewBox.height <= 0) return;
-    final scaleX = size.width / viewBox.width;
-    final scaleY = size.height / viewBox.height;
-    final scale = scaleX < scaleY ? scaleX : scaleY;
-    if (scale <= 0) return;
-
-    final dx = (size.width - viewBox.width * scale) / 2.0 - viewBox.left * scale;
-    final dy = (size.height - viewBox.height * scale) / 2.0 - viewBox.top * scale;
+    final place = fit(viewBox, size);
+    if (place == null) return;
+    final scale = place.scale;
 
     canvas.save();
-    canvas.translate(dx, dy);
+    canvas.translate(place.dx, place.dy);
     canvas.scale(scale, scale);
+    // While something is singled out, everything else steps back.
+    final back = 0.62 * lift.most;
 
     _outline
       ..color = _kOutline
       ..strokeWidth = stroke / scale;
     _rim.strokeWidth = 1.6 * stroke / scale;
 
-    pathsMap.forEach((partName, pathListRaw) {
+    void part(String partName, Object? pathListRaw, double up) {
       final isInert = _inertParts.contains(partName);
-      final active = isInert ? null : fills.colors[_mapToCanonical(partName)];
+      final lit = isInert ? null : fills.colors[_mapToCanonical(partName)];
+      final active = lit == null || back <= 0 || up > 0 ? lit : Color.lerp(lit, _kBaseFill, back)!;
 
       _fill.color = active ?? (isInert ? _kInertFill : _kBaseFill);
 
@@ -419,6 +553,23 @@ class _AnatomicalBodyPainter extends CustomPainter {
       for (final pStr in pathList) {
         if (pStr is! String || pStr.isEmpty) continue;
         final path = SvgPathParser.parse(pStr); // cached by the parser
+        if (up > 0) {
+          // Lifted: each piece grows a touch about its own centre, with a
+          // firm ink edge, whether or not it has a colour.
+          final c = path.getBounds().center;
+          canvas.save();
+          canvas.translate(c.dx, c.dy);
+          canvas.scale(1 + 0.07 * up);
+          canvas.translate(-c.dx, -c.dy);
+          canvas.drawPath(path, _fill);
+          _rim
+            ..color = KColor.fg.withValues(alpha: 0.35 + 0.65 * up)
+            ..strokeWidth = (1.6 + 0.6 * up) * stroke / scale;
+          canvas.drawPath(path, _rim);
+          canvas.restore();
+          _rim.strokeWidth = 1.6 * stroke / scale;
+          continue;
+        }
         canvas.drawPath(path, _fill);
         // Thumbnails (stroke 0) are fill only: strokes on these tiny paths
         // smear across the screen on Impeller.
@@ -434,7 +585,20 @@ class _AnatomicalBodyPainter extends CustomPainter {
           canvas.drawPath(path, _outline);
         }
       }
+    }
+
+    // Lifted regions paint last, over their neighbours.
+    double upOf(String name) =>
+        lift.amount.isEmpty || _inertParts.contains(name) ? 0 : lift.amount[_mapToCanonical(name)] ?? 0;
+    pathsMap.forEach((name, raw) {
+      if (upOf(name) <= 0) part(name, raw, 0);
     });
+    if (lift.amount.isNotEmpty) {
+      pathsMap.forEach((name, raw) {
+        final up = upOf(name);
+        if (up > 0) part(name, raw, up);
+      });
+    }
 
     canvas.restore();
   }
@@ -442,6 +606,7 @@ class _AnatomicalBodyPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AnatomicalBodyPainter oldDelegate) {
     return oldDelegate.fills != fills ||
+        oldDelegate.lift != lift ||
         oldDelegate.dark != dark ||
         oldDelegate.stroke != stroke ||
         !identical(oldDelegate.pathsMap, pathsMap) ||
