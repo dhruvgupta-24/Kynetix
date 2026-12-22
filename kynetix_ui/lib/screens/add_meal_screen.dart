@@ -1924,7 +1924,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
                 ),
               ),
               const SizedBox(width: KSpacing.sm),
-              Flexible(
+              Expanded(
                 child: Text(
                   'Tap numbers to edit',
                   textAlign: TextAlign.end,

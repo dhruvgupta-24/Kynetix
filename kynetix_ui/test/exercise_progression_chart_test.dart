@@ -62,7 +62,7 @@ void main() {
       // Session 2 has higher 1RM: 85*(1+8/30)=107.67 vs 80*(1+8/30)=101.33
       // and slightly lower volume: 1275 vs 1280
       expect(points[1].overallScore, greaterThan(100.0));
-      expect(points[1].formattedValueFor(ProgressionMetric.overall), contains('pts'));
+      expect(points[1].formattedValueFor(ProgressionMetric.overall), contains('%'));
     });
 
     test('Deterministic 60/40 strength and work-capacity composite formula verification', () {
@@ -193,8 +193,8 @@ void main() {
       expect(find.text('Reps'), findsOneWidget);
       expect(find.text('Est. max'), findsOneWidget);
 
-      // Verify default selected metric shows pts (Overall)
-      expect(find.textContaining('pts'), findsWidgets);
+      // Verify default selected metric reads as a change since the first session
+      expect(find.textContaining('%'), findsWidgets);
 
       // Tap on 'Volume'
       await tester.tap(find.text('Volume'));
@@ -219,7 +219,7 @@ void main() {
       // Tap back to 'Overall'
       await tester.tap(find.text('Overall'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('pts'), findsWidgets);
+      expect(find.textContaining('%'), findsWidgets);
     });
 
     testWidgets('Renders empty state when history is empty', (tester) async {

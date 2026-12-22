@@ -73,18 +73,18 @@ void main() {
     final plot = await pumpChart(tester, 3);
     expect(find.byType(KRollingNumber), findsOneWidget);
     // Overall progress for the latest session is the default read-out.
-    expect(find.bySemanticsLabel(RegExp(r'pts on 19/1$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^[-+]?\d+(\.\d+)?% on 19 Jan')), findsOneWidget);
 
     final rect = tester.getRect(plot);
     final gesture = await tester.startGesture(Offset(rect.left + 8, rect.center.dy));
     await tester.pump(const Duration(milliseconds: 150)); // past the tap's press timeout
     expect(haptics, 1);
-    expect(find.bySemanticsLabel(RegExp(r'^100\.0 pts on 5/1$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^0% on 5 Jan')), findsOneWidget);
     await gesture.up();
     await tester.pumpAndSettle();
     expect(haptics, 1, reason: 'one tick per touch');
     // The pick stays readable after the finger lifts.
-    expect(find.bySemanticsLabel(RegExp(r'^100\.0 pts on 5/1$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^0% on 5 Jan')), findsOneWidget);
   });
 
   testWidgets('a sideways scrub ticks only when points are 12 px apart', (tester) async {
@@ -103,7 +103,7 @@ void main() {
     expect(haptics, lessThanOrEqualTo((rect.width / 12).ceil() + 1));
     // The read-out names the picked point (the plot's own label names both
     // ends of the line, so match the read-out's shape exactly).
-    expect(find.bySemanticsLabel(RegExp(r'^\d+(\.\d+)? pts on \d+/\d+$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^[-+]?\d+(\.\d+)?% on \d+ \w+')), findsOneWidget);
   });
 
   testWidgets('a vertical drag on the plot scrolls the page, it does not scrub', (tester) async {
@@ -113,7 +113,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(plot).dy, lessThan(before.dy));
     expect(haptics, 0);
-    expect(find.bySemanticsLabel(RegExp(r'pts on 19/1$')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^[-+]?\d+(\.\d+)?% on 19 Jan')), findsOneWidget);
   });
 
   testWidgets('switching metric rolls the read-out to the new value', (tester) async {
@@ -123,6 +123,6 @@ void main() {
     expect(haptics, 1);
     await tester.pump(const Duration(milliseconds: 140)); // mid-glide
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('65 kg on 19/1'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^65 kg on 19 Jan')), findsOneWidget);
   });
 }

@@ -6,13 +6,14 @@ import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../models/workout_session.dart';
 import '../ui/k_rolling.dart';
+import 'session_summary.dart' show dayMonth;
 
 /// Available progression metrics to visualize.
 enum ProgressionMetric {
-  overall('Overall Progress', 'pts'),
-  volume('Total Volume', 'kg'),
-  topWeight('Top Weight', 'kg'),
-  reps('Best Reps', 'reps'),
+  overall('Overall progress', '%'),
+  volume('Weight moved', 'kg'),
+  topWeight('Top weight', 'kg'),
+  reps('Best reps', 'reps'),
   estimated1RM('Estimated max', 'kg');
 
   final String label;
@@ -68,7 +69,7 @@ class ExerciseProgressionPoint {
 
   String formattedValueFor(ProgressionMetric metric) {
     return switch (metric) {
-      ProgressionMetric.overall => '${overallScore.toStringAsFixed(1)} pts',
+      ProgressionMetric.overall => percentSinceFirst(overallScore),
       ProgressionMetric.volume =>
         totalVolume >= 1000
             ? '${(totalVolume / 1000).toStringAsFixed(1)}k kg'
@@ -80,6 +81,14 @@ class ExerciseProgressionPoint {
         '${estimatedOneRepMax.toStringAsFixed(1)} kg',
     };
   }
+}
+
+/// An overall score as people read it: "+4.5%" since the first session, which
+/// the score calls 100.
+String percentSinceFirst(double score) {
+  final d = score - 100;
+  if (d.abs() < 0.05) return '0%';
+  return '${d > 0 ? '+' : ''}${d.toStringAsFixed(1)}%';
 }
 
 /// Pure transformation extracting progression points from actual historical sessions only.
@@ -228,7 +237,7 @@ List<ExerciseProgressionPoint> extractProgressionPoints(
 
 /// Compact, responsive progression graph widget for the workout hero area.
 ///
-/// Drawn in ink, with the scrubbed point in the accent. The polyline draws in once on first show via a
+/// Drawn in ink. The line draws in once on first show via a
 /// path-length reveal driven by an [AnimationController] passed to the painter
 /// as `repaint:`, so the reveal never rebuilds the widget tree. Touching the
 /// plot scrubs the summary read-out above it.
@@ -554,9 +563,6 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
   }
 
   Widget _buildSinglePointState(ExerciseProgressionPoint point) {
-    final dateStr = '${point.date.day}/${point.date.month}';
-    final valStr = point.formattedValueFor(_selectedMetric);
-    final isOverall = _selectedMetric == ProgressionMetric.overall;
 
     return Container(
       padding: const EdgeInsets.all(10),
@@ -591,9 +597,7 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isOverall
-                      ? 'Last session ($dateStr): $valStr · your baseline'
-                      : 'Last session ($dateStr): $valStr',
+                  'One session so far, ${dayMonth(point.date)}',
                   style: KText.caption.copyWith(
                     fontSize: 12.5,
                     color: KColor.textPrimary,
@@ -603,9 +607,7 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  isOverall
-                      ? '100 is where you started. One more session and the trend shows up.'
-                      : 'One more session and the trend shows up.',
+                  'One more and the trend shows up.',
                   style: KText.caption.copyWith(
                     fontSize: 11.5,
                     color: KColor.textSecondary,
@@ -626,8 +628,9 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
     final delta = values.last - values.first;
     final up = delta >= 0;
 
-    final firstDateStr = '${points.first.date.day}/${points.first.date.month}';
-    final lastDateStr = '${points.last.date.day}/${points.last.date.month}';
+    final overall = _selectedMetric == ProgressionMetric.overall;
+    final firstDateStr = dayMonth(points.first.date);
+    final lastDateStr = dayMonth(points.last.date);
 
     final activePoint =
         (_hoveredIndex != null && _hoveredIndex! < points.length)
@@ -656,14 +659,14 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
     // down arrow; only a gain earns the success colour.
     final deltaColor = up ? KColor.green : KColor.textSecondary;
 
-    // "123.4 pts": the number rolls (on a metric switch, or a tap that
+    // "26.7 kg": the number rolls (on a metric switch, or a tap that
     // moves the pick); the unit stays put. Under a finger it follows at once.
     final formatted = activePoint.formattedValueFor(_selectedMetric);
-    final cut = formatted.lastIndexOf(' ');
+    final cut = formatted.lastIndexOf(RegExp(r'[ %]'));
     final number = cut < 0 ? formatted : formatted.substring(0, cut);
     final unit = cut < 0 ? '' : formatted.substring(cut);
     final readoutStyle = KText.numMedium.copyWith(fontSize: 20);
-    final dateStr = '${activePoint.date.day}/${activePoint.date.month}';
+    final dateStr = dayMonth(activePoint.date);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -699,7 +702,7 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
                     Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: Text(
-                        '($dateStr)',
+                        dateStr,
                         style: KText.caption.copyWith(
                           fontSize: 11,
                           color: KColor.textMuted,
@@ -711,8 +714,9 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
                 ),
               ),
             ),
-            const SizedBox(width: KSpacing.sm),
-            Container(
+            // Overall already reads as a change; the rest say theirs here.
+            if (!overall) const SizedBox(width: KSpacing.sm),
+            if (!overall) Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(
                 color: deltaColor.withValues(alpha: KColor.isDark ? 0.12 : 0.09),
@@ -810,14 +814,14 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      _compact(hi),
+                      overall ? percentSinceFirst(hi) : _compact(hi),
                       style: KText.numSmall.copyWith(
                         fontSize: 10.5,
                         color: KColor.textSecondary,
                       ),
                     ),
                     Text(
-                      _compact(lo),
+                      overall ? percentSinceFirst(lo) : _compact(lo),
                       style: KText.numSmall.copyWith(
                         fontSize: 10.5,
                         color: KColor.textSecondary,
@@ -845,9 +849,7 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
             const SizedBox(width: 4),
             Expanded(
               child: Text(
-                _selectedMetric == ProgressionMetric.overall
-                    ? '${plural(points.length, 'session')}, 100 = baseline'
-                    : '${points.length}-session trend',
+                overall ? 'Strength and weight moved since then' : 'Touch the line to read a day',
                 textAlign: TextAlign.center,
                 style: KText.caption.copyWith(
                   fontSize: 10.5,
@@ -998,8 +1000,9 @@ class _PolylineScene {
       );
 }
 
-/// Custom painter rendering crisp, discrete polyline segments and distinct point markers.
-/// No misleading spline smoothing that fabricates non-existent intermediate workouts.
+/// The line in the app's one chart style ([kSmoothPath], which never rises
+/// above or dips below the sessions it joins), with a marker on every session
+/// so it is plain which points are real.
 class _ProgressionPolylinePainter extends CustomPainter {
   _ProgressionPolylinePainter({
     required this.scene,
@@ -1025,10 +1028,6 @@ class _ProgressionPolylinePainter extends CustomPainter {
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
   final Paint _dot = Paint()..style = PaintingStyle.fill;
-  final Paint _ring = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 2.0
-    ..color = KColor.ember;
 
   // Geometry cached per size; this painter instance lives for one scene and is
   // repainted per animation frame through `repaint:`.
@@ -1048,21 +1047,17 @@ class _ProgressionPolylinePainter extends CustomPainter {
   static double _yFor(double height, Size size) =>
       size.height - _bottomPad - height * (size.height - _topPad - _bottomPad);
 
-  /// The polyline through [pts], and the area under it down to [floor].
+  /// The line through [pts], and the area under it down to [floor].
   static void _trace(List<Offset> pts, Path line, Path area, double floor) {
+    final smooth = kSmoothPath(pts);
     line
       ..reset()
-      ..moveTo(pts.first.dx, pts.first.dy);
+      ..addPath(smooth, Offset.zero);
     area
       ..reset()
-      ..moveTo(pts.first.dx, floor)
-      ..lineTo(pts.first.dx, pts.first.dy);
-    for (var i = 1; i < pts.length; i++) {
-      line.lineTo(pts[i].dx, pts[i].dy);
-      area.lineTo(pts[i].dx, pts[i].dy);
-    }
-    area
+      ..addPath(smooth, Offset.zero)
       ..lineTo(pts.last.dx, floor)
+      ..lineTo(pts.first.dx, floor)
       ..close();
   }
 
@@ -1154,15 +1149,15 @@ class _ProgressionPolylinePainter extends CustomPainter {
       );
     }
 
-    // Point markers appear as the line reaches them. The picked one is an
-    // ink dot in an ember ring (no halo).
+    // Point markers appear as the line reaches them; the picked one is larger.
     for (var i = 0; i < pts.length; i++) {
       final pt = pts[i];
       if (pt.dx > tipX + 0.5) break;
       if (i == sel) {
-        _dot.color = KColor.textPrimary;
-        canvas.drawCircle(pt, 3.6, _dot);
-        canvas.drawCircle(pt, 4.2, _ring);
+        _dot.color = KColor.bg;
+        canvas.drawCircle(pt, 6.5, _dot);
+        _dot.color = KColor.ink;
+        canvas.drawCircle(pt, 4.5, _dot);
       } else {
         _dot.color = KColor.bg;
         canvas.drawCircle(pt, 3.4, _dot);
