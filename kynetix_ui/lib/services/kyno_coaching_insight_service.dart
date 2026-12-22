@@ -201,7 +201,7 @@ class KynoCoachingInsightService {
           severity: KynoInsightSeverity.progress,
           title: '$exName is moving up',
           evidence: improvement,
-          explanation: 'Your estimated 1RM and working set volume on $exName have progressed upwards.',
+          explanation: 'Your estimated max and the weight you move on $exName have both gone up.',
           recommendation: 'Keep following your double progression target until you hit the top of your rep range.',
           datePeriod: 'Recent workouts',
           createdAt: now,

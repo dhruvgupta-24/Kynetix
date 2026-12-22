@@ -654,31 +654,20 @@ class WorkoutService extends ChangeNotifier {
     return latest - oldest;
   }
 
-  String exerciseTrendLabel(String exerciseId) {
-    final delta = exerciseTrendDelta(exerciseId);
-    if (delta > 1.5) {
-      return 'Trending up';
-    }
-    if (delta < -1.5) {
-      return 'Slight dip';
-    }
-    return 'Stable';
-  }
-
   String exerciseProgressNote(Exercise exercise, String splitDayName) {
     final last = lastEntryFor(exercise.id, splitDayName);
     final trend = exerciseTrendDelta(exercise.id);
-    final hint = progressionHint(last, exercise);
+    final hint = progressionHint(last, exercise).replaceFirst('→ ', '').replaceFirst('↑ ', '');
     if (last == null) {
-      return 'Use a controlled first session and find a stable working weight.';
+      return 'Take the first session easy and find a weight you can repeat.';
     }
     if (trend > 1.5) {
-      return 'Recent performance is improving. $hint';
+      return 'Up over your last three sessions. $hint';
     }
     if (trend < -1.5) {
-      return 'Performance is slightly down. Keep execution tight and don’t force load jumps.';
+      return 'Down over your last three sessions. Keep the reps clean and hold the weight.';
     }
-    return hint.replaceFirst('→ ', '').replaceFirst('↑ ', '');
+    return hint;
   }
 
   /// Last session's ExerciseEntry for a given exercise + split day.
@@ -1348,7 +1337,7 @@ class WorkoutService extends ChangeNotifier {
       return const ProgressionRecommendation(
         style: null,
         confidence: 1.0,
-        reasoning: 'Performance (estimated 1RM) has declined steadily over the last 3 consecutive sessions.',
+        reasoning: 'Your estimated max has gone down three sessions in a row.',
         recommendation: '💡 Fatigue accumulation detected (performance has declined over last 3 sessions). Consider a deload week or reducing volume by 1-2 sets.',
         isDeload: true,
       );

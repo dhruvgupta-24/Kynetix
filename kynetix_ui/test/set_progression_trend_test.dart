@@ -112,7 +112,7 @@ void main() {
 
       expect(res.direction, ProgressionDirection.up);
       expect(res.factor, ProgressionFactor.e1rm);
-      expect(res.compactLabel, '+8 kg e1RM');
+      expect(res.compactLabel, '+8 kg max');
     });
 
     test('resolves divergent weight/reps via Epley 1RM (lighter drops e1RM)', () {
@@ -123,7 +123,7 @@ void main() {
 
       expect(res.direction, ProgressionDirection.down);
       expect(res.factor, ProgressionFactor.e1rm);
-      expect(res.compactLabel, '-2.3 kg e1RM');
+      expect(res.compactLabel, '-2.3 kg max');
     });
 
     test('handles timed sets', () {

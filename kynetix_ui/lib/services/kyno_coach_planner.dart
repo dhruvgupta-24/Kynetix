@@ -233,7 +233,7 @@ class KynoCoachPlanner {
       headline = isBw && top <= 0 ? 'Deload: fewer reps' : 'Deload to ${_kg(top)} kg';
       summary = 'Estimated strength dropped three sessions in a row. Take about 10% off, '
           'keep the same reps and make every one crisp. Next session goes back up.';
-      reasons.add('Estimated 1RM fell across the last 3 sessions.');
+      reasons.add('Your estimated max fell across the last 3 sessions.');
       milestone = 'One easy session, then return to ${_kg(lastSets.map(_load).reduce(math.max))} kg.';
     } else if (safety) {
       action = CoachAction.hold;
@@ -557,7 +557,7 @@ class KynoCoachPlanner {
     if (change >= 0.03) {
       return (
         verdict: SessionVerdict.strong,
-        line: '$when was strong: estimated 1RM up ${(change * 100).round()}% on your recent level.',
+        line: '$when was strong: estimated max up ${(change * 100).round()}% on your recent level.',
         causes: const [],
       );
     }
@@ -628,7 +628,7 @@ class KynoCoachPlanner {
     }
     return (
       verdict: SessionVerdict.belowPar,
-      line: '$when was below your level: estimated 1RM down ${(-change * 100).round()}%.',
+      line: '$when was below your level: estimated max down ${(-change * 100).round()}%.',
       causes: causes,
     );
   }

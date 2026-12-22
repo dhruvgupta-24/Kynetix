@@ -376,7 +376,7 @@ class _ExerciseDetailSheetState extends State<ExerciseDetailSheet> {
                                     ),
                                     Expanded(
                                       child: _StatColumn(
-                                        label: 'Estimated 1RM',
+                                        label: 'Estimated max',
                                         value: bestE1rm,
                                         decimals: 1,
                                         unit: ' kg',

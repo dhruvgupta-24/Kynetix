@@ -13,7 +13,7 @@ enum ProgressionMetric {
   volume('Total Volume', 'kg'),
   topWeight('Top Weight', 'kg'),
   reps('Best Reps', 'reps'),
-  estimated1RM('Estimated 1RM', 'kg');
+  estimated1RM('Estimated max', 'kg');
 
   final String label;
   final String unit;
@@ -453,7 +453,7 @@ class _ExerciseProgressionChartState extends State<ExerciseProgressionChart>
                   const SizedBox(width: 6),
                   _buildMetricChip(ProgressionMetric.reps, 'Reps'),
                   const SizedBox(width: 6),
-                  _buildMetricChip(ProgressionMetric.estimated1RM, '1RM'),
+                  _buildMetricChip(ProgressionMetric.estimated1RM, 'Est. max'),
                 ],
               ),
             ),

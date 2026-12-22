@@ -191,7 +191,7 @@ void main() {
       expect(find.text('Volume'), findsOneWidget);
       expect(find.text('Weight'), findsOneWidget);
       expect(find.text('Reps'), findsOneWidget);
-      expect(find.text('1RM'), findsOneWidget);
+      expect(find.text('Est. max'), findsOneWidget);
 
       // Verify default selected metric shows pts (Overall)
       expect(find.textContaining('pts'), findsWidgets);
@@ -212,7 +212,7 @@ void main() {
       expect(find.textContaining('reps'), findsWidgets);
 
       // Tap on '1RM'
-      await tester.tap(find.text('1RM'));
+      await tester.tap(find.text('Est. max'));
       await tester.pumpAndSettle();
       expect(find.textContaining('kg'), findsWidgets);
 

@@ -83,7 +83,7 @@ class SetProgressionTrendResult {
         final prefix = deltaE1rm > 0 ? '+' : '-';
         final val = (deltaE1rm.abs() * 10).round() / 10;
         final s = val == val.roundToDouble() ? val.toInt().toString() : val.toStringAsFixed(1);
-        return '$prefix$s kg e1RM';
+        return '$prefix$s kg max';
 
       case ProgressionFactor.duration:
         final sec = deltaDurationSeconds ?? 0;
@@ -112,8 +112,8 @@ class SetProgressionTrendResult {
         return '${deltaWeight.abs().toStringAsFixed(1)} kg and ${deltaReps.abs()} reps $dirWord than last time';
       case ProgressionFactor.e1rm:
         return isUp
-            ? 'Higher estimated 1RM (+${deltaE1rm.abs().toStringAsFixed(1)} kg) than last time'
-            : 'Lower estimated 1RM (-${deltaE1rm.abs().toStringAsFixed(1)} kg) than last time';
+            ? 'Higher estimated max (+${deltaE1rm.abs().toStringAsFixed(1)} kg) than last time'
+            : 'Lower estimated max (-${deltaE1rm.abs().toStringAsFixed(1)} kg) than last time';
       case ProgressionFactor.duration:
         return '${deltaDurationSeconds?.abs()} seconds $dirWord than last time';
       case ProgressionFactor.distance:

@@ -32,7 +32,7 @@ import '../services/pr_classifier.dart';
       : '${n(load)} kg × ${s.reps}';
 
   final title = switch (r.primary) {
-    PrType.e1rm => 'New best estimated 1RM',
+    PrType.e1rm => 'New best estimated max',
     PrType.heaviestAtReps => 'Heaviest you\'ve gone for ${s.reps} ${s.reps == 1 ? 'rep' : 'reps'}',
     PrType.mostRepsAtWeight => 'Most reps you\'ve done at ${load > 0 ? '${n(load)} kg' : 'bodyweight'}',
     null => 'New personal record',

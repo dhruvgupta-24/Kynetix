@@ -30,6 +30,8 @@ import '../widgets/pr_celebration.dart';
 import '../widgets/workout_share_card.dart';
 import '../widgets/muscle_body_map.dart';
 import '../widgets/muscle_crop.dart';
+import '../widgets/session_exercise_card.dart' show LiftTrend;
+import '../widgets/session_summary.dart';
 import '../data/exercise_classification.dart';
 import '../data/form_cues.dart';
 import '../widgets/workout_session_sheets.dart';
@@ -4085,8 +4087,18 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
                       children: [
                         const KynoMark(size: 14),
                         const SizedBox(width: 6),
-                        Text('Kyno  ', style: ghostStyle.copyWith(color: KColor.textMuted)),
-                        Text(kyno.label, style: ghostStyle.copyWith(color: KColor.textPrimary, fontWeight: FontWeight.w700)),
+                        Flexible(
+                          child: Text.rich(
+                            TextSpan(children: [
+                              const TextSpan(text: 'Kyno  '),
+                              TextSpan(
+                                text: kyno.label,
+                                style: ghostStyle.copyWith(color: KColor.textPrimary, fontWeight: FontWeight.w700),
+                              ),
+                            ]),
+                            style: ghostStyle.copyWith(color: KColor.textMuted),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -6270,79 +6282,76 @@ class _ExerciseHistorySheet extends StatelessWidget {
   final String splitDayName;
   const _ExerciseHistorySheet({required this.exercise, required this.splitDayName});
 
+  /// Sessions listed under the line.
+  static const _rows = 6;
+
   @override
   Widget build(BuildContext context) {
     final svc = WorkoutService.instance;
-    final history = svc.historyFor(exercise.id, limit: 5);
-    final best = svc.bestSetEver(exercise.id);
-    final trend = svc.exerciseTrendLabel(exercise.id);
-    final note = svc.exerciseProgressNote(exercise, splitDayName);
+    final sessions = svc.historyFor(exercise.id, limit: null);
+    final history = liftHistoryOf(sessions);
+    final quiet = KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary);
 
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 40),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
             const KDragHandle(),
             const SizedBox(height: 8),
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(exercise.name, style: KText.h2),
-                      Text(exercise.muscleGroup, style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary)),
-                      const SizedBox(height: 3),
-                      Text(trend, style: KText.caption.copyWith(fontSize: 13, color: KColor.textPrimary, fontWeight: FontWeight.w600)),
+                      Semantics(header: true, child: Text(exercise.name, style: KText.h2)),
+                      Text(exercise.muscleGroup, style: quiet),
                     ],
                   ),
                 ),
-                if (best != null) ...[
-                  const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text('Best 1RM', style: _WsText.bodySmall.copyWith(fontSize: 12, color: KColor.textMuted)),
-                      Text(
-                        '${best.estimatedOneRepMax.toStringAsFixed(1)} kg',
-                        style: KText.numMedium.copyWith(fontSize: 24, color: KColor.ember),
-                      ),
-                      Text(
-                        '(${best.shortLabel})',
-                        style: _WsText.num.copyWith(fontSize: 13, fontWeight: FontWeight.w500, color: KColor.textSecondary),
-                      ),
-                    ],
-                  ),
-                ],
+                if (MuscleThumb.canShow(exercise.muscleGroup)) MuscleCrop(exercise.muscleGroup, size: 48),
               ],
             ),
-            const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: KColor.isDark ? KColor.card : KColor.cardHigh,
-                borderRadius: KRadius.md,
-                border: Border(left: BorderSide(color: KColor.fat, width: 2)),
-              ),
-              child: Text(note, style: KText.body.copyWith(fontSize: 14, height: 1.45, color: KColor.textSecondary)),
-            ),
-            const SizedBox(height: 16),
-            if (history.isEmpty)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: Text('No history yet. Your first set starts it.', style: KText.body.copyWith(color: KColor.textMuted)),
+            const SizedBox(height: 20),
+            if (history == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  'No history yet. Your first set starts it.',
+                  textAlign: TextAlign.center,
+                  style: KText.body.copyWith(color: KColor.textMuted),
                 ),
               )
             else ...[
-              for (final h in history) ...[
+              // The best it has ever gone, then where it stands now: drag the
+              // line to read any session.
+              Text('Your best, ${dayMonth(history.bestPoint.date)}', style: quiet),
+              const SizedBox(height: 2),
+              Text(unbroken(liftText(history.bestPoint.set)), style: KText.numDisplay.copyWith(fontSize: 38, height: 1.1)),
+              LiftTrend(history: history),
+              const SizedBox(height: 16),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(padding: EdgeInsets.only(top: 2), child: KynoMark(size: 16)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      svc.exerciseProgressNote(exercise, splitDayName),
+                      style: KText.body.copyWith(fontSize: 14, height: 1.4, color: KColor.textPrimary),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Semantics(header: true, child: Text('Last sessions', style: KText.h3)),
+              const SizedBox(height: 4),
+              for (final (i, h) in sessions.take(_rows).indexed) ...[
+                if (i > 0) const KHairline(),
                 _HistoryRow(date: h.date, entry: h.entry),
-                const SizedBox(height: 8),
               ],
             ],
           ],
@@ -6352,38 +6361,57 @@ class _ExerciseHistorySheet extends StatelessWidget {
   }
 }
 
+/// "16 Dec   20 kg × 9, 8, 7   480 kg": sets at the same weight share it.
 class _HistoryRow extends StatelessWidget {
   final DateTime date;
   final ExerciseEntry entry;
   const _HistoryRow({required this.date, required this.entry});
 
+  static List<String> _sets(ExerciseEntry entry) {
+    final done = entry.sets.where((s) => s.setType != SetType.warmUp).toList();
+    final loads = <(String, List<String>)>[];
+    for (final s in done.isEmpty ? entry.sets : done) {
+      if (s.isTimeOrDistance) {
+        loads.add((liftText(s), const []));
+      } else if (loads.isNotEmpty && loads.last.$1 == loadText(s) && loads.last.$2.isNotEmpty) {
+        loads.last.$2.add('${s.reps}');
+      } else {
+        loads.add((loadText(s), ['${s.reps}']));
+      }
+    }
+    return [for (final (load, reps) in loads) reps.isEmpty ? load : '$load × ${reps.join(', ')}'];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final dateStr = '${date.day}/${date.month}/${date.year % 100}';
-    final setsStr = entry.sets
-        .map((s) => s.shortLabel)
-        .join(', ');
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        gradient: KShade.raised(KColor.card),
-        borderRadius: KRadius.sm,
-        border: Border.all(color: _hairline(), width: 1),
-      ),
-      child: Row(
-        children: [
-          Text(dateStr, style: _WsText.num.copyWith(fontSize: 13, color: KColor.textSecondary)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(setsStr, style: _WsText.num.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            '${entry.totalVolume.toStringAsFixed(0)} kg',
-            style: _WsText.num.copyWith(fontSize: 13, fontWeight: FontWeight.w500, color: KColor.textSecondary),
-          ),
-        ],
+    final quiet = KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary);
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 13),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 58),
+              child: Text(dayMonth(date), style: quiet),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 2,
+                children: [
+                  for (final t in _sets(entry))
+                    Text(t, style: KText.numSmall.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+            if (entry.totalVolume > 0) ...[
+              const SizedBox(width: 8),
+              Text(kgText(entry.totalVolume), style: quiet),
+            ],
+          ],
+        ),
       ),
     );
   }

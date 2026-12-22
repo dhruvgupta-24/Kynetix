@@ -15,7 +15,7 @@ enum PrType {
 
 extension PrTypeX on PrType {
   String get title => switch (this) {
-        PrType.e1rm => 'Estimated 1RM record',
+        PrType.e1rm => 'Estimated max record',
         PrType.heaviestAtReps => 'Heaviest for the reps',
         PrType.mostRepsAtWeight => 'Most reps at this weight',
       };
