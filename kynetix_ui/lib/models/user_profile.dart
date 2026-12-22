@@ -27,10 +27,10 @@ enum PortionAnchor {
         orElse: () => PortionAnchor.balanced,
       );
 
-  /// Human-readable label for Profile settings display.
+  /// The label in Settings, in the words onboarding asked with.
   String get displayLabel => switch (this) {
-    carbAnchored  => 'Carb-anchored (roti/rice first)',
-    curryAnchored => 'Curry-anchored (dal/sabzi first)',
+    carbAnchored  => 'Roti or rice first',
+    curryAnchored => 'Dal or curry first',
     balanced      => 'Balanced',
   };
 
