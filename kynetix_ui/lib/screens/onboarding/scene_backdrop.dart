@@ -5,7 +5,7 @@ import '../../config/app_theme.dart';
 // ─── Scene photos ─────────────────────────────────────────────────────────────
 // Graded 3:4 photos (Unsplash License, see assets/images/scenes/CREDITS.md).
 // Gym scenes for training moments, food scenes for eating moments. Only ever
-// used behind calm, low-density screens (sign-in, onboarding chapters).
+// used behind calm, low-density screens (the onboarding chapters).
 
 abstract final class KScene {
   static const rack = 'assets/images/scenes/rack.jpg';

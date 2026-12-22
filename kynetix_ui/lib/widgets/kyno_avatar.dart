@@ -41,8 +41,11 @@ enum KynoMood {
 ///   ambient motion is on, and only while Kyno is doing something (any mood
 ///   but idle) or drawn large (80 and up): idle breathing at chat size moves
 ///   a fraction of a pixel, so it isn't worth a repaint every frame;
-/// • blink   — every few seconds at random (and a glance now and then);
-/// • mood    — a 460 ms blend from the last pose to the new one.
+/// • blink   — every few seconds at random (and a glance now and then), and
+///   once as the mood changes, the way people blink when they look up;
+/// • mood    — a 460 ms blend from the last pose to the new one;
+/// • gaze    — [gaze] points the eyes at something on the screen, and they
+///   follow it as it moves.
 /// With reduced motion Kyno holds the mood's pose, still and readable.
 class KynoAvatar extends StatefulWidget {
   const KynoAvatar({
@@ -51,6 +54,7 @@ class KynoAvatar extends StatefulWidget {
     this.mood = KynoMood.idle,
     this.showBody = true,
     this.ambient = true,
+    this.gaze,
   });
 
   /// Height of the whole figure (head only when [showBody] is false).
@@ -61,6 +65,10 @@ class KynoAvatar extends StatefulWidget {
   /// Breathing, blinking and glancing. Off for small repeated faces (chat
   /// bylines), so a long chat never runs a ticker per message.
   final bool ambient;
+
+  /// Where Kyno is looking, when it is at something: -1 to 1 across (left to
+  /// right) and down (up to down). Null leaves the eyes to the mood.
+  final Offset? gaze;
 
   @override
   State<KynoAvatar> createState() => _KynoAvatarState();
@@ -74,8 +82,9 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
   late final AnimationController _blend =
       AnimationController(vsync: this, duration: KMotion.emphasized, value: 1);
 
-  late _Pose _from = _Pose.of(widget.mood);
+  late _Pose _from = _target();
   late _Pose _to = _from;
+  Curve _ease = KMotion.emphasizedCurve;
   Timer? _blinkTimer;
   Timer? _glanceTimer;
   double _glance = 0;
@@ -145,11 +154,20 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
     if (old.ambient != widget.ambient || old.mood != widget.mood || old.size != widget.size) {
       _syncAmbient();
     }
-    if (old.mood != widget.mood) {
+    final mood = old.mood != widget.mood;
+    if (mood || old.gaze != widget.gaze) {
       _from = _currentPose();
-      _to = _Pose.of(widget.mood);
-      if (widget.mood != KynoMood.idle) _glance = 0;
-      final d = KMotion.of(context, KMotion.emphasized);
+      _to = _target();
+      if (widget.mood != KynoMood.idle || widget.gaze != null) _glance = 0;
+      if (mood && _motion && !_blink.isAnimating) {
+        _blink.forward(from: 0).then((_) {
+          if (mounted) _blink.reverse();
+        });
+      }
+      // Following something is an answer to a finger, so the eyes move
+      // sooner than the body changes mood.
+      _ease = mood ? KMotion.emphasizedCurve : KMotion.easeOut;
+      final d = KMotion.of(context, mood ? KMotion.emphasized : KMotion.standard);
       if (d == Duration.zero) {
         _blend.value = 1;
       } else {
@@ -160,7 +178,13 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
     }
   }
 
-  _Pose _currentPose() => _Pose.lerp(_from, _to, KMotion.emphasizedCurve.transform(_blend.value));
+  _Pose _target() {
+    final pose = _Pose.of(widget.mood);
+    final gaze = widget.gaze;
+    return gaze == null ? pose : pose.lookingAt(gaze);
+  }
+
+  _Pose _currentPose() => _Pose.lerp(_from, _to, _ease.transform(_blend.value));
 
   @override
   void dispose() {
@@ -258,6 +282,20 @@ class _Pose {
         KynoMood.celebrate => const _Pose(happy: 1, armUp: 1, bounce: 1, tilt: 0.08),
         KynoMood.wave => const _Pose(happy: 0.7, armUp: 1, wave: 1, tilt: 0.05),
       };
+
+  /// The same pose with its eyes on [at], the head turned a touch that way.
+  _Pose lookingAt(Offset at) => _Pose(
+        eyeOpen: eyeOpen,
+        happy: happy,
+        lookX: at.dx.clamp(-1.0, 1.0),
+        lookY: at.dy.clamp(-1.0, 1.0),
+        tilt: tilt + at.dx.clamp(-1.0, 1.0) * 0.05,
+        brow: brow,
+        armUp: armUp,
+        lean: lean,
+        bounce: bounce,
+        wave: wave,
+      );
 
   static double _l(double a, double b, double t) => a + (b - a) * t;
 

@@ -3,16 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auth_service.dart';
+import '../services/consent_service.dart';
 import '../services/user_session_coordinator.dart';
 import '../services/dev_test_harness.dart';
 import '../ui/k_brand_intro.dart';
 import '../config/app_theme.dart';
 import '../ui/k_segmented.dart';
+import '../widgets/sign_in_film.dart';
 import 'app_shell.dart';
 import 'email_verify_screen.dart';
 import 'privacy_policy_screen.dart';
 import 'onboarding/password_toggle.dart';
-import 'onboarding/scene_backdrop.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -45,6 +46,30 @@ class _AuthScreenState extends State<AuthScreen> {
   final _passwordCtrl = TextEditingController();
   final _emailFocus = FocusNode();
   final _passwordFocus = FocusNode();
+
+  /// Someone has used Kynetix on this phone before, so "Welcome back" is
+  /// true. Until that is known, and on a new phone, the words stay neutral.
+  bool _returning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lookForEarlierAccount();
+  }
+
+  /// Agreeing to the privacy policy is the first thing a signed-in person
+  /// does, and that record stays on the phone after they sign out (deleting
+  /// the account removes it). Only its presence is read.
+  Future<void> _lookForEarlierAccount() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final mark = ConsentService.prefsKey('');
+      final known = prefs.getKeys().any((k) => k.startsWith(mark));
+      if (known && mounted) setState(() => _returning = true);
+    } catch (_) {
+      /* keep the neutral words */
+    }
+  }
 
   @override
   void dispose() {
@@ -186,8 +211,8 @@ class _AuthScreenState extends State<AuthScreen> {
                 bottom: MediaQuery.viewInsetsOf(context).bottom + KSpacing.xxl,
               ),
               child: SingleChildScrollView(
-                child: AnimatedSize(
-                  duration: KMotion.of(context, KMotion.standard),
+                child: KEaseSize(
+                  duration: KMotion.standard,
                   curve: KMotion.emphasizedCurve,
                   alignment: Alignment.topCenter,
                   child: AnimatedSwitcher(
@@ -341,12 +366,6 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Full-bleed scene: one photo for both modes, so flipping Sign in and
-    // Sign up changes the form, not the room. The form sits where the scrim
-    // has settled into the page background.
-    final size = MediaQuery.sizeOf(context);
-    final topInset = MediaQuery.paddingOf(context).top;
-    final heroH = (size.height * 0.5).clamp(300.0, 520.0);
     // One entrance on first mount, capped: only real sections take a step
     // (never the spacers), 45 ms apart, a 12 px rise over standard.
     var step = 0;
@@ -359,53 +378,84 @@ class _AuthScreenState extends State<AuthScreen> {
           curve: KMotion.easeOut,
           child: child,
         );
-    final sections = <Widget>[
-      reveal(_Hero(height: (heroH * 0.62).clamp(196.0, 320.0))),
-      const SizedBox(height: KSpacing.xl),
-      reveal(_Headline(isSignup: _isSignup)),
-      const SizedBox(height: KSpacing.xl),
-      // The form sits on the page itself (no glass card): the photo, the
-      // wordmark and the type do the work.
-      reveal(_buildForm(context)),
-      const SizedBox(height: KSpacing.xxl),
-      reveal(_buildAlternatives(context)),
-      reveal(_LegalLine(onOpenPolicy: _openPrivacyPolicy)),
-    ];
 
-    return KPage(
-      tone: KTone.neutral,
-      intensity: 0.35,
-      body: Stack(
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: heroH + topInset,
-            child: const KSceneBackdrop(
-              asset: KScene.lifter,
-              alignment: Alignment(0.3, -0.35),
-            ),
+    // The stage takes the height the form leaves it: whole on a normal phone,
+    // a little smaller above a three-button navigation bar, smallest on a
+    // short one, so the fields are in reach without scrolling past a poster.
+    // (viewPadding, unlike padding, stays put when the keyboard opens.)
+    final height = MediaQuery.sizeOf(context).height - MediaQuery.viewPaddingOf(context).vertical;
+    final room = ((height - 720) / 130).clamp(0.0, 1.0);
+    final compact = room < 0.5;
+
+    // Built here, not in the LayoutBuilder below: while the keyboard slides,
+    // only the page's height changes, and the same widgets are laid out again
+    // without being rebuilt.
+    final page = Column(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: compact ? KSpacing.sm : KSpacing.md),
+          child: reveal(const _Masthead()),
+        ),
+        reveal(_YieldsToKeyboard(
+          builder: (context, keyboardUp) => Padding(
+            padding: EdgeInsets.only(bottom: compact ? KSpacing.md : KSpacing.lg),
+            child: SignInFilm(paused: keyboardUp, room: room),
           ),
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: SingleChildScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(KSpacing.xl, KSpacing.lg, KSpacing.xl, KSpacing.xl),
+        )),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            reveal(_Headline(isSignup: _isSignup, returning: _returning)),
+            SizedBox(height: compact ? KSpacing.md : KSpacing.lg),
+            reveal(_buildForm(context)),
+            const SizedBox(height: KSpacing.lg),
+            reveal(_buildAlternatives(context)),
+            reveal(_LegalLine(onOpenPolicy: _openPrivacyPolicy)),
+            const SizedBox(height: KSpacing.xs),
+          ],
+        ),
+      ],
+    );
+    final devLogin = kDebugMode ? _buildDevLogin(context) : null;
+
+    return _KeyboardProbe(
+      child: KPage(
+        tone: KTone.neutral,
+        intensity: 0.35,
+        body: SafeArea(
+          // The page scrolls under the navigation bar and ends above it.
+          bottom: false,
+          child: LayoutBuilder(
+            builder: (context, view) => SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.fromLTRB(KSpacing.xl, 0, KSpacing.xl, MediaQuery.paddingOf(context).bottom),
+              child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: AutofillGroup(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: sections,
+                      children: [
+                        // The whole page fits a normal phone, legal line
+                        // included; a taller one shares its spare height out
+                        // above and below the stage.
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: view.maxHeight - MediaQuery.paddingOf(context).bottom,
+                          ),
+                          child: page,
+                        ),
+                        ?devLogin,
+                      ],
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -429,10 +479,10 @@ class _AuthScreenState extends State<AuthScreen> {
         // Error / info message
         _InlineNotice(message: _errorMessage, isInfo: _noticeIsInfo),
 
-        // Email and password; the forgot-password link swaps for space on
-        // sign-up, so the height eases rather than jumps.
-        AnimatedSize(
-          duration: KMotion.of(context, KMotion.standard),
+        // Email and password. The height only changes at large text, where
+        // the longer sign-up hint can wrap; then it eases rather than jumps.
+        KEaseSize(
+          duration: KMotion.standard,
           curve: KMotion.emphasizedCurve,
           alignment: Alignment.topCenter,
           child: Column(
@@ -490,7 +540,9 @@ class _AuthScreenState extends State<AuthScreen> {
           ),
         )
       else
-        const SizedBox(height: KSpacing.xl),
+        // As tall as the forgot-password link, so switching between the two
+        // moves nothing, least of all the switch under the finger.
+        const SizedBox(height: 48),
       KButton(
         label: _isSignup ? 'Create account' : 'Sign in',
         width: double.infinity,
@@ -524,42 +576,43 @@ class _AuthScreenState extends State<AuthScreen> {
           onTap: _isLoading ? null : _handleGoogleSignIn,
           loading: _googleLoading,
         ),
-        const SizedBox(height: KSpacing.lg),
-        if (kDebugMode) ...[
-          Center(
-            child: TextButton.icon(
-              key: const ValueKey('dev_quick_login_button'),
-              onPressed: () async {
-                const devId = 'dev_tester_pixel7';
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setString('dev_auto_login_user_id', devId);
-                await UserSessionCoordinator.instance.initializeForUser(devId);
-                await DevTestHarness.seedDevTesterData(devId);
-                if (context.mounted) {
-                  Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AppShell()),
-                  );
-                }
-              },
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                foregroundColor: KColor.textMuted,
-                shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
-              ),
-              icon: Icon(Icons.developer_mode, color: KColor.textMuted, size: 18),
-              label: Text(
-                'Dev login (test workout)',
-                style: KText.caption.copyWith(
-                  color: KColor.textMuted,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ],
       ],
+    );
+  }
+
+  /// Debug builds only, below everything a real user sees.
+  Widget _buildDevLogin(BuildContext context) {
+    return Center(
+      child: TextButton.icon(
+        key: const ValueKey('dev_quick_login_button'),
+        onPressed: () async {
+          const devId = 'dev_tester_pixel7';
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('dev_auto_login_user_id', devId);
+          await UserSessionCoordinator.instance.initializeForUser(devId);
+          await DevTestHarness.seedDevTesterData(devId);
+          if (context.mounted) {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(builder: (_) => const AppShell()),
+            );
+          }
+        },
+        style: TextButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          foregroundColor: KColor.textMuted,
+          shape: const RoundedRectangleBorder(borderRadius: KRadius.pill),
+        ),
+        icon: Icon(Icons.developer_mode, color: KColor.textMuted, size: 18),
+        label: Text(
+          'Dev login (test workout)',
+          style: KText.caption.copyWith(
+            color: KColor.textMuted,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -590,224 +643,86 @@ InputDecoration _fieldDecoration({required String hint, IconData? icon}) {
   );
 }
 
-// ─── Kinetic orbit (brand moment) ─────────────────────────────────────────────
-// Three thin orbits, one per world (fuel, protein, train), each carrying a
-// short comet arc around the Kynetix mark. Moment: ambient brand presence.
-// Trigger: screen mounted. Loop: 24 s, runs only while
-// `KMotion.ambientAllowed` (never under reduced motion or in tests), and stops
-// when the widget leaves the tree. Off: the comets rest at a fixed, composed
-// position, so the end state is identical with motion disabled.
-// Public so the auth gate's loader can share the same mark.
+// ─── Keyboard ─────────────────────────────────────────────────────────────────
+// The keyboard's height, read above the Scaffold (which hides it from its
+// body) and handed only to the piece that moves with it: the form is not
+// rebuilt while the keyboard slides.
 
-class KineticOrbit extends StatefulWidget {
-  const KineticOrbit({super.key, this.size = 220, this.showMark = true, this.markSize = 52});
-
-  final double size;
-  final bool showMark;
-  final double markSize;
+class _KeyboardProbe extends StatelessWidget {
+  const _KeyboardProbe({required this.child});
+  final Widget child;
 
   @override
-  State<KineticOrbit> createState() => _KineticOrbitState();
+  Widget build(BuildContext context) =>
+      _KeyboardHeight(height: MediaQuery.viewInsetsOf(context).bottom, child: child);
 }
 
-class _KineticOrbitState extends State<KineticOrbit> with SingleTickerProviderStateMixin {
-  /// Resting phase: a composed spread of the three comets.
-  static const _rest = 0.14;
+class _KeyboardHeight extends InheritedWidget {
+  const _KeyboardHeight({required this.height, required super.child});
+  final double height;
 
-  late final AnimationController _spin = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 24),
-    value: _rest,
-  );
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_KeyboardHeight>()?.height ?? 0;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final allowed = KMotion.ambientAllowed(context);
-    if (allowed && !_spin.isAnimating) {
-      _spin.repeat();
-    } else if (!allowed && _spin.isAnimating) {
-      _spin.stop();
-      _spin.value = _rest;
-    }
-  }
+  bool updateShouldNotify(_KeyboardHeight old) => old.height != height;
+}
 
-  @override
-  void dispose() {
-    _spin.dispose();
-    super.dispose();
-  }
+/// Gives its room to the keyboard. As the keyboard rises the child folds away
+/// and fades, tied to the keyboard's own movement rather than a second
+/// animation, so the form rides up in one piece and the fields and button are
+/// all in view above the keys.
+class _YieldsToKeyboard extends StatelessWidget {
+  const _YieldsToKeyboard({required this.builder});
+  final Widget Function(BuildContext context, bool keyboardUp) builder;
+
+  /// Keyboards are taller than this, so the child is gone before one is up.
+  static const _gone = 220.0;
 
   @override
   Widget build(BuildContext context) {
-    final dark = KColor.isDark;
-    final scene = _OrbitScene(
-      track: KColor.fg.withValues(alpha: dark ? 0.09 : 0.11),
-      // One accent comet; the other two are ink and set-back ink.
-      colors: [KColor.ember, KColor.ink, KColor.fat],
-      cometAlpha: dark ? 1.0 : 0.9,
-    );
-    final s = widget.size;
-    final m = widget.markSize;
-    return ExcludeSemantics(
-      child: SizedBox.square(
-        dimension: s,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: RepaintBoundary(
-                child: CustomPaint(painter: _OrbitPainter(scene: scene, phase: _spin)),
-              ),
-            ),
-            if (widget.showMark)
-              DecoratedBox(
-                // On Carbon the dark mark gets a hairline so it doesn't sink
-                // into the black; Paper gets the soft card shadow instead.
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(m * 0.28),
-                  border: dark ? Border.all(color: KColor.fg.withValues(alpha: 0.14)) : null,
-                  boxShadow: KShadow.card,
-                ),
-                // The app icon: the Shear K on graphite.
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(m * 0.28),
-                  child: ColoredBox(
-                    color: kBrandGraphite,
-                    child: SizedBox.square(
-                      dimension: m,
-                      child: Center(
-                        child: KShearWordmark(fontSize: m * 0.62, ink: kBrandBone, ember: kBrandEmber, kOnly: true),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+    final keyboard = _KeyboardHeight.of(context);
+    final left = (1 - keyboard / _gone).clamp(0.0, 1.0);
+    return ClipRect(
+      clipper: const _FoldClip(),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: left,
+        child: Opacity(
+          // Gone from sight a little before it is gone from the layout.
+          opacity: ((left - 0.35) / 0.65).clamp(0.0, 1.0),
+          child: builder(context, keyboard > 0),
         ),
       ),
     );
   }
 }
 
-/// Immutable inputs for one paint of the orbit (resolved from the palette in
-/// `build`, so a theme flip repaints with the new values).
-class _OrbitScene {
-  const _OrbitScene({required this.track, required this.colors, required this.cometAlpha});
-  final Color track;
-  final List<Color> colors;
-  final double cometAlpha;
+/// Clips top and bottom only: the picture may run off the screen's side.
+class _FoldClip extends CustomClipper<Rect> {
+  const _FoldClip();
 
   @override
-  bool operator ==(Object other) =>
-      other is _OrbitScene &&
-      other.track == track &&
-      other.cometAlpha == cometAlpha &&
-      other.colors.length == colors.length &&
-      List.generate(colors.length, (i) => other.colors[i] == colors[i]).every((e) => e);
+  Rect getClip(Size size) => Rect.fromLTRB(-200, 0, size.width + 200, size.height);
 
   @override
-  int get hashCode => Object.hash(track, cometAlpha, Object.hashAll(colors));
+  bool shouldReclip(_FoldClip old) => false;
 }
 
-class _OrbitPainter extends CustomPainter {
-  _OrbitPainter({required this.scene, required this.phase}) : super(repaint: phase);
+// ─── Masthead ─────────────────────────────────────────────────────────────────
 
-  final _OrbitScene scene;
-  final Animation<double> phase;
-
-  // Radii as a fraction of the half-size, turns per loop (integers keep the
-  // loop seamless), start angle and comet length (radians).
-  static const _radii = [0.52, 0.74, 0.96];
-  static const _turns = [2, -1, 1];
-  static const _start = [0.4, 2.6, 4.4];
-  static const _sweep = [1.5, 1.2, 1.0];
-  static const _segments = 18;
-  static const _tau = 6.283185307179586;
-
-  final Paint _track = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = 1;
-  final Paint _arc = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeCap = StrokeCap.round
-    ..strokeWidth = 2.2;
-  final Paint _dot = Paint()..style = PaintingStyle.fill;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    final half = size.shortestSide / 2 - 4;
-    final t = phase.value;
-    _track.color = scene.track;
-    for (var i = 0; i < _radii.length; i++) {
-      final r = half * _radii[i];
-      canvas.drawCircle(c, r, _track);
-
-      final color = scene.colors[i % scene.colors.length];
-      final head = _start[i] + t * _tau * _turns[i];
-      final sweep = _sweep[i];
-      final dir = _turns[i] >= 0 ? 1.0 : -1.0;
-      final rect = Rect.fromCircle(center: c, radius: r);
-      // Comet: the tail fades out behind the head.
-      final seg = sweep / _segments;
-      for (var k = 0; k < _segments; k++) {
-        final f = (k + 1) / _segments; // 0 (tail) → 1 (head)
-        _arc.color = color.withValues(alpha: scene.cometAlpha * f * f);
-        final from = head - dir * sweep + dir * seg * k;
-        canvas.drawArc(rect, from, dir * seg, false, _arc);
-      }
-      _dot.color = color.withValues(alpha: scene.cometAlpha);
-      canvas.drawCircle(c + Offset.fromDirection(head, r), 3.2, _dot);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _OrbitPainter old) => old.scene != scene || old.phase != phase;
-}
-
-// ─── Hero ─────────────────────────────────────────────────────────────────────
-// The signature moment: the scene photo under its scrim and a heavy, tightly
-// tracked Geist wordmark set where the scrim has settled, so it reads in both
-// themes. The tagline sits on a short ink rule, like a masthead line.
-
-class _Hero extends StatelessWidget {
-  const _Hero({required this.height});
-  final double height;
+/// The Shear wordmark, small: the film below is the picture.
+class _Masthead extends StatelessWidget {
+  const _Masthead();
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: height,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Align(
-            alignment: AlignmentDirectional.bottomStart,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  label: 'Kynetix',
-                  // The Shear wordmark, where the launch intro leaves it.
-                  child: const KShearWordmark(fontSize: 54),
-                ),
-                const SizedBox(height: KSpacing.md),
-                Text(
-                  'Real food. Real lifts.',
-                  style: KText.bodyMedium.copyWith(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.1,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Semantics(
+        header: true,
+        label: 'Kynetix',
+        child: const KShearWordmark(fontSize: 30),
       ),
     );
   }
@@ -816,15 +731,19 @@ class _Hero extends StatelessWidget {
 // ─── Headline ─────────────────────────────────────────────────────────────────
 
 class _Headline extends StatelessWidget {
-  const _Headline({required this.isSignup});
+  const _Headline({required this.isSignup, required this.returning});
   final bool isSignup;
+
+  /// Someone has signed in on this phone before.
+  final bool returning;
 
   @override
   Widget build(BuildContext context) {
-    final title = isSignup ? 'Make it official.' : 'Welcome back.';
-    final body = isSignup
-        ? 'Log roti, dal and paneer the way you actually eat them. Track your sets. Get targets that fit your week.'
-        : 'Your meals, targets and lifts are right where you left them.';
+    final (title, body) = switch ((isSignup, returning)) {
+      (true, _) => ('Make it official.', 'Targets that fit how you eat and train.'),
+      (false, true) => ('Welcome back.', 'Everything is right where you left it.'),
+      (false, false) => ('Real food. Real lifts.', 'Say what you ate. Log what you lifted.'),
+    };
     return AnimatedSwitcher(
       duration: KMotion.of(context, KMotion.standard),
       switchInCurve: KMotion.decelerate,
@@ -834,15 +753,15 @@ class _Headline extends StatelessWidget {
         children: [...previous, ?current],
       ),
       child: Column(
-        key: ValueKey(isSignup),
+        key: ValueKey(title),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
             header: true,
             child: Text(title, style: KText.h1.copyWith(fontSize: 26, height: 1.1)),
           ),
-          const SizedBox(height: KSpacing.sm),
-          Text(body, style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15, height: 1.5)),
+          const SizedBox(height: KSpacing.xs),
+          Text(body, style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15, height: 1.45)),
         ],
       ),
     );
@@ -906,8 +825,8 @@ class _InlineNotice extends StatelessWidget {
     final msg = message;
     final color = isInfo ? KColor.green : KColor.danger;
     final dark = KColor.isDark;
-    return AnimatedSize(
-      duration: KMotion.of(context, KMotion.standard),
+    return KEaseSize(
+      duration: KMotion.standard,
       curve: KMotion.emphasizedCurve,
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(

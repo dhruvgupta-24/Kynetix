@@ -2,13 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show RenderEditable, ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../config/app_theme.dart';
-import '../ui/k_brand_intro.dart' show KShearWordmark;
 import '../ui/k_toast.dart';
 import '../services/ai_coach_service.dart';
 import '../services/chatgpt_link_service.dart';
@@ -24,11 +23,13 @@ import '../services/profile_service.dart';
 import '../services/user_session_coordinator.dart';
 import '../services/workout_service.dart';
 import '../widgets/kyno_avatar.dart';
+import '../widgets/kyno_insight_copy.dart';
 import '../widgets/kyno_notes_sheet.dart';
 import '../services/kyno_notes_service.dart';
 import '../services/kyno_report_service.dart';
 import '../widgets/kyno_presence.dart';
 import '../widgets/k_typing_dots.dart';
+import '../widgets/settling_text.dart';
 import 'app_shell.dart';
 import 'add_meal_screen.dart';
 import 'day_detail_screen.dart';
@@ -65,13 +66,18 @@ class _ChatMessage {
 // • Kyno tail       — typing dots then the live streaming bubble share ONE
 //   entrance; token updates only rebuild the markdown, never the entrance.
 //   When the stream commits, the final message is pre-marked as entered.
+// • Kyno speaking   — new words come up to full ink as they arrive
+//   (SettlingText), and Kyno's face talks with its eyes on the words.
+// • Kyno listening  — with the composer focused, Kyno leans in and its eyes
+//   follow the cursor as you type.
 // • Thinking        — the tail's typing dots and one truthful line, nothing
 //   else (no face change, no header line, no antenna pulse).
 // • Plan status     — "Using ChatGPT plan" chip, or a calm fallback notice,
 //   swapped above the composer with AnimatedSwitcher + AnimatedSize.
 // • Send            — the 0.96 press and one KHaptics.commit() on a real send.
-// • Empty state     — one orchestrated stagger (orb, title, chips); the first
-//   message cross-fades it into the thread.
+// • Empty state     — one orchestrated stagger; Kyno stands on the page and
+//   waves. The first message cross-fades it into the thread, and Kyno takes
+//   its place in the header.
 // • Reading         — scrolled up while a reply arrives: the thread holds
 //   still and "Jump to latest" appears above the composer. A finished
 //   reply's food card and options row reveal once; the scroll to it eases.
@@ -126,11 +132,13 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   final _imagePicker   = ImagePicker();
   final _inputFocusNode = FocusNode();
 
-  // Composer focus and "has a draft" drive only the composer border and
-  // Kyno's listening face, so they rebuild just those, not the screen.
+  // Composer focus drives only the composer border and Kyno's listening face,
+  // so it rebuilds just those, not the screen. [_cursorX] is where the cursor
+  // stands across the screen, for Kyno's eyes.
   final ValueNotifier<bool> _composerFocused = ValueNotifier<bool>(false);
-  final ValueNotifier<bool> _hasDraft = ValueNotifier<bool>(false);
-  late final Listenable _moodInputs = Listenable.merge([_composerFocused, _hasDraft]);
+  final ValueNotifier<double?> _cursorX = ValueNotifier<double?>(null);
+  late final Listenable _moodInputs = Listenable.merge([_composerFocused, _cursorX]);
+  final _composerKey = GlobalKey();
 
   /// "Jump to latest": content arrived while the reader was scrolled up.
   final ValueNotifier<bool> _showJump = ValueNotifier<bool>(false);
@@ -191,8 +199,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     _planNotice = AiCoachService.instance.planFallbackReason.value;
     AiCoachService.instance.planFallbackReason.addListener(_onPlanReason);
     _loadPlanStatus();
-    _inputFocusNode.addListener(() => _composerFocused.value = _inputFocusNode.hasFocus);
-    _controller.addListener(_onTyping);
+    _inputFocusNode.addListener(_onComposerFocus);
+    _controller.addListener(_watchCursor);
     AppShell.tabReselected.addListener(_onTabReselected);
     PersistenceService.dayLogNotifier.addListener(_invalidateBrief);
     _greetTimer = Timer(const Duration(milliseconds: 1600), () {
@@ -200,7 +208,60 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     });
   }
 
-  void _onTyping() => _hasDraft.value = _controller.text.trim().isNotEmpty;
+  void _onComposerFocus() {
+    final focused = _inputFocusNode.hasFocus;
+    // On the tab, tapping the box is an answer to the wave: Kyno listens.
+    // (The day screen opens focused, so there the wave plays out first.)
+    if (focused && widget.embedded) _greeting = false;
+    _composerFocused.value = focused;
+    _watchCursor();
+  }
+
+  /// Finds the cursor after this frame's layout, at most once a frame.
+  bool _cursorQueued = false;
+  void _watchCursor() {
+    if (_cursorQueued) return;
+    _cursorQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cursorQueued = false;
+      if (mounted) _cursorX.value = _inputFocusNode.hasFocus ? _findCursor() : null;
+    });
+  }
+
+  double? _findCursor() {
+    RenderEditable? field;
+    void visit(RenderObject o) {
+      if (field != null) return;
+      if (o is RenderEditable) {
+        field = o;
+      } else {
+        o.visitChildren(visit);
+      }
+    }
+
+    _composerKey.currentContext?.findRenderObject()?.visitChildren(visit);
+    final f = field;
+    if (f == null || !f.attached || !f.hasSize) return null;
+    final at = _controller.selection.isValid ? _controller.selection.extentOffset : _controller.text.length;
+    return f.localToGlobal(f.getLocalRectForCaret(TextPosition(offset: at)).center).dx;
+  }
+
+  /// Kyno's face, wherever it is drawn: [x] is its centre across the screen.
+  /// It looks down at the cursor while you type, and at its own words while
+  /// it answers.
+  Widget _kyno(double size, {required double Function(double width) x}) => ListenableBuilder(
+        listenable: _moodInputs,
+        builder: (context, _) {
+          final width = MediaQuery.sizeOf(context).width;
+          final cursor = _cursorX.value;
+          final gaze = _isStreaming
+              ? const Offset(0.35, 0.7)
+              : cursor == null || _mood != KynoMood.listening
+                  ? null
+                  : Offset(((cursor - x(width)) / (width * 0.55)).clamp(-1.0, 1.0), 0.9);
+          return KynoAvatar(size: size, mood: _mood, gaze: gaze);
+        },
+      );
 
   void _invalidateBrief() {
     if (!mounted) return;
@@ -240,9 +301,9 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   // signal: the face and the header line stay as they were.
   KynoMood get _mood {
     if (_isStreaming) return KynoMood.talking;
-    if (_composerFocused.value && _hasDraft.value) return KynoMood.listening;
     // Hello is a short wave; celebrate is kept for records.
-    if (_greeting && _messages.isEmpty) return KynoMood.wave;
+    if (_greeting && _messages.isEmpty && _controller.text.isEmpty) return KynoMood.wave;
+    if (_composerFocused.value) return KynoMood.listening;
     return KynoMood.idle;
   }
 
@@ -316,7 +377,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     _inputFocusNode.dispose();
     _streamingTextNotifier.dispose();
     _composerFocused.dispose();
-    _hasDraft.dispose();
+    _cursorX.dispose();
     _showJump.dispose();
     super.dispose();
   }
@@ -755,7 +816,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     final empty = _messages.isEmpty && !_isStreaming;
     final body = Column(
       children: [
-        if (widget.embedded) _buildTabHeader(),
+        if (widget.embedded) _buildTabHeader(empty),
         Expanded(
           child: Stack(
             children: [
@@ -797,7 +858,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     return KPage(
       tone: KTone.kyno,
       resizeToAvoidBottomInset: true,
-      appBar: _buildAppBar(),
+      appBar: _buildAppBar(empty),
       body: body,
     );
   }
@@ -805,7 +866,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   String get _status {
     if (_isStreaming) return 'Answering…';
     if (!_isToday) return 'Looking at ${_prettyDate(_dateKey)}';
-    return 'Your coach for food, training and recovery';
+    // Shorter beside Kyno's face and "New chat", so it stays on one line.
+    return _messages.isEmpty ? 'Your coach for food, training and recovery' : 'Food, training and recovery';
   }
 
   static String _prettyDate(String key) {
@@ -815,16 +877,22 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     return '${d.day} ${months[d.month - 1]}';
   }
 
-  Widget _buildTabHeader() {
+  Widget _buildTabHeader(bool empty) {
+    // One Kyno on the screen at a time: on a blank chat it stands on the
+    // page, and it takes this place once there is a conversation.
     return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.sm, KSpacing.sm, KSpacing.xs),
       child: Row(
         children: [
-          ListenableBuilder(
-            listenable: _moodInputs,
-            builder: (context, _) => KynoAvatar(size: 46, mood: _mood),
+          KEaseSize(
+            alignment: AlignmentDirectional.centerStart,
+            child: empty
+                ? const SizedBox(width: KSpacing.xs, height: 46)
+                : Padding(
+                    padding: const EdgeInsets.only(right: KSpacing.md),
+                    child: KReveal(rise: 6, child: _kyno(46, x: (_) => 38)),
+                  ),
           ),
-          const SizedBox(width: KSpacing.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -919,7 +987,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     );
   }
 
-  AppBar _buildAppBar() {
+  AppBar _buildAppBar(bool empty) {
     return AppBar(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
@@ -933,11 +1001,11 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       ),
       title: Row(
         children: [
-          ListenableBuilder(
-            listenable: _moodInputs,
-            builder: (context, _) => KynoAvatar(size: 38, mood: _mood),
-          ),
-          const SizedBox(width: KSpacing.md),
+          // The page below has Kyno on it until the first message.
+          if (!empty) ...[
+            _kyno(38, x: (_) => 74),
+            const SizedBox(width: KSpacing.md),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -998,28 +1066,68 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     final insights = _isToday
         ? KynoCoachingInsightService.instance.getActiveInsights()
         : const <KynoCoachingInsight>[];
-    // A blank chat carries the mark: a big, faint sheared K behind the
-    // greeting. It goes the moment the first message lands.
-    return Stack(
+    return _emptyList(i, brief, first, hello, insights);
+  }
+
+  /// Kyno beside its greeting, standing on whatever comes next. The two share
+  /// a row, so at any text size the words wrap beside it, never behind it.
+  Widget _greetingStage(Widget Function(Widget child, {double rise}) reveal, String greeting) {
+    final hello = reveal(
+      Semantics(
+        header: true,
+        child: Text(greeting, style: KText.display.copyWith(fontSize: 32, height: 1.08)),
+      ),
+    );
+    final intro = reveal(
+      Text(
+        _isToday
+            ? "I've read your last two weeks: meals, lifts, steps and weight. Ask me anything, "
+                "or start with one of these."
+            : 'Ask about what you ate on ${_prettyDate(_dateKey)}.',
+        style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15, height: 1.5),
+      ),
+    );
+    final kyno = reveal(
+      // Its feet sit just behind the card's top edge.
+      Transform.translate(
+        offset: const Offset(0, 5),
+        child: _kyno(_stageKyno, x: (width) => width - KSpacing.p - _stageKyno / 2),
+      ),
+    );
+    // Large text needs the full width for the paragraph, so only the
+    // greeting shares Kyno's row.
+    final large = MediaQuery.textScalerOf(context).scale(16) > 16 * 1.2;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Positioned(
-          top: -KSpacing.md,
-          right: KSpacing.sm,
-          child: IgnorePointer(
-            child: ExcludeSemantics(
-              child: KShearWordmark(
-                fontSize: 170,
-                kOnly: true,
-                ink: KColor.textPrimary.withValues(alpha: KColor.isDark ? 0.06 : 0.07),
-                ember: KColor.ember.withValues(alpha: 0.3),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.only(bottom: large ? KSpacing.xs : KSpacing.xl),
+                child: large
+                    ? hello
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [hello, const SizedBox(height: KSpacing.sm), intro],
+                      ),
               ),
             ),
-          ),
+            const SizedBox(width: KSpacing.sm),
+            kyno,
+          ],
         ),
-        _emptyList(i, brief, first, hello, insights),
+        if (large) ...[
+          const SizedBox(height: KSpacing.md),
+          intro,
+          const SizedBox(height: KSpacing.xl),
+        ],
       ],
     );
   }
+
+  static const _stageKyno = 112.0;
 
   Widget _emptyList(int i, KynoBrief? brief, String? first, String hello, List<KynoCoachingInsight> insights) {
     // One entrance, capped: steps 45 ms apart, no more than five, each a
@@ -1038,33 +1146,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       controller: _emptyScrollCtrl,
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, KSpacing.xxl),
       children: [
-        if (!widget.embedded) ...[
-          reveal(Center(child: KynoAvatar(size: 104, mood: _mood))),
-          const SizedBox(height: KSpacing.lg),
-        ],
-        reveal(
-          Semantics(
-            header: true,
-            child: Text(
-              first == null ? '$hello.' : '$hello, $first.',
-              style: KText.display.copyWith(fontSize: 32, height: 1.08),
-            ),
-          ),
-        ),
-        const SizedBox(height: KSpacing.sm),
-        reveal(
-          Text(
-            _isToday
-                ? "I've read your last two weeks: meals, lifts, steps and weight. Ask me anything, "
-                    "or start with one of these."
-                : 'Ask about what you ate on ${_prettyDate(_dateKey)}.',
-            style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15, height: 1.5),
-          ),
-        ),
-        if (brief != null) ...[
-          const SizedBox(height: KSpacing.xl),
-          reveal(_TodayBand(brief: brief)),
-        ],
+        _greetingStage(reveal, first == null ? '$hello.' : '$hello, $first.'),
+        if (brief != null) reveal(_TodayBand(brief: brief)),
         if (_isToday) ...[
           const SizedBox(height: KSpacing.lg),
           reveal(_buildFocusModes()),
@@ -1360,6 +1443,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxHeight: 120),
                       child: TextField(
+                        key: _composerKey,
                         controller: _controller,
                         focusNode: _inputFocusNode,
                         enabled: !disabled,
@@ -2344,7 +2428,7 @@ class _StreamingMarkdownState extends State<_StreamingMarkdown> {
         ],
         if (tail.trim().isNotEmpty) ...[
           if (_done.isNotEmpty) SizedBox(height: gap),
-          _MarkdownText(tail),
+          SettlingText(key: const ValueKey('tail'), child: _MarkdownText(tail)),
         ],
       ],
     );
@@ -2661,7 +2745,7 @@ class _CheckInCard extends StatelessWidget {
                 Text(insight.title, style: KText.h3.copyWith(fontSize: 17, height: 1.25)),
                 const SizedBox(height: 6),
                 Text(
-                  insight.evidence,
+                  plainInsightEvidence(title: insight.title, evidence: insight.evidence),
                   style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 14, height: 1.5),
                 ),
                 const SizedBox(height: KSpacing.sm),
