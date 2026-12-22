@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import '../models/workout_split.dart';
+import '../services/kyno_coach_planner.dart';
 import '../services/kyno_progression_engine.dart';
 import 'exercise_media_widget.dart';
 
-/// Single bounded Kyno Stage (~195px slot).
+/// Single bounded Kyno Stage (~208px slot).
 ///
 /// Houses the GymVisual demonstration GIF and the precomputed
 /// Kyno Progression Recommendation in the exact same slot.
@@ -14,6 +15,9 @@ import 'exercise_media_widget.dart';
 class KynoStageSlot extends StatefulWidget {
   final Exercise exercise;
   final KynoProgressionAdvice? advice;
+
+  /// Working sets logged so far: the plan's sets tick off as they are done.
+  final int doneSets;
   final double height;
   final VoidCallback? onDemoTapped;
   final ExerciseDemoPlaybackController? playbackController;
@@ -22,7 +26,8 @@ class KynoStageSlot extends StatefulWidget {
     super.key,
     required this.exercise,
     this.advice,
-    this.height = 195.0,
+    this.doneSets = 0,
+    this.height = 208.0,
     this.onDemoTapped,
     this.playbackController,
   });
@@ -230,11 +235,12 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
     final target = advice.todayTarget.startsWith("Today's target:")
         ? advice.todayTarget
         : "Today's target: ${advice.todayTarget}";
+    final sets = advice.plan?.sets ?? const <PlannedSet>[];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Eyebrow: Kyno mark + "Progression recommendation" + Demo replay.
+        // Eyebrow: Kyno mark + "Kyno's plan for today" + Demo replay.
         // At least 48dp, taller when large text wraps the label.
         ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
@@ -247,7 +253,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
-                  'Progression recommendation',
+                  "Kyno's plan for today",
                   style: KText.caption.copyWith(
                     color: isDeloadOrSafety
                         ? actionColor
@@ -267,7 +273,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
           ),
         ),
 
-        // Action, style, target and summary: the only part that may scroll.
+        // What to do, why, and the sets: the only part that may scroll.
         Expanded(
           child: Padding(
             padding: const EdgeInsets.only(right: 10),
@@ -282,7 +288,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        _sentenceCase(advice.action),
+                        sets.isEmpty ? _sentenceCase(advice.action) : advice.plan!.headline,
                         style: KText.h2.copyWith(
                           color: actionColor,
                           fontSize: 18,
@@ -292,7 +298,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                         ),
                       ),
                       // The method, as a quiet label rather than a pill.
-                      Text(
+                      if (sets.isEmpty) Text(
                         _sentenceCase(advice.styleLabel),
                         style: KText.caption.copyWith(
                           color: KColor.textMuted,
@@ -303,8 +309,10 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(target, style: KText.numSmall.copyWith(fontSize: 13)),
-                  const SizedBox(height: 4),
+                  if (sets.isEmpty) ...[
+                    Text(target, style: KText.numSmall.copyWith(fontSize: 13)),
+                    const SizedBox(height: 4),
+                  ],
                   // Kyno suggests; the user decides what to lift.
                   Text(
                     advice.summary,
@@ -315,9 +323,12 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                       height: 1.35,
                     ),
                   ),
-                  // The first piece of evidence, in full (it used to be
-                  // squeezed into the footer at 10 px with an ellipsis).
-                  if (advice.evidence.isNotEmpty) ...[
+                  if (sets.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _PlanSets(sets: sets, done: widget.doneSets),
+                  ]
+                  // Without sets to show, the first piece of evidence, in full.
+                  else if (advice.evidence.isNotEmpty) ...[
                     const SizedBox(height: 4),
                     Text(
                       advice.evidence.first,
@@ -363,7 +374,7 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
                 Flexible(
                   flex: 4,
                   child: Text(
-                    '1RM ${amount(advice.spark1RmTrend.last)} kg',
+                    'Est. max ${amount(advice.spark1RmTrend.last)} kg',
                     textAlign: TextAlign.end,
                     style: KText.numSmall.copyWith(
                       color: KColor.textSecondary,
@@ -481,6 +492,59 @@ class _KynoStageSlotState extends State<KynoStageSlot> {
       ],
     );
   }
+}
+
+// ─── The plan's sets ──────────────────────────────────────────────────────────
+// "20 × 10" three times over: done ones ticked, the next one inked.
+
+class _PlanSets extends StatelessWidget {
+  const _PlanSets({required this.sets, required this.done});
+  final List<PlannedSet> sets;
+  final int done;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (var i = 0; i < sets.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Semantics(
+                label: 'Set ${i + 1}: ${sets[i].label.replaceAll('×', 'for')} reps'
+                    '${i < done ? ', done' : i == done ? ', next' : ''}',
+                excludeSemantics: true,
+                child: AnimatedContainer(
+                  duration: KMotion.of(context, KMotion.standard),
+                  curve: KMotion.easeOut,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: i == done ? KColor.ink : KColor.ink.withValues(alpha: 0),
+                    borderRadius: KRadius.pill,
+                    border: Border.all(color: i == done ? KColor.ink : KColor.fg.withValues(alpha: 0.16)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (i < done) ...[
+                        Icon(Icons.check_rounded, size: 14, color: KColor.textMuted),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        sets[i].label,
+                        style: KText.numSmall.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: i == done ? KColor.onInk : (i < done ? KColor.textMuted : KColor.textPrimary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
 }
 
 // ─── Kyno glyph ───────────────────────────────────────────────────────────────

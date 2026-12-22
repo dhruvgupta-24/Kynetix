@@ -3410,8 +3410,11 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
               hintText: 'Energy, niggles, rest, anything worth remembering',
               hintStyle: _WsText.bodySmall.copyWith(color: KColor.textMuted),
               border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              filled: false,
               isDense: true,
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsets.symmetric(vertical: 4),
             ),
           ),
         ],
@@ -3789,12 +3792,14 @@ class _ExerciseWorkoutPageState extends State<_ExerciseWorkoutPage> {
         KynoStageSlot(
           exercise: widget.exercise,
           advice: _progressionAdvice,
+          doneSets: widget.sets.where((s) => s.setType == SetType.normal).length,
         ),
-        if (_progressionAdvice.plan case final plan? when plan.sets.isNotEmpty) ...[
+        // The stage holds the plan; this card is only for what else there is
+        // to say about the lift.
+        if (_progressionAdvice.plan case final plan? when plan.sets.isNotEmpty && _CoachNotesCard.has(plan)) ...[
           const SizedBox(height: 12),
-          _CoachPlanCard(
+          _CoachNotesCard(
             plan: plan,
-            doneSets: widget.sets.where((s) => s.setType == SetType.normal).length,
             onSwap: plan.swap == null || widget.onSwapSuggested == null
                 ? null
                 : () {
@@ -7030,18 +7035,18 @@ class _LeaderPainter extends CustomPainter {
   bool shouldRepaint(_LeaderPainter old) => old.color != color;
 }
 
-// ─── Kyno's plan card ─────────────────────────────────────────────────────────
-// Today's sets in the person's own loading pattern (done ones ticked, the next
-// one marked), a swap when the lift has stalled, and how the last session
-// went: when it fell short, the likely causes from food, sleep and spacing,
-// each with what to change.
+// ─── What else Kyno has to say ────────────────────────────────────────────────
+// Beside the plan on the stage: the usual drop set, a swap when the lift has
+// stalled, and how the last session went; when it fell short, the likely
+// causes from food, sleep and spacing, each with what to change.
 
-class _CoachPlanCard extends StatelessWidget {
-  const _CoachPlanCard({required this.plan, required this.doneSets, this.onSwap});
+class _CoachNotesCard extends StatelessWidget {
+  const _CoachNotesCard({required this.plan, this.onSwap});
 
   final CoachPlan plan;
-  final int doneSets;
   final VoidCallback? onSwap;
+
+  static bool has(CoachPlan p) => p.dropSetFinisher || p.swap != null || p.verdictLine.isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
@@ -7049,6 +7054,49 @@ class _CoachPlanCard extends StatelessWidget {
     final label = KText.caption.copyWith(color: KColor.textSecondary, fontSize: 12, fontWeight: FontWeight.w600);
     final body = KText.caption.copyWith(color: KColor.textSecondary, fontSize: 12.5, height: 1.4);
     final below = plan.verdict == SessionVerdict.belowPar;
+
+    final sections = <List<Widget>>[
+      if (plan.verdictLine.isNotEmpty)
+        [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                below ? Icons.trending_down_rounded : Icons.trending_up_rounded,
+                size: 16,
+                color: below ? KColor.danger : KColor.textSecondary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(plan.verdictLine, style: body.copyWith(color: KColor.textPrimary))),
+            ],
+          ),
+          if (below)
+            for (final c in plan.causes)
+              Padding(
+                padding: const EdgeInsets.only(left: 24, top: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(c.finding, style: body.copyWith(color: KColor.textPrimary, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(c.fix, style: body),
+                  ],
+                ),
+              ),
+        ],
+      if (plan.dropSetFinisher)
+        [Text('Then your usual drop: take off 20 to 25% and go to a clean failure.', style: body)],
+      if (plan.swap case final swap?)
+        [
+          Text('Stalled: try a swap', style: label),
+          const SizedBox(height: 4),
+          Text('${swap.name}. ${swap.reason}', style: body),
+          if (onSwap != null) ...[
+            const SizedBox(height: 8),
+            _CoachPillButton(label: 'Swap for today', semantic: 'Swap to ${swap.name} for today', onTap: onSwap!),
+          ],
+        ],
+    ];
 
     return Container(
       width: double.infinity,
@@ -7061,111 +7109,15 @@ class _CoachPlanCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const KynoMark(size: 16),
-              const SizedBox(width: 8),
-              Expanded(child: Text("Kyno's plan for today", style: label)),
-              Text(plan.pattern.label, style: KText.caption.copyWith(color: KColor.textMuted, fontSize: 11.5)),
+          for (final (i, section) in sections.indexed) ...[
+            if (i > 0) ...[
+              const SizedBox(height: 12),
+              Divider(height: 1, color: hair),
+              const SizedBox(height: 12),
             ],
-          ),
-          const SizedBox(height: 10),
-          Text(plan.headline, style: KText.h3.copyWith(fontSize: 16)),
-          const SizedBox(height: 8),
-          for (var i = 0; i < plan.sets.length; i++)
-            _PlanSetRow(index: i, set: plan.sets[i], done: i < doneSets, next: i == doneSets),
-          if (plan.dropSetFinisher) ...[
-            const SizedBox(height: 4),
-            Text('Then your usual drop: take off 20 to 25% and go to a clean failure.', style: body),
-          ],
-          // The stage card above already says why; this card is the sets.
-          if (plan.swap case final swap?) ...[
-            const SizedBox(height: 12),
-            Divider(height: 1, color: hair),
-            const SizedBox(height: 12),
-            Text('Stalled: try a swap', style: label),
-            const SizedBox(height: 4),
-            Text('${swap.name}. ${swap.reason}', style: body),
-            if (onSwap != null) ...[
-              const SizedBox(height: 8),
-              _CoachPillButton(label: 'Swap for today', semantic: 'Swap to ${swap.name} for today', onTap: onSwap!),
-            ],
-          ],
-          if (plan.verdictLine.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Divider(height: 1, color: hair),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  below ? Icons.trending_down_rounded : Icons.trending_up_rounded,
-                  size: 16,
-                  color: below ? KColor.danger : KColor.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: Text(plan.verdictLine, style: body.copyWith(color: KColor.textPrimary))),
-              ],
-            ),
-            if (below)
-              for (final c in plan.causes) ...[
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.only(left: 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(c.finding, style: body.copyWith(color: KColor.textPrimary, fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 2),
-                      Text(c.fix, style: body),
-                    ],
-                  ),
-                ),
-              ],
+            ...section,
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _PlanSetRow extends StatelessWidget {
-  const _PlanSetRow({required this.index, required this.set, required this.done, required this.next});
-  final int index;
-  final PlannedSet set;
-  final bool done;
-  final bool next;
-
-  @override
-  Widget build(BuildContext context) {
-    final num = KText.numSmall.copyWith(
-      fontSize: 14,
-      fontWeight: next ? FontWeight.w700 : FontWeight.w500,
-      color: done ? KColor.textMuted : KColor.textPrimary,
-      decoration: done ? TextDecoration.lineThrough : null,
-    );
-    return Semantics(
-      label: 'Set ${index + 1}: ${set.label.replaceAll('×', 'for')} reps${done ? ', done' : next ? ', next' : ''}',
-      excludeSemantics: true,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 22,
-              child: done
-                  ? Icon(Icons.check_rounded, size: 15, color: KColor.textMuted)
-                  : next
-                      ? Icon(Icons.chevron_right_rounded, size: 18, color: KColor.textPrimary)
-                      : const SizedBox.shrink(),
-            ),
-            SizedBox(
-              width: 56,
-              child: Text('Set ${index + 1}', style: KText.caption.copyWith(color: KColor.textMuted, fontSize: 12)),
-            ),
-            Text(set.label, style: num),
-          ],
-        ),
       ),
     );
   }

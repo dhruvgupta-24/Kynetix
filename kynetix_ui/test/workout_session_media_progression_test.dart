@@ -146,12 +146,12 @@ void main() {
         expect(find.byKey(const ValueKey('demo_view')), findsNothing);
 
         debugPrint('[MEDIA_TEST] recommendation rendered');
-        expect(find.text('Progression recommendation'), findsOneWidget);
+        expect(find.text("Kyno's plan for today"), findsOneWidget);
         expect(find.text('+2.5 kg next session'), findsOneWidget);
         expect(find.text('Double progression'), findsOneWidget);
         expect(find.textContaining('Today\'s target: 82.5 kg × 8 reps'), findsOneWidget);
         expect(find.textContaining('Solid ceiling hit'), findsOneWidget);
-        expect(find.text('1RM 102.5 kg'), findsOneWidget);
+        expect(find.text('Est. max 102.5 kg'), findsOneWidget);
         expect(find.text('Demo'), findsOneWidget);
 
         debugPrint('[MEDIA_TEST] test cleanup started');
@@ -254,7 +254,7 @@ void main() {
         await tester.pump();
 
         // Collapsed back to compact card view
-        expect(find.text('Progression recommendation'), findsOneWidget);
+        expect(find.text("Kyno's plan for today"), findsOneWidget);
         expect(find.text('Why?'), findsOneWidget);
 
         debugPrint('[MEDIA_TEST] test cleanup started');
