@@ -777,29 +777,33 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
 
   void _prevMonth() {
     if (!_calendarExpanded) return _stepWeek(-1);
-    _calendarPageController.previousPage(
-      duration: KMotion.of(context, KMotion.standard),
-      curve: KMotion.emphasizedCurve,
-    );
+    _turnPage(_calendarPageController, -1);
   }
 
   void _nextMonth() {
     if (!_calendarExpanded) return _stepWeek(1);
-    _calendarPageController.nextPage(
-      duration: KMotion.of(context, KMotion.standard),
-      curve: KMotion.emphasizedCurve,
-    );
+    _turnPage(_calendarPageController, 1);
   }
 
   /// Arrow taps on the collapsed strip slide the week pager, and its
   /// onPageChanged does the rest, so arrows and swipes behave the same.
   void _stepWeek(int dir) {
     if (!_weekPageController.hasClients) return _shiftWeek(dir * 7);
+    _turnPage(_weekPageController, dir);
+  }
+
+  /// One page back or forward. With animations off KMotion.of gives zero,
+  /// and Flutter's page animation can't take zero (a release build throws
+  /// LateInitializationError from inside it), so that case jumps.
+  void _turnPage(PageController controller, int dir) {
+    if (!controller.hasClients) return;
     final d = KMotion.of(context, KMotion.standard);
-    if (dir < 0) {
-      _weekPageController.previousPage(duration: d, curve: KMotion.emphasizedCurve);
+    if (d == Duration.zero) {
+      controller.jumpToPage((controller.page ?? controller.initialPage).round() + dir);
+    } else if (dir < 0) {
+      controller.previousPage(duration: d, curve: KMotion.emphasizedCurve);
     } else {
-      _weekPageController.nextPage(duration: d, curve: KMotion.emphasizedCurve);
+      controller.nextPage(duration: d, curve: KMotion.emphasizedCurve);
     }
   }
 

@@ -44,6 +44,44 @@ void main() {
     await _unmount(tester);
   });
 
+  // Play's test devices (and anyone with animations off) get a zero
+  // duration from KMotion.of. Flutter's page animation cannot take zero: a
+  // release build threw LateInitializationError ('_controller') from inside
+  // DrivenScrollActivity on the week arrows (client errors on 1.0.0 to 1.2.0).
+  testWidgets('the week and month arrows work with animations off', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
+      ),
+      home: const DashboardScreen(),
+    ));
+    await tester.pump(const Duration(seconds: 2));
+    final now = DateTime.now();
+    final lastWeek = now.subtract(const Duration(days: 7));
+
+    await tester.tap(find.bySemanticsLabel('Previous week'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('${lastWeek.day}'), findsWidgets);
+
+    await tester.tap(find.bySemanticsLabel('Next week'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.bySemanticsLabel('Expand calendar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Previous month'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.bySemanticsLabel('Next month'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+    await _unmount(tester);
+  });
+
   testWidgets('expanding the calendar keeps the picked week where the strip was', (tester) async {
     final semantics = tester.ensureSemantics();
     await tester.pumpWidget(const MaterialApp(home: DashboardScreen()));
