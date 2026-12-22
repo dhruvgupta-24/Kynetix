@@ -17,6 +17,11 @@ read, never printed.
   python tool/play/publish.py --rollout-to 1.0 --track production
       Moves a staged production rollout to a new percentage (1.0 = everyone).
 
+  python tool/play/publish.py --screenshots docs/store --video URL
+      Replaces the store listing's phone screenshots with the numbered PNGs in
+      the folder (01-*.png, 02-*.png, ...) and sets the promo video. Combine
+      with --upload to send the listing and the release for review together.
+
 Every change is shown first and needs a typed "yes" (or --yes).
 Nothing is committed unless you confirm; a cancelled run deletes its edit.
 """
@@ -61,6 +66,37 @@ def show_tracks(edits, edit_id):
             print('  ' + describe(r))
 
 
+def show_listing(edits, edit_id):
+    for li in edits.listings().list(packageName=PACKAGE, editId=edit_id).execute().get('listings', []):
+        lang = li['language']
+        shots = edits.images().list(packageName=PACKAGE, editId=edit_id, language=lang,
+                                    imageType='phoneScreenshots').execute().get('images', [])
+        print(f"\nListing {lang}: {li.get('title', '')}")
+        print(f"  video: {li.get('video') or '(none)'}")
+        print(f"  phone screenshots: {len(shots)}")
+
+
+def listing_changes(edits, edit_id, args):
+    """Stages screenshot and video changes in the edit; returns lines for the summary."""
+    lines = []
+    if args.screenshots:
+        folder = args.screenshots
+        shots = sorted(f for f in os.listdir(folder) if f.lower().endswith('.png') and f[:2].isdigit())
+        if not 2 <= len(shots) <= 8:
+            sys.exit(f'Play takes 2 to 8 phone screenshots; {folder} has {len(shots)} numbered PNGs')
+        edits.images().deleteall(packageName=PACKAGE, editId=edit_id, language=LANG,
+                                 imageType='phoneScreenshots').execute()
+        for f in shots:
+            print(f'Uploading screenshot {f} ...')
+            edits.images().upload(packageName=PACKAGE, editId=edit_id, language=LANG, imageType='phoneScreenshots',
+                                  media_body=MediaFileUpload(os.path.join(folder, f), mimetype='image/png')).execute()
+        lines.append(f'Phone screenshots ({LANG}): replace all with {len(shots)}: ' + ', '.join(shots))
+    if args.video:
+        edits.listings().patch(packageName=PACKAGE, editId=edit_id, language=LANG, body={'video': args.video}).execute()
+        lines.append(f'Promo video ({LANG}): {args.video}')
+    return lines
+
+
 def confirm(args, lines):
     print('\nAbout to change Google Play:')
     for line in lines:
@@ -84,6 +120,8 @@ def main():
     p.add_argument('--rollout', type=float, help='staged rollout fraction, production only (0 < x < 1)')
     p.add_argument('--promote', nargs=2, metavar=('FROM', 'TO'))
     p.add_argument('--rollout-to', type=float, help='set a production rollout fraction (1.0 = everyone)')
+    p.add_argument('--screenshots', metavar='DIR', help='replace phone screenshots with the numbered PNGs in DIR')
+    p.add_argument('--video', metavar='URL', help='set the store listing promo video (YouTube URL)')
     p.add_argument('--yes', action='store_true', help='skip the confirmation prompt')
     args = p.parse_args()
 
@@ -94,9 +132,13 @@ def main():
     edit_id = edits.insert(packageName=PACKAGE, body={}).execute()['id']
     committed = False
     try:
-        if args.check or not (args.upload or args.promote or args.rollout_to is not None):
+        if args.check or not (args.upload or args.promote or args.rollout_to is not None
+                              or args.screenshots or args.video):
             show_tracks(edits, edit_id)
+            show_listing(edits, edit_id)
             return
+
+        lines = []
 
         if args.upload:
             if not os.path.exists(args.upload):
@@ -113,7 +155,7 @@ def main():
             }
             if args.rollout:
                 release.update(status='inProgress', userFraction=args.rollout)
-            lines = [f"Release version code {code} as \"{release['name']}\" on {TRACK_NAMES.get(args.track, args.track)}",
+            lines += [f"Release version code {code} as \"{release['name']}\" on {TRACK_NAMES.get(args.track, args.track)}",
                      f"Status: {release['status']}" + (f" at {round(args.rollout * 100)}%" if args.rollout else ''),
                      f"Notes ({LANG}): {args.notes or '(none)'}"]
             edits.tracks().update(packageName=PACKAGE, editId=edit_id, track=args.track,
@@ -129,13 +171,13 @@ def main():
             release['status'] = 'completed'
             if args.rollout:
                 release.update(status='inProgress', userFraction=args.rollout)
-            lines = [f"Promote {describe(newest)}",
+            lines += [f"Promote {describe(newest)}",
                      f"from {TRACK_NAMES.get(src, src)} to {TRACK_NAMES.get(dst, dst)}",
                      f"Status: {release['status']}" + (f" at {round(args.rollout * 100)}%" if args.rollout else '')]
             edits.tracks().update(packageName=PACKAGE, editId=edit_id, track=dst,
                                   body={'track': dst, 'releases': [release]}).execute()
 
-        else:  # --rollout-to
+        elif args.rollout_to is not None:
             frac = args.rollout_to
             if not 0 < frac <= 1:
                 sys.exit('--rollout-to must be between 0 and 1')
@@ -149,9 +191,11 @@ def main():
                 r['status'] = 'completed'
             else:
                 r.update(status='inProgress', userFraction=frac)
-            lines = [f"Set {describe(live[0])} on {args.track} to {round(frac * 100)}%"]
+            lines += [f"Set {describe(live[0])} on {args.track} to {round(frac * 100)}%"]
             edits.tracks().update(packageName=PACKAGE, editId=edit_id, track=args.track,
                                   body={'track': args.track, 'releases': [r]}).execute()
+
+        lines += listing_changes(edits, edit_id, args)
 
         if not confirm(args, lines):
             print('Cancelled. Nothing changed on Google Play.')
