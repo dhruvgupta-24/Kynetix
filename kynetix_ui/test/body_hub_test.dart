@@ -172,7 +172,8 @@ void main() {
     await tester.tap(find.text('See every muscle'));
     await tester.pumpAndSettle();
     expect(find.text('Lats'), findsOneWidget);
-    expect(find.text('3 h ago', skipOffstage: false), findsWidgets);
+    // "3 h ago", or "yesterday" when midnight falls in between.
+    expect(find.text(agoText(DateTime.now().subtract(const Duration(hours: 3))), skipOffstage: false), findsWidgets);
     await tester.ensureVisible(find.text('This week'));
     await tester.tap(find.text('This week'));
     await tester.pumpAndSettle();

@@ -16,6 +16,8 @@ import 'package:kynetix/services/barcode_label_reader.dart';
 import 'package:kynetix/services/barcode_user_products.dart';
 import 'package:kynetix/widgets/barcode_product_sheet.dart';
 
+import 'support/open_numbers.dart';
+
 /// The product sheet logs exactly the chosen amount into the chosen day and
 /// section, and the not-found fallback saves a product the next scan recalls.
 const parleDoc = <String, dynamic>{
@@ -245,6 +247,7 @@ void main() {
       // The editor, pre-filled with the real amount and the label figures.
       expect(find.text('Add to Lunch'), findsOneWidget);
       expect(find.text('40 g Parle-G Biscuit'), findsWidgets);
+      await openNumbers(tester);
       expect(find.widgetWithText(TextField, '179'), findsWidgets);
       expect(logFor(date).entriesFor(MealSection.lunch), isEmpty,
           reason: 'nothing is logged before the editor saves');
