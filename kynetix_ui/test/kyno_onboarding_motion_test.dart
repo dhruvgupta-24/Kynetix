@@ -198,7 +198,8 @@ void main() {
       workoutDaysMax: 5,
       goal: kMaintenance,
     );
-    tester.view.physicalSize = const Size(1080, 4000);
+    // Tall: the tiles sit below the badge shelf and the consistency grid.
+    tester.view.physicalSize = const Size(1080, 7200);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
 

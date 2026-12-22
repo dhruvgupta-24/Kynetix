@@ -38,7 +38,6 @@ Widget _app(Widget child, {double scale = 1.0}) => MaterialApp(
 Widget _card(List<WeeklyChallenge> challenges) => _app(ThisWeekCard(
       momentum: NutritionMomentum(streak: _streak, challenges: challenges),
       nextBadge: null,
-      onOpenBadges: () {},
     ));
 
 Finder _ringScales() => find.descendant(of: find.byType(AnimatedSwitcher), matching: find.byType(ScaleTransition));

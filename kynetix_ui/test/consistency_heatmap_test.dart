@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kynetix/models/day_log.dart';
 import 'package:kynetix/models/day_status.dart';
+import 'package:kynetix/models/nutrition_result.dart';
+import 'package:kynetix/services/mock_estimation_service.dart' show NutrientRange;
+import 'package:kynetix/widgets/analytics_charts.dart' show dayDate;
 import 'package:kynetix/widgets/consistency_heatmap.dart';
 
 void main() {
@@ -62,19 +66,116 @@ void main() {
   });
 
   group('ConsistencyHeatmap', () {
-    testWidgets('fills in once with a short stagger and exposes a summary', (tester) async {
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: Padding(padding: EdgeInsets.all(16), child: ConsistencyHeatmap(avgTarget: 2000))),
-      ));
+    Widget app(double target, {bool reduced = false, double above = 0}) => MaterialApp(
+          builder: (context, child) =>
+              MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: reduced), child: child!),
+          home: Scaffold(
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [SizedBox(height: above), ConsistencyHeatmap(avgTarget: target), const SizedBox(height: 900)],
+            ),
+          ),
+        );
+
+    setUp(() {
+      dayLogStore.clear();
+      final now = DateTime.now();
+      for (var i = 1; i < 6; i++) {
+        final d = DateTime(now.year, now.month, now.day - i, 13);
+        dayLogStore[dateKey(d)] = DayLog()..add(MealSection.lunch, _meal(d, i == 1 ? 2140 : 900, 118));
+      }
+    });
+    tearDown(dayLogStore.clear);
+
+    testWidgets('the wave waits until the grid is on screen, plays once, and exposes a summary', (tester) async {
+      await tester.pumpWidget(app(2000, above: 900));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.hasRunningAnimations, isFalse, reason: 'still below the fold');
+
+      await tester.drag(find.byType(ListView), const Offset(0, -900));
+      await tester.pump();
       expect(tester.hasRunningAnimations, isTrue);
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp('^Consistency, 5 days logged in the last 16 weeks, 5 day streak')), findsOneWidget);
+      expect(find.text('5 days in a row'), findsOneWidget);
+
+      // Nothing ticks while idle, and it does not play again.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(app(2100));
+      await tester.pump();
       expect(tester.hasRunningAnimations, isFalse);
-      expect(find.bySemanticsLabel(RegExp('^Consistency, .*logged in the last 16 weeks')), findsOneWidget);
-      // Nothing ticks while idle.
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(body: Padding(padding: EdgeInsets.all(16), child: ConsistencyHeatmap(avgTarget: 2100))),
-      ));
-      expect(tester.hasRunningAnimations, isFalse);
+    });
+
+    testWidgets('a tap reads a day out, sliding reads the next, and Open leads into it', (tester) async {
+      await tester.pumpWidget(app(2000, reduced: true));
+      await tester.pumpAndSettle();
+      final now = DateTime.now();
+      final yesterday = DateTime(now.year, now.month, now.day - 1);
+      final painter = tester
+          .widgetList<CustomPaint>(find.descendant(of: find.byType(ConsistencyHeatmap), matching: find.byType(CustomPaint)))
+          .map((c) => c.painter)
+          .whereType<ConsistencyPainter>()
+          .single;
+      final grid = find.descendant(
+        of: find.byType(ConsistencyHeatmap),
+        matching: find.byWidgetPredicate((w) => w is CustomPaint && w.painter is ConsistencyPainter),
+      );
+      Offset at(DateTime day) {
+        final i = DateTime.utc(day.year, day.month, day.day)
+            .difference(DateTime.utc(painter.scene.start.year, painter.scene.start.month, painter.scene.start.day))
+            .inDays;
+        return tester.getTopLeft(grid) + painter.geometry.rectFor(i ~/ 7, i % 7).center;
+      }
+
+      await tester.tapAt(at(yesterday));
+      await tester.pumpAndSettle();
+      expect(find.text(dayDate(yesterday)), findsOneWidget);
+      expect(find.text('2,140 kcal, 118 g protein. Target met'), findsOneWidget);
+      expect(find.bySemanticsLabel('Open ${dayDate(yesterday)}'), findsOneWidget);
+
+      // Slide a week back: a day with nothing in it.
+      final weekBack = DateTime(yesterday.year, yesterday.month, yesterday.day - 7);
+      final g = await tester.startGesture(at(yesterday));
+      await g.moveTo(at(yesterday) + Offset(-painter.geometry.pitch * 0.6, 0));
+      await g.moveTo(at(weekBack));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(find.text(dayDate(weekBack)), findsOneWidget);
+      expect(find.text('Nothing logged'), findsNWidgets(2), reason: 'the reading, and the key under the grid');
+    });
+
+    testWidgets('screen readers step through the days', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(app(2000, reduced: true));
+      await tester.pumpAndSettle();
+      final now = DateTime.now();
+      final grid = find.semantics.byLabel(RegExp('^Consistency,'));
+      tester.semantics.decrease(grid);
+      await tester.pumpAndSettle();
+      tester.semantics.decrease(grid);
+      await tester.pumpAndSettle();
+      final yesterday = DateTime(now.year, now.month, now.day - 1);
+      expect(grid.evaluate().single.value, startsWith('${dayDate(yesterday)}, 2,140 kcal'));
+      semantics.dispose();
     });
   });
 }
+
+MealEntry _meal(DateTime at, double kcal, double protein) => MealEntry(
+      rawInput: 'dal roti',
+      finalSavedInput: 'dal roti',
+      section: MealSection.lunch,
+      addedAt: at,
+      dayOfWeek: at.weekday,
+      parsedFoods: const ['dal roti'],
+      result: NutritionResult(
+        canonicalMeal: 'dal roti',
+        items: const [],
+        calories: NutrientRange(min: kcal, max: kcal),
+        protein: NutrientRange(min: protein, max: protein),
+        confidence: 0.9,
+        warnings: const [],
+        source: 'test',
+        createdAt: at,
+      ),
+    );
