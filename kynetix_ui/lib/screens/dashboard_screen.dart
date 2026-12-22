@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'dart:async' show Timer;
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'app_shell.dart';
 import '../ui/k_meal_mark.dart';
 import '../config/app_theme.dart';
@@ -18,6 +19,10 @@ import '../services/nutrition_target_engine.dart';
 import '../services/persistence_service.dart';
 import '../widgets/body_log_widgets.dart';
 import '../widgets/fasting_card.dart';
+import '../widgets/fast_dial.dart';
+import '../widgets/log_meal_tiles.dart';
+import '../widgets/muscle_body_map.dart' show MuscleThumb;
+import '../widgets/muscle_regions.dart';
 import '../services/fasting_service.dart';
 import '../widgets/nutrients_summary_card.dart';
 import '../services/body_metrics_service.dart';
@@ -1024,29 +1029,13 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      KOptionRow(
-                        icon: KIcons.camera,
-                        title: 'Snap a meal',
-                        subtitle: 'Point at your plate. Kyno names each food and sizes it.',
-                        onTap: () => go(_snapMeal),
-                      ),
-                      const KHairline(indent: 40),
-                      KOptionRow(
-                        icon: KIcons.kyno,
-                        leading: const KynoMark(size: 24, outlined: true),
-                        title: 'Describe it',
-                        subtitle: 'Type it like you\'d say it. Kyno does the maths.',
-                        onTap: () => go(_describeMeal),
-                      ),
-                      const KHairline(indent: 40),
-                      KOptionRow(
-                        icon: KIcons.scan,
-                        title: 'Scan a barcode',
-                        subtitle: 'Packaged food. Logs the exact pack, like 40 g.',
-                        onTap: () => go(_scanBarcode),
+                      LogMealTiles(
+                        onSnap: () => go(_snapMeal),
+                        onDescribe: () => go(_describeMeal),
+                        onScan: () => go(_scanBarcode),
                       ),
                       if (yesterday.isNotEmpty) ...[
-                        const KHairline(indent: 40),
+                        const SizedBox(height: KSpacing.sm),
                         KOptionRow(
                           icon: Icons.replay_rounded,
                           title: 'Repeat yesterday',
@@ -1647,35 +1636,30 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   Widget _buildBento() {
     final weights = _allWeights;
     final wc = weights.isNotEmpty ? _weightContext : null;
-    final tiles = <Widget>[
-      _trainingTile(),
-      const _FastingTile(),
-      _stepsTile(),
-      _weightTile(wc),
-    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var r = 0; r < tiles.length; r += 2) ...[
-            if (r > 0) const SizedBox(height: KSpacing.md),
-            // Both tiles in a row share the taller one's height, without an
-            // intrinsic pass over the tiles.
-            KEqualHeightRow(
-              gap: KSpacing.md,
-              minHeight: _BentoTile.minHeight,
-              children: [tiles[r], tiles[r + 1]],
-            ),
-          ],
-          if (weights.length >= 2) ...[
-            const SizedBox(height: KSpacing.md),
+          _trainingTile(),
+          const SizedBox(height: KSpacing.md),
+          // Both tiles share the taller one's height, without an intrinsic
+          // pass over them.
+          KEqualHeightRow(
+            gap: KSpacing.md,
+            minHeight: _BentoTile.minHeight,
+            children: [const _FastingTile(), _stepsTile()],
+          ),
+          const SizedBox(height: KSpacing.md),
+          // Two weigh-ins draw a trend, which says all the tile did and more.
+          if (weights.length >= 2)
             _WeightTrendCard(
               key: const ValueKey('weight-trend'),
               healthReadings: _weightHistory ?? const [],
               onLogWeight: _logWeight,
-            ),
-          ],
+            )
+          else
+            _weightTile(wc),
         ],
       ),
     );
@@ -1686,6 +1670,14 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     final isToday = dateKey(_selectedDate) == dateKey(DateTime.now());
     final plan = ws.planFor(_selectedDate);
     final done = ws.sessionsForDate(_selectedDate);
+    // The places it works, as small bodies: one per distinct picture.
+    final works = <MuscleTarget, String>{};
+    for (final group in done.isNotEmpty
+        ? [for (final e in done.first.entries) if (!e.isEmpty) e.exercise.muscleGroup]
+        : [for (final x in plan.splitDay?.exercises ?? const []) x.muscleGroup]) {
+      final target = muscleTargetFor(group);
+      if (target != null) works.putIfAbsent(target, () => group);
+    }
     String label;
     String value;
     String? sub;
@@ -1694,7 +1686,10 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     if (done.isNotEmpty) {
       label = isToday ? 'Trained today' : 'Trained';
       value = done.first.splitDayName;
-      sub = 'Done';
+      sub = [
+        plural(done.first.totalSets, 'set'),
+        if (done.first.totalVolume > 0) kgText(done.first.totalVolume),
+      ].join(', ');
       check = true;
     } else if (!isToday) {
       label = 'Training';
@@ -1727,6 +1722,12 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       sub: sub,
       check: check,
       onTap: onTap,
+      side: works.isEmpty
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [for (final m in works.values.take(3)) MuscleThumb(m, height: 88)],
+            ),
     );
   }
 
@@ -3417,8 +3418,19 @@ class _WeightTrendCard extends StatefulWidget {
   State<_WeightTrendCard> createState() => _WeightTrendCardState();
 }
 
-class _WeightTrendCardState extends State<_WeightTrendCard> {
+class _WeightTrendCardState extends State<_WeightTrendCard> with SingleTickerProviderStateMixin {
   int _days = 30;
+
+  /// Draws the line on, once per range, when the card is reached.
+  late final AnimationController _reveal = AnimationController(vsync: this, duration: KMotion.slow);
+
+  void _draw() {
+    if (KMotion.reduced(context)) {
+      _reveal.value = 1;
+    } else {
+      _reveal.forward(from: 0);
+    }
+  }
 
   /// The weigh-in being inspected (tap or drag on the chart), or null. A
   /// notifier: scrubbing repaints the chart and rewrites the headline, and
@@ -3445,6 +3457,7 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
   @override
   void dispose() {
     _selected.dispose();
+    _reveal.dispose();
     super.dispose();
   }
 
@@ -3459,7 +3472,7 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
     var best = 0;
     var bestDist = double.infinity;
     for (var i = 0; i < pts.length; i++) {
-      final x = (pts[i].day.millisecondsSinceEpoch - t0) / span * width;
+      final x = (pts[i].day.millisecondsSinceEpoch - t0) / span * (width - _WeightLinePainter.gutter);
       final d = (x - dx).abs();
       if (d < bestDist) {
         bestDist = d;
@@ -3473,6 +3486,7 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
   void _setRange(int days) {
     if (days == _days) return;
     setState(() => _days = days);
+    _draw();
   }
 
   @override
@@ -3481,7 +3495,9 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
     final pts = trend.points;
     final hasLine = pts.length >= 2;
     final muted = KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary);
-    return KCard(
+    return _DrawWhenSeen(
+      onSeen: _draw,
+      child: KCard(
       padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.md, KSpacing.lg, KSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3520,6 +3536,7 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -3594,6 +3611,9 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
                     painter: _WeightLinePainter(
                       points: pts,
                       selected: _selected,
+                      reveal: _reveal,
+                      surface: KColor.card,
+                      scale: KText.caption.copyWith(fontSize: 11, color: KColor.textMuted, fontFeatures: const [FontFeature.tabularFigures()]),
                       line: KColor.textPrimary,
                       dot: KColor.textMuted,
                       grid: KColor.divider,
@@ -3626,7 +3646,11 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
               ),
             ),
             const SizedBox(width: KSpacing.sm),
-            Text(_day(pts.last.day), style: axis),
+            // Under the line's end, clear of the scale's gutter.
+            Padding(
+              padding: const EdgeInsets.only(right: _WeightLinePainter.gutter - 12),
+              child: Text(_day(pts.last.day), style: axis),
+            ),
           ],
         ),
       ],
@@ -3662,6 +3686,33 @@ class _WeightTrendCardState extends State<_WeightTrendCard> {
       ],
     );
   }
+}
+
+/// Calls [onSeen] once, when [child] scrolls into view on a showing page.
+class _DrawWhenSeen extends StatefulWidget {
+  const _DrawWhenSeen({required this.onSeen, required this.child});
+  final VoidCallback onSeen;
+  final Widget child;
+
+  @override
+  State<_DrawWhenSeen> createState() => _DrawWhenSeenState();
+}
+
+class _DrawWhenSeenState extends State<_DrawWhenSeen> {
+  bool _told = false;
+
+  @override
+  Widget build(BuildContext context) => KWhenSeen(
+        builder: (context, seen) {
+          if (seen && !_told) {
+            _told = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) widget.onSeen();
+            });
+          }
+          return widget.child;
+        },
+      );
 }
 
 /// The weight card's range switch, for widget tests.
@@ -3711,15 +3762,28 @@ class _WeightLinePainter extends CustomPainter {
   _WeightLinePainter({
     required this.points,
     required this.selected,
+    required this.reveal,
+    required this.surface,
+    required this.scale,
     required this.line,
     required this.dot,
     required this.grid,
     required this.accent,
     required this.labelFill,
     required this.labelInk,
-  }) : super(repaint: selected);
+  }) : super(repaint: Listenable.merge([selected, reveal]));
+
+  /// Kept clear on the right for the scale's numbers.
+  static const gutter = 38.0;
 
   final List<WeightPoint> points;
+
+  /// How much of the line is drawn, 0 to 1.
+  final Animation<double> reveal;
+  final Color surface;
+
+  /// The scale numbers' style.
+  final TextStyle scale;
 
   /// Repaints on its own when the selection moves, without a rebuild.
   final ValueListenable<int?> selected;
@@ -3756,13 +3820,14 @@ class _WeightLinePainter extends CustomPainter {
   Size? _laidOut;
   late double _lo, _hi, _t0, _span;
   late List<Offset> _scale;
-  late Offset _last;
+  late ui.PathMetric _metric;
   late Path _path;
+  late Path _wash;
   TextPainter? _label;
   String? _labelText;
 
   Offset _at(Size size, DateTime d, double kg) => Offset(
-        (d.millisecondsSinceEpoch - _t0) / _span * size.width,
+        (d.millisecondsSinceEpoch - _t0) / _span * (size.width - gutter),
         _padTop + (1 - (kg - _lo) / (_hi - _lo)) * (size.height - _padTop - _padBottom),
       );
 
@@ -3785,25 +3850,37 @@ class _WeightLinePainter extends CustomPainter {
     _t0 = points.first.day.millisecondsSinceEpoch.toDouble();
     _span = math.max(1.0, points.last.day.millisecondsSinceEpoch - _t0);
     _scale = [for (final p in points) _at(size, p.day, p.scaleKg)];
-    _path = Path();
-    for (var i = 0; i < points.length; i++) {
-      final o = _at(size, points[i].day, points[i].trendKg);
-      if (i == 0) {
-        _path.moveTo(o.dx, o.dy);
-      } else {
-        _path.lineTo(o.dx, o.dy);
-      }
-    }
-    _last = _at(size, points.last.day, points.last.trendKg);
+    final line = [for (final p in points) _at(size, p.day, p.trendKg)];
+    _path = kSmoothPath(line);
+    _metric = _path.computeMetrics().first;
+    _wash = Path.from(_path)
+      ..lineTo(line.last.dx, size.height - _padBottom)
+      ..lineTo(line.first.dx, size.height - _padBottom)
+      ..close();
+    _washPaint.shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [this.line.withValues(alpha: 0.13), this.line.withValues(alpha: 0)],
+    ).createShader(Rect.fromLTRB(0, _padTop, size.width, size.height));
   }
+
+  final Paint _washPaint = Paint();
 
   @override
   void paint(Canvas canvas, Size size) {
     _layout(size);
+    // Three hairlines, each ending in its weight.
     for (var i = 0; i < 3; i++) {
       final y = _padTop + i * (size.height - _padTop - _padBottom) / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), _gridPaint);
+      canvas.drawLine(Offset(0, y), Offset(size.width - gutter + 6, y), _gridPaint);
+      final tp = TextPainter(
+        text: TextSpan(text: (_hi - i * (_hi - _lo) / 2).toStringAsFixed(1), style: scale),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(size.width - tp.width, y - tp.height / 2));
     }
+    final t = KMotion.emphasizedCurve.transform(reveal.value);
+    final tip = _metric.getTangentForOffset(_metric.length * t)?.position ?? Offset.zero;
 
     final s = selected.value;
     final sel = s != null && s < points.length ? s : null;
@@ -3812,13 +3889,24 @@ class _WeightLinePainter extends CustomPainter {
       canvas.drawLine(Offset(x, _padTop - 4), Offset(x, size.height), _guidePaint);
     }
 
-    for (final o in _scale) {
-      canvas.drawCircle(o, 2.6, _dotPaint);
+    // The line draws from the first weigh-in; the dots it passes appear and
+    // the faint wash follows its tip.
+    if (t > 0) {
+      canvas.save();
+      canvas.clipRect(Rect.fromLTRB(0, 0, tip.dx, size.height));
+      canvas.drawPath(_wash, _washPaint);
+      canvas.restore();
+      for (final o in _scale) {
+        if (o.dx <= tip.dx + 0.5) canvas.drawCircle(o, 2.4, _dotPaint);
+      }
+      canvas.drawPath(t >= 1 ? _path : _metric.extractPath(0, _metric.length * t), _linePaint);
     }
-    canvas.drawPath(_path, _linePaint);
 
     if (sel == null) {
-      canvas.drawCircle(_last, 4.5, _endPaint);
+      if (t > 0) {
+        canvas.drawCircle(tip, 6.5, Paint()..color = surface);
+        canvas.drawCircle(tip, 4.5, _endPaint);
+      }
       return;
     }
 
@@ -3858,6 +3946,9 @@ class _WeightLinePainter extends CustomPainter {
   bool shouldRepaint(_WeightLinePainter old) =>
       !identical(old.points, points) ||
       old.selected != selected ||
+      old.reveal != reveal ||
+      old.surface != surface ||
+      old.scale != scale ||
       old.line != line ||
       old.dot != dot ||
       old.grid != grid ||
@@ -4002,7 +4093,7 @@ List<String> nutritionQualityNotes(DayLog log, {
   }
 
   if (notes.isEmpty && early) {
-    notes.add('Early in the day. Scores settle as you log more.');
+    notes.add('Not much logged yet. Scores settle as you log more.');
   }
   return notes;
 }
@@ -4361,7 +4452,8 @@ class _BentoTile extends StatelessWidget {
     this.unit,
     this.sub,
     this.check = false,
-    this.progress,
+    this.corner,
+    this.side,
     this.onTap,
   });
 
@@ -4372,7 +4464,13 @@ class _BentoTile extends StatelessWidget {
   final String? unit;
   final String? sub;
   final bool check;
-  final double? progress;
+
+  /// A small live picture in the top corner, in place of the chevron.
+  final Widget? corner;
+
+  /// A picture beside the words, for a full-width tile. Decoration: the
+  /// words carry it all, and it gives way at large text.
+  final Widget? side;
   final VoidCallback? onTap;
 
   static const double minHeight = 132;
@@ -4381,13 +4479,10 @@ class _BentoTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final spoken = '$label. $value${unit == null ? '' : ' $unit'}.${sub == null ? '' : ' $sub.'}';
     final valueStyle = KText.numMedium.copyWith(fontSize: 26, fontWeight: FontWeight.w600, letterSpacing: -0.9);
-    final body = Container(
-      constraints: const BoxConstraints(minHeight: minHeight),
-      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 14, KSpacing.md, KSpacing.lg),
-      decoration: KShade.surface(KRadius.lg),
-      // spaceBetween rather than a Spacer: the row measures each tile at its
-      // natural height first, then stretches the shorter one.
-      child: Column(
+    final picture = MediaQuery.textScalerOf(context).scale(26) / 26 > 1.35 ? null : side;
+    // spaceBetween rather than a Spacer: the row measures each tile at its
+    // natural height first, then stretches the shorter one.
+    final words = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -4414,10 +4509,13 @@ class _BentoTile extends StatelessWidget {
                   style: KText.caption.copyWith(fontSize: 12.5, color: KColor.textSecondary),
                 ),
               ),
-              if (check)
-                Icon(Icons.check_circle_rounded, size: 16, color: KColor.green)
-              else if (onTap != null)
-                Icon(Icons.chevron_right_rounded, size: 18, color: KColor.textMuted),
+              if (corner != null)
+                corner!
+              else if (picture == null)
+                if (check)
+                  Icon(Icons.check_circle_rounded, size: 16, color: KColor.green)
+                else if (onTap != null)
+                  Icon(Icons.chevron_right_rounded, size: 18, color: KColor.textMuted),
             ],
           ),
           Column(
@@ -4451,22 +4549,31 @@ class _BentoTile extends StatelessWidget {
                   style: KText.caption.copyWith(fontSize: 12, color: KColor.textMuted),
                 ),
               ],
-              if (progress != null) ...[
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: KRadius.pill,
-                  child: LinearProgressIndicator(
-                    value: progress!.clamp(0.0, 1.0),
-                    minHeight: 4,
-                    backgroundColor: KColor.track,
-                    color: accent,
-                  ),
-                ),
-              ],
             ],
           ),
         ],
-      ),
+    );
+    final body = Container(
+      constraints: BoxConstraints(minHeight: side == null ? minHeight : 116),
+      padding: const EdgeInsets.fromLTRB(KSpacing.lg, 14, KSpacing.md, KSpacing.lg),
+      decoration: KShade.surface(KRadius.lg),
+      child: picture == null
+          ? words
+          : IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: words),
+                  const SizedBox(width: KSpacing.sm),
+                  Center(child: picture),
+                  Center(
+                    child: check
+                        ? Icon(Icons.check_circle_rounded, size: 18, color: KColor.green)
+                        : Icon(Icons.chevron_right_rounded, size: 20, color: KColor.textMuted),
+                  ),
+                ],
+              ),
+            ),
     );
     if (onTap == null) {
       return Semantics(label: spoken, child: ExcludeSemantics(child: body));
@@ -4554,7 +4661,7 @@ class _FastingTileState extends State<_FastingTile> {
       value: status.goalReached ? 'Done' : _hm(status.remaining),
       unit: status.goalReached ? null : 'left',
       sub: '${_hm(status.elapsed)} in',
-      progress: status.progress,
+      corner: FastDial(start: a.startedAt, end: a.plannedEnd, now: DateTime.now(), size: 52, stroke: 6),
       onTap: _open,
     );
   }

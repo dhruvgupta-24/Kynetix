@@ -5,11 +5,14 @@
 // meal ends a no-food fast on its own, and the card offers to resume it.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../config/app_theme.dart';
+import '../ui/k_rolling.dart';
 import '../services/fasting_service.dart';
+import 'fast_dial.dart';
 
 class FastingCard extends StatefulWidget {
   const FastingCard({super.key, this.service, this.now});
@@ -235,17 +238,40 @@ class _Idle extends StatelessWidget {
       line = '16:8, a vrat or a roza. Logging a meal ends a no-food fast for you.';
     }
 
+    // A long or named fast has no face of its own here; 16:8 stands in.
+    final lastPreset = last?.preset;
+    final preset = sc?.preset ?? (lastPreset?.kind == FastKind.intermittent ? lastPreset! : fastPresets.first);
+    final from = sc?.startedAt ?? now;
+    final to = sc?.plannedEnd ?? preset.plannedEnd(now);
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            KIcon(KIcons.timer, size: KIcons.md, color: KColor.textPrimary),
-            const SizedBox(width: KSpacing.sm),
-            Expanded(child: Text('Fasting', style: KText.h3)),
-          ],
+        // Where a fast would sit on the clock if it started now: the planned
+        // one, or the kind you did last (16:8 at first).
+        Semantics(
+          label: '${preset.label} from ${_clockText(context, from)} to ${_clockText(context, to)}',
+          excludeSemantics: true,
+          child: Center(
+            child: FastDial(
+              start: from,
+              end: to,
+              now: now,
+              size: _dialSize(context),
+              running: false,
+              stroke: 12,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(preset.label, textAlign: TextAlign.center, style: KText.h2),
+                  const SizedBox(height: 2),
+                  Text('eat at ${_clockText(context, to)}', style: KText.caption.copyWith(color: KColor.textMuted)),
+                ],
+              ),
+            ),
+          ),
         ),
-        const SizedBox(height: KSpacing.xs),
+        const SizedBox(height: KSpacing.lg),
         Text(line, style: KText.body.copyWith(color: KColor.textSecondary)),
         if (sc != null) ...[
           const SizedBox(height: KSpacing.sm),
@@ -255,7 +281,7 @@ class _Idle extends StatelessWidget {
           ),
         ],
         const SizedBox(height: KSpacing.md),
-        KButton(label: 'Start fast', outlined: true, icon: KIcons.timer, onTap: () => onStart()),
+        KButton(label: 'Start fast', icon: KIcons.timer, onTap: () => onStart()),
         Wrap(
           spacing: KSpacing.md,
           children: [
@@ -283,58 +309,55 @@ class _Active extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = status;
     final p = s.session.preset;
-    final elapsed = s.elapsed;
-    final clock = '${elapsed.inHours}:${(elapsed.inMinutes % 60).toString().padLeft(2, '0')}';
+    final left = s.goalReached ? s.elapsed : s.remaining;
+    final clock = '${left.inHours}:${(left.inMinutes % 60).toString().padLeft(2, '0')}';
     final endText = _clockText(context, s.session.plannedEnd);
     final headline = s.goalReached
         ? 'Goal reached. Break it when you\'re ready.'
-        : '${_dur(s.remaining)} to go, ends $endText';
+        : 'Eat at $endText. ${_dur(s.elapsed)} done.';
     final rule = p.allowsVratFoods
         ? 'Phalahar allowed. Kyno suggests vrat foods.'
         : 'Logging a meal ends it.';
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            KRing(
-              progress: s.progress,
-              colors: [KColor.ink],
-              size: 92,
-              stroke: 8,
-              glow: false,
-              semanticsLabel: 'Fast progress',
+        Semantics(
+          label: 'Fast progress, ${(s.progress * 100).round()}%. ${s.goalReached ? '${_dur(s.elapsed)} fasted' : '${_dur(s.remaining)} to go'}',
+          excludeSemantics: true,
+          child: Center(
+            child: FastDial(
+              start: s.session.startedAt,
+              end: s.session.plannedEnd,
+              now: s.now,
+              size: _dialSize(context),
+              stroke: 12,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(clock, style: KText.numMedium.copyWith(fontWeight: FontWeight.w700)),
-                  Text('elapsed', style: KText.caption.copyWith(fontSize: 11)),
+                  KRollingNumber(clock, style: KText.numDisplay.copyWith(fontSize: 38)),
+                  Text(s.goalReached ? 'fasted' : 'to go', style: KText.caption.copyWith(color: KColor.textMuted)),
                 ],
               ),
             ),
-            const SizedBox(width: KSpacing.lg),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('${p.label} fast', style: KText.h3),
-                  const SizedBox(height: KSpacing.xs),
-                  Text(headline, style: KText.body.copyWith(color: s.goalReached ? KColor.textPrimary : KColor.textSecondary)),
-                  const SizedBox(height: KSpacing.xs),
-                  Text(rule, style: KText.caption),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
+        const SizedBox(height: KSpacing.lg),
+        Text('${p.label} fast', style: KText.h3),
+        const SizedBox(height: 2),
+        Text(headline, style: KText.body.copyWith(color: s.goalReached ? KColor.textPrimary : KColor.textSecondary)),
+        const SizedBox(height: 2),
+        Text(rule, style: KText.caption.copyWith(color: KColor.textMuted)),
         const SizedBox(height: KSpacing.md),
         Row(
           children: [
             Expanded(child: KButton(label: 'End fast', outlined: true, onTap: onEnd)),
           ],
         ),
-        KTextAction('Change end time', icon: KIcons.edit, onTap: onEditEnd),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: KTextAction('Change end time', icon: KIcons.edit, onTap: onEditEnd),
+        ),
       ],
     );
   }
@@ -386,6 +409,9 @@ class _PresetSheet extends StatelessWidget {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// The dial's size: as big as the card allows, 236 at most.
+double _dialSize(BuildContext context) => math.min(236, MediaQuery.sizeOf(context).width - 120);
 
 String _dur(Duration d) {
   final h = d.inHours;

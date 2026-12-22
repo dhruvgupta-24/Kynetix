@@ -260,13 +260,14 @@ void main() {
 
     testWidgets('fasting card: idle, then running with ring and end button', (tester) async {
       await pump(tester, FastingCard(service: svc, now: () => t0));
-      expect(find.text('Fasting'), findsOneWidget);
+      // The dial shows where a 16:8 would sit on the clock from now.
+      expect(find.text('16:8'), findsOneWidget);
       expect(find.text('Start fast'), findsOneWidget);
 
       await tester.runAsync(() => svc.start('if_16_8', now: t0.subtract(const Duration(hours: 2))));
       await tester.pumpAndSettle();
       expect(find.text('16:8 fast'), findsOneWidget);
-      expect(find.text('2:00'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('14 h to go')), findsOneWidget);
       expect(find.text('End fast'), findsOneWidget);
       expect(tester.takeException(), isNull);
 

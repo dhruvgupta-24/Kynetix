@@ -38,26 +38,6 @@ Widget _host(Widget child, {double width = 411, double textScale = 1}) => KTheme
       ),
     );
 
-Iterable<Color> _colours(WidgetTester tester, Finder of) sync* {
-  for (final box in tester.widgetList<Container>(find.descendant(of: of, matching: find.byType(Container)))) {
-    final d = box.decoration;
-    if (d is BoxDecoration) {
-      if (d.color != null) yield d.color!;
-      final b = d.border;
-      if (b is Border) yield b.top.color;
-    }
-  }
-  for (final t in tester.widgetList<Text>(find.descendant(of: of, matching: find.byType(Text)))) {
-    final c = t.style?.color;
-    if (c != null) yield c;
-  }
-  for (final i in tester.widgetList<Icon>(find.descendant(of: of, matching: find.byType(Icon)))) {
-    if (i.color != null) yield i.color!;
-  }
-}
-
-bool _sameHue(Color a, Color b) => a.withValues(alpha: 1).toARGB32() == b.withValues(alpha: 1).toARGB32();
-
 void main() {
   tearDown(() => KThemeController.instance.value = ThemeMode.dark);
 

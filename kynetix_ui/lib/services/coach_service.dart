@@ -4,7 +4,8 @@ import '../models/day_log.dart';
 import '../models/workout_session.dart';
 import '../models/user_profile.dart';
 import '../services/day_pattern_service.dart';
-import '../services/nutrition_target_engine.dart';
+import '../services/nutrition_target_engine.dart';
+import 'day_fuel.dart' show displayKcal, displayProtein;
 
 // ─── CoachService ─────────────────────────────────────────────────────────────
 //
@@ -32,8 +33,10 @@ class CoachService {
   }) {
     if (log.isEmpty) return const [];
 
-    final cal         = log.totalCaloriesMid;
-    final pro         = log.totalProteinMid;
+    // The numbers the rings print (each row rounded, then summed), so a line
+    // here never says 43 g under a ring that says 44.
+    final cal         = displayKcal(log).toDouble();
+    final pro         = displayProtein(log).toDouble();
     final calRat      = cal / target.calories.clamp(1, double.infinity);
     final proRat      = pro / target.protein .clamp(1, double.infinity);
     final hour        = (now ?? DateTime.now()).hour;
