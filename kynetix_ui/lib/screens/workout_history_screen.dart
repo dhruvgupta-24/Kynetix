@@ -8,15 +8,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/app_theme.dart';
 import '../ui/k_rolling.dart';
-import '../ui/k_toast.dart';
 import '../ui/k_segmented.dart';
 import '../ui/k_text_morph.dart';
+import '../ui/k_toast.dart';
 import '../models/workout_history_view_model.dart';
 import '../models/workout_session.dart';
 import '../models/workout_split.dart';
 import '../services/achievement_engine.dart' show AchievementInfo;
 import '../services/workout_service.dart';
+import '../widgets/k_equal_height_row.dart';
 import '../widgets/muscle_body_map.dart';
+import '../widgets/muscle_crop.dart';
+import '../widgets/session_exercise_card.dart';
+import '../widgets/session_summary.dart';
+import '../widgets/workout_share_card.dart';
 
 // ─── WorkoutHistoryScreen ─────────────────────────────────────────────────────
 //
@@ -25,9 +30,8 @@ import '../widgets/muscle_body_map.dart';
 //
 // Lives in the Train world. Chrome is monochrome (ink selected states,
 // hairlines); data is drawn in ink (series lines, the heatmap, the latest
-// bar). PRs carry a trophy glyph and a label in ink, never colour alone;
-// ember is kept for what needs attention (a session still running) and the
-// single PR moment on a session's own page.
+// bar). Ember marks a new best (a small dot, always with the words) and what
+// needs attention (a muscle left out, a session still running), nothing else.
 //
 // Tabs:
 //   1. Analytics — Bento stats grid, contribution heatmap, achievements,
@@ -370,10 +374,6 @@ Color get _hairline =>
 /// the warm white.
 Color get _gridline => KColor.fg.withValues(alpha: KColor.isDark ? 0.08 : 0.1);
 
-/// Neutral inset fill for a row or tile inside a card.
-Color get _insetFill =>
-    KColor.fg.withValues(alpha: KColor.isDark ? 0.03 : 0.025);
-
 /// Sentence-case form field label.
 TextStyle get _formLabel => KText.caption.copyWith(
   fontSize: 13,
@@ -409,42 +409,36 @@ class _SegmentedTabs extends StatelessWidget {
   }
 }
 
-/// Section heading with a short ink tick.
+/// Section heading, the plain one every screen uses, with room for a quiet
+/// caption at its far end.
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.title, {this.trailing});
+  const _SectionHeader(this.title, {this.caption});
   final String title;
-  final Widget? trailing;
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
+    final heading = Semantics(
+      container: true,
+      header: true,
+      child: Text(title, style: KText.h3.copyWith(fontSize: 17, fontWeight: FontWeight.w700)),
+    );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          Container(
-            width: 3,
-            height: 14,
-            margin: const EdgeInsets.only(right: KSpacing.sm),
-            decoration: BoxDecoration(
-              borderRadius: KRadius.pill,
-              color: KColor.ink,
+      padding: const EdgeInsets.only(bottom: KSpacing.md),
+      child: caption == null
+          ? heading
+          // The caption drops under the heading when large text leaves no
+          // room beside it.
+          : Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: KSpacing.md,
+              runSpacing: 2,
+              children: [
+                heading,
+                Text(caption!, style: KText.caption.copyWith(fontSize: 13, fontFeatures: _kTabular)),
+              ],
             ),
-          ),
-          Expanded(
-            flex: 3,
-            child: Semantics(
-              header: true,
-              child: Text(title, style: KText.h3.copyWith(fontSize: 16)),
-            ),
-          ),
-          // The trailing tag may shrink and wrap at large text instead of
-          // pushing the row past the edge.
-          if (trailing case final t?) ...[
-            const SizedBox(width: KSpacing.sm),
-            Flexible(flex: 2, child: t),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -491,17 +485,26 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// PR marker. Always the trophy glyph and the label, in ink: a session list
-/// full of PRs must not read as a list full of alerts.
-class _PrBadge extends StatelessWidget {
-  const _PrBadge(this.label);
-  final String label;
+/// "3 new bests" beside an ember dot: the mark a record wears everywhere (the
+/// finish screen's tick, the trend lines), kept small so a list full of
+/// records doesn't read as a list full of alerts.
+class _BestsLabel extends StatelessWidget {
+  const _BestsLabel(this.count);
+  final int count;
 
   @override
-  Widget build(BuildContext context) => _Badge(
-    label: label,
-    color: KColor.ink,
-    icon: Icons.emoji_events_rounded,
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      KDot(color: KColor.ember, size: 6),
+      const SizedBox(width: 6),
+      Flexible(
+        child: Text(
+          plural(count, 'new best'),
+          style: _num(13, color: KColor.textPrimary, weight: FontWeight.w600),
+        ),
+      ),
+    ],
   );
 }
 
@@ -627,7 +630,7 @@ class _DrawInState extends State<_DrawIn> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) => widget.builder(context, _ctrl);
 }
 
-/// Shared series renderer: an ink line over a flat, faint ink area, revealed
+/// Shared series renderer: an ink line over a faint ink wash, revealed
 /// along its path length. Subclasses supply the point offsets for a size.
 abstract class _RevealSeriesPainter extends CustomPainter {
   _RevealSeriesPainter(this.reveal) : super(repaint: reveal);
@@ -651,7 +654,6 @@ abstract class _RevealSeriesPainter extends CustomPainter {
   ui.PathMetric? _metric;
 
   double get strokeWidth => 2.0;
-  double get areaAlpha => KColor.isDark ? 0.24 : 0.14;
 
   List<Offset> computeOffsets(Size size);
 
@@ -660,10 +662,8 @@ abstract class _RevealSeriesPainter extends CustomPainter {
     _laidOut = size;
     offsets = computeOffsets(size);
     if (offsets.isEmpty) return;
-    _linePath = Path()..moveTo(offsets.first.dx, offsets.first.dy);
-    for (var i = 1; i < offsets.length; i++) {
-      _linePath.lineTo(offsets[i].dx, offsets[i].dy);
-    }
+    // The app's one smooth curve: through every point, never past them.
+    _linePath = kSmoothPath(offsets);
     _areaPath = Path.from(_linePath)
       ..lineTo(offsets.last.dx, size.height)
       ..lineTo(offsets.first.dx, size.height)
@@ -674,10 +674,15 @@ abstract class _RevealSeriesPainter extends CustomPainter {
       ..strokeWidth = strokeWidth
       ..shader = null
       ..color = KColor.ink;
-    // A flat, faint ink wash under the line: no decorative gradient.
-    _area
-      ..shader = null
-      ..color = KColor.ink.withValues(alpha: areaAlpha * 0.3);
+    // The same faint wash as KSparkline, so every line looks like one family.
+    _area.shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        KColor.ink.withValues(alpha: 0.14),
+        KColor.ink.withValues(alpha: 0),
+      ],
+    ).createShader(Offset.zero & size);
   }
 
   /// Paints the revealed series and returns the x of the line's tip.
@@ -727,7 +732,7 @@ class _AnalyticsTab extends StatelessWidget {
               child: _EmptyHistoryPlaceholder(
                 title: 'Nothing logged yet',
                 subtitle:
-                    'Your first session sets the tone. Charts, streaks and PRs show up once you save one.',
+                    'Your first session sets the tone. Charts, streaks and new bests show up once you save one.',
                 ctaText: 'Back to Train',
               ),
             ),
@@ -819,11 +824,7 @@ class _AnalyticsTab extends StatelessWidget {
                 // Achievements Section
                 _SectionHeader(
                   'Achievements',
-                  trailing: _Badge(
-                    label: '$unlocked of ${vm.achievements.length} unlocked',
-                    color: KColor.textSecondary,
-                    icon: Icons.lock_open_rounded,
-                  ),
+                  caption: '$unlocked of ${vm.achievements.length} unlocked',
                 ),
                 _KeepAlive(
                   child: _AchievementsList(achievements: vm.achievements),
@@ -836,7 +837,10 @@ class _AnalyticsTab extends StatelessWidget {
                 const SizedBox(height: KSpacing.xxl),
 
                 // Exercise progression trends directory
-                const _SectionHeader('Exercise progression'),
+                const _SectionHeader(
+                  'Exercise progression',
+                  caption: 'Estimated max, last 3 sessions',
+                ),
               ],
             ),
           ),
@@ -851,6 +855,9 @@ class _AnalyticsTab extends StatelessWidget {
 }
 
 // ─── Time filter chips ────────────────────────────────────────────────────────
+
+/// "30 days", "This year": the model's labels, in sentence case.
+String _rangeLabel(TimeRangeFilter f) => _sentenceCase(f.label);
 
 class _FilterChips extends StatelessWidget {
   const _FilterChips({required this.selected, required this.onChanged});
@@ -870,7 +877,7 @@ class _FilterChips extends StatelessWidget {
             child: Semantics(
               button: true,
               selected: isSelected,
-              label: '${f.label} range',
+              label: '${_rangeLabel(f)} range',
               excludeSemantics: true,
               child: Pressable(
                 borderRadius: KRadius.pill,
@@ -897,7 +904,7 @@ class _FilterChips extends StatelessWidget {
                     ),
                   ),
                   child: Text(
-                    f.label,
+                    _rangeLabel(f),
                     style: KText.caption.copyWith(
                       fontSize: 13,
                       color: isSelected ? KColor.onInk : KColor.textSecondary,
@@ -929,7 +936,8 @@ class _BentoGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final sorted = [...vm.filteredSessions]
       ..sort((a, b) => a.date.compareTo(b.date));
-    final volumes = [for (final s in sorted) s.totalWorkingVolume];
+    // The number each session finished on (drop sets count, warm-ups don't).
+    final volumes = [for (final s in sorted) s.totalVolume];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -946,7 +954,13 @@ class _BentoGrid extends StatelessWidget {
                 flex: 11,
                 child: _BentoHero(
                   workouts: vm.totalWorkouts,
-                  filterLabel: vm.filter.label,
+                  range: switch (vm.filter) {
+                    TimeRangeFilter.last7Days => 'in the last 7 days',
+                    TimeRangeFilter.last30Days => 'in the last 30 days',
+                    TimeRangeFilter.last90Days => 'in the last 90 days',
+                    TimeRangeFilter.thisYear => 'this year',
+                    TimeRangeFilter.allTime => 'since you started',
+                  },
                   averageDuration: vm.averageDuration,
                 ),
               ),
@@ -962,16 +976,16 @@ class _BentoGrid extends StatelessWidget {
                         value: vm.currentStreak,
                         icon: Icons.local_fire_department_rounded,
                         color: KColor.textSecondary,
-                        suffix: 'd',
+                        unit: vm.currentStreak == 1 ? 'day' : 'days',
                         subtitle: vm.currentStreak == 0
                             ? 'Next session starts one'
-                            : 'Longest: ${vm.longestStreak}d',
+                            : 'Longest: ${plural(vm.longestStreak, 'day')}',
                       ),
                     ),
                     const SizedBox(height: KSpacing.sm),
                     Expanded(
                       child: _BentoCard(
-                        title: 'Total PRs',
+                        title: 'New bests',
                         value: vm.totalPrs,
                         icon: Icons.emoji_events_rounded,
                         color: KColor.ember,
@@ -984,7 +998,7 @@ class _BentoGrid extends StatelessWidget {
           ),
         ),
         const SizedBox(height: KSpacing.sm),
-        _BentoVolume(totalVolume: vm.totalVolume, volumes: volumes),
+        _BentoVolume(volumes: volumes),
         const SizedBox(height: KSpacing.sm),
         // Two cards of the same build line up on their own; no intrinsic
         // pass around their numbers.
@@ -1002,12 +1016,11 @@ class _BentoGrid extends StatelessWidget {
             const SizedBox(width: KSpacing.sm),
             Expanded(
               child: _BentoCard(
-                title: 'Training hours',
+                title: 'Time trained',
                 value: vm.totalHours,
                 icon: Icons.timer_rounded,
                 color: KColor.textSecondary,
-                decimals: 1,
-                suffix: 'h',
+                unit: amount(vm.totalHours) == '1' ? 'hour' : 'hours',
               ),
             ),
           ],
@@ -1020,79 +1033,67 @@ class _BentoGrid extends StatelessWidget {
 class _BentoHero extends StatelessWidget {
   const _BentoHero({
     required this.workouts,
-    required this.filterLabel,
+    required this.range,
     required this.averageDuration,
   });
 
   final int workouts;
-  final String filterLabel;
+
+  /// "in the last 30 days": the chosen range, said after the count.
+  final String range;
   final double averageDuration;
 
   @override
   Widget build(BuildContext context) {
+    final each = averageDuration > 0
+        ? '${averageDuration.round()} min a session'
+        : null;
     return Semantics(
       container: true,
-      label: 'Workouts: $workouts in $filterLabel',
+      label:
+          '${plural(workouts, 'workout')} $range${each == null ? '' : ', $each'}',
       excludeSemantics: true,
       child: KCard(
         padding: const EdgeInsets.all(KSpacing.lg),
         borderRadius: KRadius.xl,
-        border: Border.all(
-          color: KColor.hairline,
-        ),
-        color: KColor.card,
-        child: Stack(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Positioned(
-              right: -18,
-              top: -18,
-              child: ExcludeSemantics(
-                child: Icon(
-                  Icons.fitness_center_rounded,
-                  size: 84,
-                  color: KColor.ink.withValues(
-                    alpha: KColor.isDark ? 0.06 : 0.05,
-                  ),
-                ),
+            Text(
+              workouts == 1 ? 'Workout' : 'Workouts',
+              style: KText.caption.copyWith(color: KColor.textSecondary),
+            ),
+            const SizedBox(height: KSpacing.md),
+            const Spacer(),
+            // Solid ink figure: numbers are the hero, never gradient text.
+            // It rolls only when the count really changes (a new range),
+            // by moving its digits, so the row around it never relays out
+            // frame by frame.
+            KRollingNumber.int(
+              workouts,
+              style: KText.numDisplay.copyWith(fontSize: 64, letterSpacing: -2.6),
+              alignment: AlignmentDirectional.centerStart,
+            ),
+            const SizedBox(height: KSpacing.sm),
+            Text(
+              range,
+              style: KText.caption.copyWith(
+                fontSize: 13,
+                color: KColor.textPrimary,
+                fontWeight: FontWeight.w600,
               ),
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Workouts',
-                  style: KText.caption.copyWith(color: KColor.textSecondary),
+            if (each != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                each,
+                style: KText.caption.copyWith(
+                  fontSize: 13,
+                  color: KColor.textSecondary,
+                  fontFeatures: _kTabular,
                 ),
-                const SizedBox(height: KSpacing.sm),
-                // Solid ink figure: numbers are the hero, never gradient text.
-                // It rolls only when the count really changes (a new range),
-                // by moving its digits, so the row around it never relays out
-                // frame by frame.
-                KRollingNumber.int(
-                  workouts,
-                  style: KText.numDisplay.copyWith(fontSize: 48),
-                  alignment: AlignmentDirectional.centerStart,
-                ),
-                const SizedBox(height: KSpacing.sm),
-                _Badge(
-                  label: filterLabel,
-                  color: KColor.ink,
-                  icon: Icons.date_range_rounded,
-                ),
-                if (averageDuration > 0) ...[
-                  const SizedBox(height: KSpacing.sm),
-                  Text(
-                    'Avg ${averageDuration.toStringAsFixed(0)} min / session',
-                    style: KText.caption.copyWith(
-                      fontSize: 12,
-                      color: KColor.textSecondary,
-                      fontFeatures: _kTabular,
-                    ),
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1107,8 +1108,9 @@ class _BentoCard extends StatelessWidget {
   final num value;
   final IconData icon;
   final Color color;
-  final int decimals;
-  final String suffix;
+
+  /// Said after the number, smaller: "12 hours".
+  final String? unit;
   final String? subtitle;
 
   const _BentoCard({
@@ -1116,14 +1118,14 @@ class _BentoCard extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.color,
-    this.decimals = 0,
-    this.suffix = '',
+    this.unit,
     this.subtitle,
   });
 
   @override
   Widget build(BuildContext context) {
-    final valueText = '${value.toStringAsFixed(decimals)}$suffix';
+    final number = value >= 100 ? thousands(value) : amount(value);
+    final valueText = unit == null ? number : '$number $unit';
     return Semantics(
       container: true,
       label: '$title: $valueText${subtitle != null ? ', $subtitle' : ''}',
@@ -1156,11 +1158,7 @@ class _BentoCard extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                KRollingNumber(
-                  valueText,
-                  style: KText.numMedium.copyWith(fontSize: 24),
-                  alignment: AlignmentDirectional.centerStart,
-                ),
+                _NumberAndUnit(number, unit),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
                   Text(
@@ -1180,19 +1178,54 @@ class _BentoCard extends StatelessWidget {
   }
 }
 
+/// A rolling figure with its unit, smaller, on the same baseline.
+class _NumberAndUnit extends StatelessWidget {
+  const _NumberAndUnit(this.number, this.unit);
+  final String number;
+  final String? unit;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.baseline,
+    textBaseline: TextBaseline.alphabetic,
+    children: [
+      Flexible(
+        child: KRollingNumber(
+          number,
+          style: KText.numMedium.copyWith(fontSize: 24),
+          alignment: AlignmentDirectional.centerStart,
+        ),
+      ),
+      if (unit != null) ...[
+        const SizedBox(width: 4),
+        Text(
+          unit!,
+          style: KText.caption.copyWith(
+            fontSize: 13,
+            color: KColor.textSecondary,
+          ),
+        ),
+      ],
+    ],
+  );
+}
+
+/// Every kilo moved in the range, over one line of what each session moved.
 class _BentoVolume extends StatelessWidget {
-  const _BentoVolume({required this.totalVolume, required this.volumes});
-  final double totalVolume;
+  const _BentoVolume({required this.volumes});
   final List<double> volumes;
 
   @override
   Widget build(BuildContext context) {
-    final hasTrend = volumes.length >= 2;
-    final hairline = 1.0 / MediaQuery.devicePixelRatioOf(context);
+    final total = thousands(volumes.fold<double>(0, (a, v) => a + v));
+    final caption = KText.caption.copyWith(
+      fontSize: 12,
+      color: KColor.textSecondary,
+    );
     return Semantics(
       container: true,
-      label:
-          'Volume: ${(totalVolume / 1000).toStringAsFixed(1)}k kg across ${plural(volumes.length, 'session')}',
+      label: 'Weight moved: $total kg across ${plural(volumes.length, 'session')}',
       excludeSemantics: true,
       child: KCard(
         padding: const EdgeInsets.fromLTRB(
@@ -1207,70 +1240,26 @@ class _BentoVolume extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
-              flex: 5,
+              flex: 6,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      _IconTile(
-                        icon: Icons.scale_rounded,
-                        color: KColor.textSecondary,
-                        size: 24,
-                      ),
-                      const SizedBox(width: KSpacing.sm),
-                      Flexible(
-                        child: Text(
-                          'Volume',
-                          style: KText.caption.copyWith(
-                            fontSize: 12,
-                            color: KColor.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: KSpacing.sm),
-                  KRollingNumber(
-                    '${(totalVolume / 1000).toStringAsFixed(1)}k kg',
-                    style: KText.numMedium.copyWith(fontSize: 24),
-                    alignment: AlignmentDirectional.centerStart,
-                  ),
+                  Text('Weight moved', style: caption),
+                  const SizedBox(height: 6),
+                  _NumberAndUnit(total, 'kg'),
                 ],
               ),
             ),
-            if (hasTrend) ...[
+            if (volumes.length >= 2) ...[
               const SizedBox(width: KSpacing.md),
               Expanded(
-                flex: 6,
+                flex: 5,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    SizedBox(
-                      height: 48,
-                      child: RepaintBoundary(
-                        child: _DrawIn(
-                          builder: (context, progress) => CustomPaint(
-                            size: Size.infinite,
-                            painter: _SparkPainter(
-                              scene: _SparkScene(
-                                values: volumes,
-                                hairline: hairline,
-                              ),
-                              reveal: progress,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Per-session volume',
-                      style: KText.caption.copyWith(
-                        fontSize: 11,
-                        color: KColor.textMuted,
-                      ),
-                    ),
+                    KSparkline(values: volumes),
+                    const SizedBox(height: 2),
+                    Text('Each session', style: caption.copyWith(fontSize: 11.5, color: KColor.textMuted)),
                   ],
                 ),
               ),
@@ -1280,75 +1269,6 @@ class _BentoVolume extends StatelessWidget {
       ),
     );
   }
-}
-
-@immutable
-class _SparkScene {
-  const _SparkScene({required this.values, required this.hairline});
-  final List<double> values;
-  final double hairline;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _SparkScene &&
-      other.hairline == hairline &&
-      listEquals(other.values, values);
-
-  @override
-  int get hashCode => Object.hash(hairline, Object.hashAll(values));
-}
-
-class _SparkPainter extends _RevealSeriesPainter {
-  _SparkPainter({required this.scene, required Animation<double> reveal})
-    : super(reveal);
-
-  final _SparkScene scene;
-  final Paint _base = Paint()..style = PaintingStyle.stroke;
-  final Paint _dot = Paint()..style = PaintingStyle.fill;
-
-  @override
-  double get strokeWidth => 1.8;
-
-  @override
-  List<Offset> computeOffsets(Size size) {
-    final v = scene.values;
-    if (v.length < 2) return const [];
-    final hi = v.reduce(max);
-    final lo = min(0.0, v.reduce(min));
-    final range = hi - lo == 0 ? 1.0 : hi - lo;
-    const pad = 4.0;
-    final step = (size.width - 2 * pad) / (v.length - 1);
-    return [
-      for (var i = 0; i < v.length; i++)
-        Offset(
-          pad + i * step,
-          size.height - pad - ((v[i] - lo) / range) * (size.height - 2 * pad),
-        ),
-    ];
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    ensureLayout(size);
-    _base
-      ..strokeWidth = scene.hairline
-      ..color = _gridline;
-    canvas.drawLine(
-      Offset(0, size.height - 0.5),
-      Offset(size.width, size.height - 0.5),
-      _base,
-    );
-    final tip = paintSeries(canvas, size);
-    if (offsets.isNotEmpty && offsets.last.dx <= tip + 0.5) {
-      _dot.color = KColor.ember;
-      canvas.drawCircle(offsets.last, 3, _dot);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SparkPainter oldDelegate) =>
-      oldDelegate.scene != scene || oldDelegate.dark != dark;
 }
 
 // ─── Highlight Info Row ───────────────────────────────────────────────────────
@@ -1364,12 +1284,16 @@ class _HighlightInfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget half(IconData icon, Color color, String label, String value) =>
+    // The model says 'N/A' when the range holds nothing.
+    String named(String v) => v == 'N/A' ? 'Nothing yet' : v;
+    Widget half(String label, String value, {String? muscle}) =>
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _IconTile(icon: icon, color: color, size: 26),
-            const SizedBox(width: KSpacing.sm),
+            if (muscle != null && MuscleThumb.canShow(muscle)) ...[
+              MuscleCrop(muscle, size: 40),
+              const SizedBox(width: 10),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1411,10 +1335,9 @@ class _HighlightInfoRow extends StatelessWidget {
         children: [
           Expanded(
             child: half(
-              Icons.incomplete_circle_rounded,
-              KColor.ink,
               'Most trained muscle',
-              mostTrainedMuscle,
+              named(mostTrainedMuscle),
+              muscle: mostTrainedMuscle,
             ),
           ),
           const SizedBox(width: KSpacing.md),
@@ -1426,10 +1349,8 @@ class _HighlightInfoRow extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsetsDirectional.only(start: KSpacing.md),
                 child: half(
-                  Icons.flash_on_rounded,
-                  KColor.textSecondary,
-                  'Most performed exercise',
-                  mostPerformedExercise,
+                  'Most done exercise',
+                  named(mostPerformedExercise),
                 ),
               ),
             ),
@@ -1554,6 +1475,8 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
     }
 
     final width = max(cols * _kHeatPitch, 0.0);
+    // The months sit over the grid, at any text size.
+    final monthRow = max(_kHeatPitch, MediaQuery.textScalerOf(context).scale(12.5));
     final scene = _HeatScene(levels: levels, todayIndex: todayIndex);
     final canGoForward = widget.selectedYear < DateTime.now().year;
 
@@ -1617,25 +1540,11 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                 tooltip: 'Jump to month',
                 onSelected: _jumpToMonth,
                 itemBuilder: (context) {
-                  final months = [
-                    'Jan',
-                    'Feb',
-                    'Mar',
-                    'Apr',
-                    'May',
-                    'Jun',
-                    'Jul',
-                    'Aug',
-                    'Sep',
-                    'Oct',
-                    'Nov',
-                    'Dec',
-                  ];
                   return List.generate(12, (index) {
                     return PopupMenuItem<int>(
                       value: index + 1,
                       child: Text(
-                        months[index],
+                        _kMonthsShort[index + 1],
                         style: KText.body.copyWith(fontSize: 13),
                       ),
                     );
@@ -1644,7 +1553,8 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
               ),
             ],
           ),
-          Padding(
+          Container(
+            width: double.infinity,
             padding: const EdgeInsets.only(left: KSpacing.sm),
             child: Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -1653,7 +1563,7 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
               runSpacing: 6,
               children: [
                 KTextMorph(
-                  '$trainedDays training days',
+                  plural(trainedDays, 'training day'),
                   order: widget.selectedYear,
                   style: KText.caption.copyWith(
                     fontSize: 12,
@@ -1692,7 +1602,7 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
           const SizedBox(height: 10),
           Semantics(
             label:
-                'Workout heatmap for ${widget.selectedYear}: $trainedDays training days. '
+                'Workout heatmap for ${widget.selectedYear}: ${plural(trainedDays, 'training day')}. '
                 'Use the Sessions tab calendar for day-by-day detail.',
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1700,10 +1610,10 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                 // Weekday axis labels (Mon, Wed, Fri).
                 ExcludeSemantics(
                   child: Padding(
-                    padding: const EdgeInsets.only(
+                    padding: EdgeInsets.only(
                       left: KSpacing.sm,
                       right: 6,
-                      top: _kHeatPitch,
+                      top: monthRow,
                     ),
                     child: Column(
                       children: [
@@ -1749,7 +1659,7 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               SizedBox(
-                                height: _kHeatPitch,
+                                height: monthRow,
                                 child: Stack(
                                   clipBehavior: Clip.none,
                                   children: [
@@ -1806,176 +1716,54 @@ class _HeatmapGridState extends State<_HeatmapGrid> {
     KHaptics.select();
     showKSheet(
       context: context,
-      builder: (context) {
-        final dateStr =
-            '${day.date.day} ${_monthName(day.date.month)} ${day.date.year}';
-        final hasWorkouts = day.sessions.isNotEmpty;
-
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            KSpacing.xl,
-            0,
-            KSpacing.xl,
-            MediaQuery.paddingOf(context).bottom + KSpacing.xl,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const KDragHandle(),
-              const SizedBox(height: KSpacing.sm),
-              Row(
-                children: [
-                  Expanded(child: Text(dateStr, style: KText.h2)),
-                  const SizedBox(width: KSpacing.sm),
-                  _Badge(
-                    label: hasWorkouts
-                        ? '${day.sessions.length} workout${day.sessions.length == 1 ? '' : 's'}'
-                        : 'Rest day',
-                    color: hasWorkouts ? KColor.ink : KColor.textMuted,
-                    icon: hasWorkouts
-                        ? Icons.fitness_center_rounded
-                        : Icons.bedtime_rounded,
-                  ),
-                ],
+      builder: (context) => SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          KSpacing.xl,
+          0,
+          KSpacing.xl,
+          MediaQuery.paddingOf(context).bottom + KSpacing.xl,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Center(child: KDragHandle()),
+            const SizedBox(height: KSpacing.sm),
+            Semantics(
+              header: true,
+              child: Text(longDate(day.date), style: KText.h2),
+            ),
+            const SizedBox(height: KSpacing.xs),
+            if (day.sessions.isEmpty) ...[
+              Text('Nothing logged this day.', style: KText.body),
+              const SizedBox(height: 2),
+              Text(
+                "Rest days count too. That's when the muscle gets built.",
+                style: KText.body.copyWith(color: KColor.textSecondary),
               ),
-              const SizedBox(height: KSpacing.lg),
-              if (!hasWorkouts)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: KSpacing.xl),
-                    child: Column(
-                      children: [
-                        _IconTile(
-                          icon: Icons.bedtime_rounded,
-                          color: KColor.textSecondary,
-                          size: 52,
-                        ),
-                        const SizedBox(height: KSpacing.md),
-                        Text(
-                          'Nothing logged this day.',
-                          textAlign: TextAlign.center,
-                          style: KText.h3.copyWith(fontSize: 14),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          "Rest days count too. That's when the muscle gets built.",
-                          textAlign: TextAlign.center,
-                          style: KText.caption.copyWith(
-                            fontSize: 13,
-                            color: KColor.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                ...day.sessions.map((s) {
-                  final totalSets = s.totalSets;
-                  final prCount = s.entries.fold<int>(0, (sum, entry) {
-                    final top =
-                        entry.topProgressionSet ??
-                        entry.topWorkingSet ??
-                        entry.topSet;
-                    if (top == null) return sum;
-                    final prev = WorkoutService.instance.bestSetBefore(
-                      entry.exercise.id,
-                      s.date,
-                    );
-                    // A first-ever lift is a baseline, not a PR.
-                    final isPr = WorkoutService.beatsPreviousBest(top, prev);
-                    return sum + (isPr ? 1 : 0);
-                  });
-
-                  final workoutProgramName = s.splitDayWeekday == null
-                      ? 'Custom workout'
-                      : WorkoutService.instance.split.name;
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: KSpacing.md),
-                    child: KCard(
-                      padding: const EdgeInsets.all(14),
-                      borderRadius: KRadius.md,
-                      boxShadow: const [],
-                      // The PR badge says it; no ember frame.
-                      border: Border.all(color: _hairline),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      workoutProgramName,
-                                      style: KText.caption.copyWith(
-                                        fontSize: 12,
-                                        color: KColor.textMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(s.splitDayName, style: KText.h3),
-                                  ],
-                                ),
-                              ),
-                              if (prCount > 0) ...[
-                                const SizedBox(width: KSpacing.sm),
-                                _PrBadge(prCount == 1 ? '1 PR' : '$prCount PRs'),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: KSpacing.md,
-                            runSpacing: 6,
-                            children: [
-                              _DayDetailChip(
-                                icon: Icons.fitness_center_rounded,
-                                text: plural(totalSets, 'set'),
-                              ),
-                              _DayDetailChip(
-                                icon: Icons.scale_rounded,
-                                text:
-                                    '${s.totalWorkingVolume.toStringAsFixed(0)} kg',
-                              ),
-                              if (s.durationMinutes != null)
-                                _DayDetailChip(
-                                  icon: Icons.timer_rounded,
-                                  text: '${s.durationMinutes} min',
-                                ),
-                            ],
-                          ),
-                        ],
+            ] else ...[
+              const SizedBox(height: KSpacing.md),
+              // The day is the sheet's title, so its rows don't repeat it.
+              // They open the session, like the rows on the Sessions tab.
+              HeroMode(
+                enabled: false,
+                child: Column(
+                  children: [
+                    for (final s in day.sessions)
+                      _SessionTile(
+                        session: s,
+                        service: WorkoutService.instance,
+                        showDate: false,
                       ),
-                    ),
-                  );
-                }),
+                  ],
+                ),
+              ),
             ],
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
   }
-
-  static String _monthName(int m) => const [
-    '',
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ][m];
 }
 
 @immutable
@@ -2007,7 +1795,7 @@ class _HeatmapPainter extends CustomPainter {
   final Paint _today = Paint()
     ..style = PaintingStyle.stroke
     ..strokeWidth = 1.4
-    ..color = KColor.ember;
+    ..color = KColor.fg.withValues(alpha: 0.6);
 
   /// The ramp, resolved once per painter: the [_kHeatRamp] getter builds a
   /// new list each call, which paint() used to do for every one of ~370
@@ -2062,27 +1850,6 @@ class _HeatmapCellColor extends StatelessWidget {
   }
 }
 
-class _DayDetailChip extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  const _DayDetailChip({required this.icon, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ExcludeSemantics(child: Icon(icon, color: KColor.textMuted, size: 13)),
-        const SizedBox(width: 4),
-        Text(
-          text,
-          style: _num(12, color: KColor.textSecondary, weight: FontWeight.w600),
-        ),
-      ],
-    );
-  }
-}
-
 // ─── Muscle Analytics & Neglect Card ─────────────────────────────────────────
 
 class _MuscleAnalyticsCard extends StatelessWidget {
@@ -2091,11 +1858,6 @@ class _MuscleAnalyticsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pushPct = (vm.pushPullRatio * 100).toStringAsFixed(0);
-    final pullPct = ((1.0 - vm.pushPullRatio) * 100).toStringAsFixed(0);
-    final upperPct = (vm.upperLowerRatio * 100).toStringAsFixed(0);
-    final lowerPct = ((1.0 - vm.upperLowerRatio) * 100).toStringAsFixed(0);
-
     // List of neglected muscles (> 10 days)
     final neglected = vm.neglectedMuscles
         .where((m) => m.daysSinceLastTrained > 10)
@@ -2108,16 +1870,6 @@ class _MuscleAnalyticsCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Training volume balance',
-            style: KText.caption.copyWith(
-              fontSize: 13,
-              color: KColor.textSecondary,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 10),
-
           // Anatomical Body Heatmap
           Center(
             child: Padding(
@@ -2125,28 +1877,18 @@ class _MuscleAnalyticsCard extends StatelessWidget {
               child: MuscleBodyMap(
                 view: BodyView.sideBySide,
                 muscleHeatmap: _computeMuscleHeatmap(vm),
-                height: 160,
+                height: 176,
               ),
             ),
           ),
           const SizedBox(height: KSpacing.lg),
 
-          _BalanceBar(
-            title: 'Push vs Pull',
-            leftPct: vm.pushPullRatio,
-            leftLabel: 'Push ($pushPct%)',
-            rightLabel: 'Pull ($pullPct%)',
-            leftColor: KColor.ink,
-            rightColor: KColor.fat,
-          ),
+          _BalanceBar(share: vm.pushPullRatio, left: 'Push', right: 'Pull'),
           const SizedBox(height: KSpacing.lg),
           _BalanceBar(
-            title: 'Upper vs Lower',
-            leftPct: vm.upperLowerRatio,
-            leftLabel: 'Upper ($upperPct%)',
-            rightLabel: 'Lower ($lowerPct%)',
-            leftColor: KColor.ink,
-            rightColor: KColor.fat,
+            share: vm.upperLowerRatio,
+            left: 'Upper body',
+            right: 'Lower body',
           ),
           const SizedBox(height: KSpacing.lg),
           Container(height: 1, color: KColor.divider),
@@ -2165,9 +1907,9 @@ class _MuscleAnalyticsCard extends StatelessWidget {
               children: [
                 ExcludeSemantics(
                   child: Icon(
-                    Icons.verified_rounded,
-                    color: KColor.green,
-                    size: 15,
+                    Icons.check_rounded,
+                    color: KColor.ink,
+                    size: 16,
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -2188,7 +1930,7 @@ class _MuscleAnalyticsCard extends StatelessWidget {
                   _Badge(
                     label: item.daysSinceLastTrained == 999
                         ? '${item.muscleGroup}: not yet'
-                        : '${item.muscleGroup}: ${item.daysSinceLastTrained}d ago',
+                        : '${item.muscleGroup}: ${plural(item.daysSinceLastTrained, 'day')} ago',
                     color: KColor.danger,
                     icon: Icons.warning_amber_rounded,
                   ),
@@ -2213,117 +1955,135 @@ class _MuscleAnalyticsCard extends StatelessWidget {
   }
 }
 
+/// How the sets split between two halves of the training: each half's name
+/// and share at its own end, one bar between them, and a tick at the middle
+/// to read the lean against.
 class _BalanceBar extends StatelessWidget {
-  final String title;
-  final double leftPct;
-  final String leftLabel;
-  final String rightLabel;
-  final Color leftColor;
-  final Color rightColor;
-
   const _BalanceBar({
-    required this.title,
-    required this.leftPct,
-    required this.leftLabel,
-    required this.rightLabel,
-    required this.leftColor,
-    required this.rightColor,
+    required this.share,
+    required this.left,
+    required this.right,
   });
+
+  /// The left half's part of the sets, 0 to 1.
+  final double share;
+  final String left;
+  final String right;
+
+  static const double _bar = 10;
+  static const double _tick = 18;
 
   @override
   Widget build(BuildContext context) {
-    final target = leftPct.isFinite ? leftPct.clamp(0.05, 0.95) : 0.5;
+    final part = share.isFinite ? share.clamp(0.0, 1.0) : 0.5;
+    final leftPct = (part * 100).round();
+    final rightPct = 100 - leftPct;
+    // A sliver of the smaller side always shows.
+    final target = part.clamp(0.02, 0.98);
+
+    Widget end(String name, int pct, CrossAxisAlignment side) => Column(
+      crossAxisAlignment: side,
+      children: [
+        Text(
+          name,
+          textAlign: side == CrossAxisAlignment.end ? TextAlign.end : null,
+          style: KText.caption.copyWith(
+            fontSize: 13,
+            color: KColor.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 1),
+        Text('$pct%', style: _num(17)),
+      ],
+    );
+
     return Semantics(
-      label: '$title: $leftLabel vs $rightLabel',
+      container: true,
+      label: '$left $leftPct%, $right $rightPct%',
       excludeSemantics: true,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            style: KText.caption.copyWith(
-              fontSize: 12,
-              color: KColor.textSecondary,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Flexible(child: end(left, leftPct, CrossAxisAlignment.start)),
+              const SizedBox(width: KSpacing.md),
+              Flexible(child: end(right, rightPct, CrossAxisAlignment.end)),
+            ],
           ),
           const SizedBox(height: 6),
           SizedBox(
-            height: 8,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.5, end: target),
-              duration: KMotion.of(context, KMotion.slow),
-              curve: KMotion.emphasizedCurve,
-              builder: (context, v, _) => Row(
-                children: [
-                  Expanded(
-                    flex: (v * 1000).round(),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: leftColor,
-                        borderRadius: const BorderRadius.horizontal(
-                          left: Radius.circular(4),
+            height: _tick,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  height: _bar,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.5, end: target),
+                    duration: KMotion.of(context, KMotion.slow),
+                    curve: KMotion.emphasizedCurve,
+                    // Stretched: a coloured box with no child of its own
+                    // takes no height from a Row and used to draw nothing.
+                    builder: (context, v, _) => Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: (v * 1000).round(),
+                          child: DecoratedBox(
+                            key: ValueKey('balance-$left'),
+                            decoration: BoxDecoration(
+                              color: KColor.ink,
+                              borderRadius: const BorderRadius.horizontal(
+                                left: Radius.circular(_bar / 2),
+                                right: Radius.circular(2),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 2),
+                        Expanded(
+                          flex: ((1 - v) * 1000).round(),
+                          child: DecoratedBox(
+                            key: ValueKey('balance-$right'),
+                            decoration: BoxDecoration(
+                              color: KColor.ink.withValues(
+                                alpha: KColor.isDark ? 0.34 : 0.28,
+                              ),
+                              borderRadius: const BorderRadius.horizontal(
+                                left: Radius.circular(2),
+                                right: Radius.circular(_bar / 2),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  Expanded(
-                    flex: ((1 - v) * 1000).round(),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: rightColor,
-                        borderRadius: const BorderRadius.horizontal(
-                          right: Radius.circular(4),
-                        ),
-                      ),
-                    ),
+                ),
+                // The middle: a tick proud of the bar, cut out of it so it
+                // reads on either half.
+                Container(
+                  key: const ValueKey('balance-middle'),
+                  width: 6,
+                  height: _tick,
+                  color: KColor.card,
+                  alignment: Alignment.center,
+                  child: SizedBox(
+                    width: 2,
+                    height: _tick,
+                    child: ColoredBox(color: KColor.textSecondary),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              _dot(leftColor),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  leftLabel,
-                  style: _num(
-                    12,
-                    color: KColor.textPrimary,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: KSpacing.sm),
-              const Spacer(),
-              Flexible(
-                child: Text(
-                  rightLabel,
-                  textAlign: TextAlign.end,
-                  style: _num(
-                    12,
-                    color: KColor.textPrimary,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              _dot(rightColor),
-            ],
           ),
         ],
       ),
     );
   }
-
-  Widget _dot(Color c) => Container(
-    width: 7,
-    height: 7,
-    decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-  );
 }
 
 /// Achievement marks from the shared icon language (the engine still carries
@@ -2478,63 +2238,79 @@ class _AchievementsList extends StatelessWidget {
 
 // ─── Exercise Trends Directory ────────────────────────────────────────────────
 
+/// Each exercise's recent sessions, worked out once per view model. The
+/// model's own trend counts a skipped day as a lift of 0 kg ("-66.7 kg"
+/// after one skip), so the screen reads the logged sessions instead.
+final _liftsOf = Expando<Map<String, LiftHistory?>>('exerciseLifts');
+
+LiftHistory? _recentLift(WorkoutHistoryViewModel vm, String exerciseId) =>
+    (_liftsOf[vm] ??= {}).putIfAbsent(
+      exerciseId,
+      () => liftHistoryOf(
+        WorkoutService.instance.historyFor(exerciseId, limit: 14),
+      )?.last(10),
+    );
+
+/// How many sessions "recently" means in the directory and the rankings.
+const int _kRecentSessions = 3;
+
 class _ExerciseAnalyticsList extends StatelessWidget {
   final WorkoutHistoryViewModel vm;
   const _ExerciseAnalyticsList({required this.vm});
 
   @override
   Widget build(BuildContext context) {
-    final list = vm.exerciseAnalytics;
+    // The lifts trained most come first; ties go to the latest.
+    final list = [...vm.exerciseAnalytics]
+      ..sort((a, b) {
+        final bySessions = b.totalSessions.compareTo(a.totalSessions);
+        return bySessions != 0
+            ? bySessions
+            : b.lastPerformed.compareTo(a.lastPerformed);
+      });
+    // The little line gives its room to the words at large text.
+    final roomy = MediaQuery.textScalerOf(context).scale(10) <= 12.5;
     return SliverList.builder(
       itemCount: list.length,
       itemBuilder: (context, i) {
         final item = list[i];
-        final deltaLabel = item.currentTrend > 0
-            ? '+${item.currentTrend.toStringAsFixed(1)} kg'
-            : '${item.currentTrend.toStringAsFixed(1)} kg';
-        final trendColor = item.currentTrend > 0
-            ? KColor.green
-            : item.currentTrend < 0
-            ? KColor.danger
-            : KColor.textMuted;
-        final trendIcon = item.currentTrend > 0
-            ? Icons.trending_up_rounded
-            : item.currentTrend < 0
-            ? Icons.trending_down_rounded
-            : Icons.trending_flat_rounded;
+        final lift = _recentLift(vm, item.exercise.id);
+        // One session has nothing to compare with yet, so it says nothing.
+        final change = lift == null || lift.points.length < 2
+            ? null
+            : lift.changeText(_kRecentSessions);
+        final moved = change != null && change != 'Steady';
+        final words = '${item.exercise.muscleGroup}, ${plural(item.totalSessions, 'session')}';
 
         return Padding(
           padding: const EdgeInsets.only(bottom: KSpacing.sm),
           child: Pressable(
             semanticLabel:
-                '${item.exercise.name}, ${plural(item.totalSessions, 'session')}, '
-                'recent e1RM change $deltaLabel. Open details',
+                '${item.exercise.name}, $words'
+                '${change == null ? '' : ', ${lift!.measureName.toLowerCase()} ${moved ? '$change over the last $_kRecentSessions sessions' : 'steady'}'}'
+                '. Open details',
             borderRadius: KRadius.md,
             scale: 0.98,
             onTap: () => _openExerciseDetails(context, item),
             child: KCard(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: KSpacing.md,
-              ),
+              padding: const EdgeInsets.fromLTRB(14, KSpacing.md, 10, KSpacing.md),
               borderRadius: KRadius.md,
               boxShadow: const [],
               child: Row(
                 children: [
                   Expanded(
-                    flex: 3,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           item.exercise.name,
-                          style: KText.h3.copyWith(fontSize: 14),
+                          style: KText.h3.copyWith(fontSize: 14.5),
                         ),
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 2),
                         Text(
-                          '${item.exercise.muscleGroup}, ${plural(item.totalSessions, 'session')}',
+                          words,
                           style: KText.caption.copyWith(
-                            fontSize: 12,
+                            fontSize: 12.5,
                             color: KColor.textSecondary,
                             fontFeatures: _kTabular,
                           ),
@@ -2542,42 +2318,36 @@ class _ExerciseAnalyticsList extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: KSpacing.sm),
-                  // May wrap at large text rather than push past the edge.
-                  Flexible(
-                    flex: 2,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ExcludeSemantics(
-                              child: Icon(trendIcon, size: 14, color: trendColor),
-                            ),
-                            const SizedBox(width: 3),
-                            Flexible(
-                              child: Text(
-                                deltaLabel,
-                                textAlign: TextAlign.end,
-                                style: _num(13, color: trendColor),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Recent e1RM change',
-                          textAlign: TextAlign.end,
-                          style: KText.caption.copyWith(
-                            fontSize: 11,
-                            color: KColor.textMuted,
-                          ),
-                        ),
-                      ],
+                  if (roomy && lift != null && lift.points.length > 1) ...[
+                    const SizedBox(width: KSpacing.md),
+                    SizedBox(
+                      width: 60,
+                      // Drawn at once: dozens of lines drawing themselves as
+                      // the list scrolls would be noise.
+                      child: KSparkline(
+                        values: [for (final p in lift.points) p.value],
+                        height: 32,
+                        wash: false,
+                        duration: Duration.zero,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
+                  ],
+                  if (change != null) ...[
+                    const SizedBox(width: KSpacing.md),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 58),
+                      child: Text(
+                        change,
+                        textAlign: TextAlign.end,
+                        style: _num(
+                          13.5,
+                          color: moved ? KColor.textPrimary : KColor.textMuted,
+                          weight: moved ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 2),
                   ExcludeSemantics(
                     child: Icon(
                       Icons.chevron_right_rounded,
@@ -2599,22 +2369,28 @@ class _ExerciseAnalyticsList extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       builder: (context) {
-        // Find recent history values for line chart, excluding skipped entries
-        final history = WorkoutService.instance
-            .historyFor(info.exercise.id, limit: 10)
-            .where((h) => !h.entry.isSkipped)
-            .toList();
-        final values = history.reversed
-            .map(
-              (h) =>
-                  h.entry.topProgressionSet?.estimatedOneRepMax ??
-                  h.entry.topWorkingSet?.estimatedOneRepMax ??
-                  h.entry.topSet?.estimatedOneRepMax ??
-                  0.0,
-            )
-            .toList();
-        final dates = history.reversed.map((h) => h.date).toList();
-        final entriesList = history.reversed.map((h) => h.entry).toList();
+        // Every session that logged it (a skipped day logged nothing); the
+        // chart shows the last ten.
+        final logs = WorkoutService.instance
+            .historyFor(info.exercise.id, limit: null)
+            .where((h) => !h.entry.isSkipped && h.entry.sets.isNotEmpty)
+            .toList()
+          ..sort((a, b) => a.date.compareTo(b.date));
+        final all = liftHistoryOf(logs);
+        final lift = all?.last(10);
+        final entriesList = [
+          for (final h in logs.sublist(max(0, logs.length - 10))) h.entry,
+        ];
+        final moved = lift != null && lift.points.length > 1
+            ? lift.changeText(_kRecentSessions)
+            : 'Steady';
+        final insights = [
+          // The model's trend line counts skipped days; this one doesn't.
+          for (final t in info.insights)
+            if (!t.contains('e1RM')) t,
+          if (lift != null && moved.startsWith('+'))
+            '${lift.measureName} is up ${moved.substring(1)} over the last ${min(_kRecentSessions, lift.points.length)} sessions.',
+        ];
 
         return DraggableScrollableSheet(
           initialChildSize: 0.75,
@@ -2660,132 +2436,68 @@ class _ExerciseAnalyticsList extends StatelessWidget {
                     children: [
                       const SizedBox(height: KSpacing.md),
 
-                      // Stats bento: varied emphasis — best e1RM leads.
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: _DetailStatBox(
-                                title: 'Best estimated 1RM',
-                                value: '${info.bestE1rm.toStringAsFixed(1)} kg',
-                                emphasis: true,
-                              ),
-                            ),
-                            const SizedBox(width: KSpacing.sm),
-                            Expanded(
-                              child: _DetailStatBox(
-                                title: 'Total sessions',
-                                value: '${info.totalSessions}',
-                              ),
-                            ),
-                          ],
+                      // Best first, then what it adds up to.
+                      if (all != null) ...[
+                        _DetailStatBox(
+                          title: 'Best ${all.measureName.toLowerCase()}',
+                          value: all.measure == LiftMeasure.estimatedMax
+                              ? '${amount(all.bestPoint.value)} kg'
+                              : liftText(all.bestPoint.set),
+                          caption:
+                              '${liftText(all.bestPoint.set)} on ${dayMonth(all.bestPoint.date)}',
+                          emphasis: true,
                         ),
-                      ),
-                      const SizedBox(height: KSpacing.sm),
-                      IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: _DetailStatBox(
-                                title: 'Lifetime volume',
-                                value:
-                                    '${(info.lifetimeVolume / 1000).toStringAsFixed(1)}k kg',
-                              ),
+                        const SizedBox(height: KSpacing.sm),
+                      ],
+                      KEqualHeightRow(
+                        gap: KSpacing.sm,
+                        children: [
+                          _DetailStatBox(
+                            title: 'Sessions',
+                            value: thousands(info.totalSessions),
+                          ),
+                          _DetailStatBox(
+                            title: 'Sets',
+                            value: thousands(info.totalSets),
+                          ),
+                          if (info.lifetimeVolume > 0)
+                            _DetailStatBox(
+                              title: 'Moved in all',
+                              value: '${thousands(info.lifetimeVolume)} kg',
                             ),
-                            const SizedBox(width: KSpacing.sm),
-                            Expanded(
-                              child: _DetailStatBox(
-                                title: 'Best set',
-                                value: info.bestSet != null
-                                    ? '${info.bestSet!.weight.toStringAsFixed(0)}x${info.bestSet!.reps}'
-                                    : '-',
-                              ),
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
                       const SizedBox(height: KSpacing.xl),
 
                       // Insights section
-                      if (info.insights.isNotEmpty) ...[
-                        const _SectionHeader('Insights'),
-                        Column(
-                          children: info.insights.map((insight) {
-                            return Container(
-                              margin: const EdgeInsets.only(
-                                bottom: KSpacing.sm,
-                              ),
-                              padding: const EdgeInsets.all(KSpacing.md),
-                              decoration: BoxDecoration(
-                                color: KColor.ink.withValues(
-                                  alpha: KColor.isDark ? 0.05 : 0.04,
-                                ),
-                                borderRadius: KRadius.sm,
-                                border: Border.all(
-                                  color: KColor.ink.withValues(alpha: 0.14),
-                                ),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  ExcludeSemantics(
-                                    child: Icon(
-                                      Icons.lightbulb_rounded,
-                                      color: KColor.ink,
-                                      size: 16,
-                                    ),
-                                  ),
-                                  const SizedBox(width: KSpacing.sm),
-                                  Expanded(
-                                    child: Text(
-                                      insight,
-                                      style: KText.caption.copyWith(
-                                        fontSize: 13,
-                                        color: KColor.textPrimary,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }).toList(),
-                        ),
+                      if (insights.isNotEmpty) ...[
+                        const _SectionHeader('Worth knowing'),
+                        for (final (i, insight) in insights.indexed) ...[
+                          if (i > 0) const KHairline(),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Text(
+                              insight,
+                              style: KText.body.copyWith(height: 1.45),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: KSpacing.lg),
                       ],
 
                       // Interactive Chart
-                      const _SectionHeader('Estimated 1RM over time'),
-                      if (values.length < 2)
-                        Container(
-                          height: 100,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: KSpacing.lg,
-                          ),
-                          decoration: BoxDecoration(
-                            gradient: KShade.raised(KColor.card),
-                            borderRadius: KRadius.md,
-                            border: Border.all(color: _hairline),
-                          ),
-                          child: Center(
-                            child: Text(
-                              'One more session and the trend shows up here.',
-                              textAlign: TextAlign.center,
-                              style: KText.caption.copyWith(
-                                fontSize: 13,
-                                color: KColor.textSecondary,
-                              ),
-                            ),
+                      _SectionHeader(
+                        '${all?.measureName ?? 'Estimated max'} over time',
+                      ),
+                      if (lift == null || lift.points.length < 2)
+                        Text(
+                          'One more session and the trend shows up here.',
+                          style: KText.body.copyWith(
+                            color: KColor.textSecondary,
                           ),
                         )
                       else
-                        _InteractiveLineChart(
-                          values: values,
-                          dates: dates,
-                          entries: entriesList,
-                        ),
+                        _InteractiveLineChart(lift: lift, entries: entriesList),
                     ],
                   ),
                 ),
@@ -2801,10 +2513,12 @@ class _ExerciseAnalyticsList extends StatelessWidget {
 class _DetailStatBox extends StatelessWidget {
   final String title;
   final String value;
+  final String? caption;
   final bool emphasis;
   const _DetailStatBox({
     required this.title,
     required this.value,
+    this.caption,
     this.emphasis = false,
   });
 
@@ -2833,8 +2547,19 @@ class _DetailStatBox extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             value,
-            style: emphasis ? KText.numMedium.copyWith(fontSize: 20) : _num(16),
+            style: emphasis ? KText.numMedium.copyWith(fontSize: 28) : _num(16),
           ),
+          if (caption != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              caption!,
+              style: KText.caption.copyWith(
+                fontSize: 13,
+                color: KColor.textSecondary,
+                fontFeatures: _kTabular,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -2844,14 +2569,10 @@ class _DetailStatBox extends StatelessWidget {
 // ─── Custom Interactive Line Chart ───────────────────────────────────────────
 
 class _InteractiveLineChart extends StatefulWidget {
-  final List<double> values;
-  final List<DateTime> dates;
-  final List<ExerciseEntry>? entries;
-  const _InteractiveLineChart({
-    required this.values,
-    required this.dates,
-    this.entries,
-  });
+  /// The sessions on the chart, oldest first, and the entry behind each.
+  final LiftHistory lift;
+  final List<ExerciseEntry> entries;
+  const _InteractiveLineChart({required this.lift, required this.entries});
 
   @override
   State<_InteractiveLineChart> createState() => _InteractiveLineChartState();
@@ -2892,28 +2613,28 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
     super.dispose();
   }
 
-  List<int> get _markers {
-    final entries = widget.entries;
-    return [
-      for (var i = 0; i < widget.values.length; i++)
-        if (entries != null && i < entries.length && entries[i].isSubstitution)
-          1
-        else if (entries != null &&
-            i < entries.length &&
-            entries[i].isTemporaryAddition)
-          2
-        else
-          0,
-    ];
-  }
+  /// 1 swapped in, 2 added that day, 3 a new best, 0 an ordinary session.
+  List<int> get _markers => [
+    for (final (i, e) in widget.entries.indexed)
+      if (widget.lift.records.contains(i))
+        3
+      else if (e.isSubstitution)
+        1
+      else if (e.isTemporaryAddition)
+        2
+      else
+        0,
+  ];
 
   @override
   Widget build(BuildContext context) {
-    if (widget.values.isEmpty) return const SizedBox.shrink();
-    final values = widget.values;
+    final lift = widget.lift;
+    final points = lift.points;
+    final values = [for (final p in points) p.value];
     final markers = _markers;
     final hasSubs = markers.contains(1);
     final hasAdded = markers.contains(2);
+    final hasBests = markers.contains(3);
 
     final hi = values.reduce(max);
     final lo = values.reduce(min);
@@ -2966,25 +2687,27 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_formatDate(widget.dates[sel])}: ${values[sel].toStringAsFixed(1)} kg',
+                              '${dayMonth(points[sel].date)}: ${lift.valueText(points[sel])}',
                               style: _num(13),
                             ),
-                            if (widget.entries != null &&
-                                sel < widget.entries!.length) ...[
-                              if (widget.entries![sel].isSubstitution) ...[
-                                const SizedBox(height: 2),
-                                const _MarkerLabel(
-                                  kind: 1,
-                                  text: 'Substituted',
-                                ),
-                              ],
-                              if (widget.entries![sel].isTemporaryAddition) ...[
-                                const SizedBox(height: 2),
-                                const _MarkerLabel(
-                                  kind: 2,
-                                  text: 'Manually added',
-                                ),
-                              ],
+                            const SizedBox(height: 2),
+                            Text(
+                              'From ${liftText(points[sel].set)}',
+                              style: KText.caption.copyWith(
+                                fontFeatures: _kTabular,
+                              ),
+                            ),
+                            if (markers[sel] == 1) ...[
+                              const SizedBox(height: 2),
+                              const _MarkerLabel(kind: 1, text: 'Swapped in'),
+                            ],
+                            if (markers[sel] == 2) ...[
+                              const SizedBox(height: 2),
+                              const _MarkerLabel(kind: 2, text: 'Added that day'),
+                            ],
+                            if (markers[sel] == 3) ...[
+                              const SizedBox(height: 2),
+                              const _MarkerLabel(kind: 3, text: 'New best'),
                             ],
                           ],
                         ),
@@ -3044,9 +2767,9 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
                       // scroll, always clears the readout.
                       return Semantics(
                         label:
-                            'Estimated 1RM chart: ${values.first.toStringAsFixed(1)} kg on '
-                            '${_formatDate(widget.dates.first)} to ${values.last.toStringAsFixed(1)} kg on '
-                            '${_formatDate(widget.dates.last)}, ${plural(values.length, 'session')}',
+                            '${lift.measureName} chart: ${lift.valueText(points.first)} on '
+                            '${dayMonth(points.first.date)} to ${lift.valueText(points.last)} on '
+                            '${dayMonth(points.last.date)}, ${plural(values.length, 'session')}',
                         child: ExcludeSemantics(
                           child: Listener(
                             onPointerDown: (_) => _tickX = null,
@@ -3094,10 +2817,15 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
             child: ExcludeSemantics(
               child: Row(
                 children: [
-                  Text(_formatDate(widget.dates.first), style: axisStyle),
+                  Text(dayMonth(points.first.date), style: axisStyle),
                   Expanded(
                     child: Text(
-                      'kg · e1RM',
+                      switch (lift.measure) {
+                        LiftMeasure.estimatedMax => 'kg',
+                        LiftMeasure.reps => 'reps',
+                        LiftMeasure.time => 'seconds',
+                        LiftMeasure.distance => 'metres',
+                      },
                       textAlign: TextAlign.center,
                       style: KText.caption.copyWith(
                         fontSize: 10.5,
@@ -3105,20 +2833,21 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
                       ),
                     ),
                   ),
-                  Text(_formatDate(widget.dates.last), style: axisStyle),
+                  Text(dayMonth(points.last.date), style: axisStyle),
                 ],
               ),
             ),
           ),
-          if (hasSubs || hasAdded) ...[
+          if (hasSubs || hasAdded || hasBests) ...[
             const SizedBox(height: 10),
             Wrap(
               spacing: KSpacing.md,
               runSpacing: 4,
               children: [
-                if (hasSubs) const _MarkerLabel(kind: 1, text: 'Substituted'),
+                if (hasBests) const _MarkerLabel(kind: 3, text: 'New best'),
+                if (hasSubs) const _MarkerLabel(kind: 1, text: 'Swapped in'),
                 if (hasAdded)
-                  const _MarkerLabel(kind: 2, text: 'Manually added'),
+                  const _MarkerLabel(kind: 2, text: 'Added that day'),
               ],
             ),
           ],
@@ -3152,26 +2881,10 @@ class _InteractiveLineChartState extends State<_InteractiveLineChart>
     if (_selectedIndex != null && mounted) setState(() => _selectedIndex = null);
   }
 
-  String _formatDate(DateTime d) => '${d.day} ${_shortMonth(d.month)}';
-  static String _shortMonth(int m) => [
-    '',
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ][m];
 }
 
-/// Legend / tooltip marker: shape + colour + word (substituted = diamond,
-/// manually added = square).
+/// Legend / tooltip marker: shape + colour + word (swapped in = diamond,
+/// added that day = square, new best = ember dot).
 class _MarkerLabel extends StatelessWidget {
   const _MarkerLabel({required this.kind, required this.text});
   final int kind;
@@ -3179,7 +2892,11 @@ class _MarkerLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = kind == 1 ? KColor.blue : KColor.ember;
+    final color = switch (kind) {
+      1 => KColor.blue,
+      3 => KColor.ember,
+      _ => KColor.textSecondary,
+    };
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -3191,7 +2908,7 @@ class _MarkerLabel extends StatelessWidget {
               height: 7,
               decoration: BoxDecoration(
                 color: color,
-                borderRadius: const BorderRadius.all(Radius.circular(1.5)),
+                borderRadius: BorderRadius.all(Radius.circular(kind == 3 ? 4 : 1.5)),
               ),
             ),
           ),
@@ -3200,9 +2917,9 @@ class _MarkerLabel extends StatelessWidget {
         Text(
           text,
           style: KText.caption.copyWith(
-            fontSize: 11,
-            color: color,
-            fontWeight: FontWeight.w700,
+            fontSize: 12,
+            color: KColor.textSecondary,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
@@ -3343,7 +3060,8 @@ class _LineChartPainter extends _RevealSeriesPainter {
       final kind = i < scene.markers.length ? scene.markers[i] : 0;
       final color = switch (kind) {
         1 => KColor.blue,
-        2 => KColor.ember,
+        2 => KColor.textSecondary,
+        3 => KColor.ember,
         _ => KColor.ink,
       };
       final r = isSelected ? 5.5 : 3.8;
@@ -3355,7 +3073,12 @@ class _LineChartPainter extends _RevealSeriesPainter {
       _dotFill.color = KColor.card;
       _dotStroke.color = isSelected ? KColor.textPrimary : color;
 
-      if (kind == 0) {
+      if (kind == 3) {
+        // A new best: a solid ember point, ringed off the line.
+        canvas.drawCircle(pt, r + 2, _dotFill);
+        _dotFill.color = color;
+        canvas.drawCircle(pt, r, _dotFill);
+      } else if (kind == 0) {
         canvas.drawCircle(pt, r, _dotFill);
         canvas.drawCircle(pt, r, _dotStroke);
       } else {
@@ -3445,6 +3168,11 @@ class _CalendarStripState extends State<_CalendarStrip> {
       }
     }
     final monthOrder = _displayMonth.year * 12 + _displayMonth.month;
+    // Paging stops at this month, or at the latest session if an edit put one
+    // ahead of today (newest first).
+    final latest = widget.sessions.isEmpty ? now : widget.sessions.first.date;
+    final canGoForward =
+        monthOrder < max(now.year * 12 + now.month, latest.year * 12 + latest.month);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -3458,9 +3186,7 @@ class _CalendarStripState extends State<_CalendarStrip> {
         borderRadius: KRadius.xl,
         boxShadow: const [],
         // A month with five rows or six: the card eases to its new height.
-        child: AnimatedSize(
-          duration: KMotion.of(context, KMotion.standard),
-          curve: KMotion.easeOut,
+        child: KEaseSize(
           alignment: Alignment.topCenter,
           child: Column(
             children: [
@@ -3488,7 +3214,7 @@ class _CalendarStripState extends State<_CalendarStrip> {
                     child: Column(
                       children: [
                         KTextMorph(
-                          '${_monthName(_displayMonth.month)} ${_displayMonth.year}',
+                          '${_kMonthsShort[_displayMonth.month]} ${_displayMonth.year}',
                           order: monthOrder,
                           style: KText.h3.copyWith(fontFeatures: _kTabular),
                         ),
@@ -3508,17 +3234,21 @@ class _CalendarStripState extends State<_CalendarStrip> {
                     tooltip: 'Next month',
                     icon: Icon(
                       Icons.chevron_right_rounded,
-                      color: KColor.textSecondary,
+                      color: canGoForward
+                          ? KColor.textSecondary
+                          : KColor.textDisabled,
                     ),
-                    onPressed: () {
-                      KHaptics.select();
-                      setState(
-                        () => _displayMonth = DateTime(
-                          _displayMonth.year,
-                          _displayMonth.month + 1,
-                        ),
-                      );
-                    },
+                    onPressed: !canGoForward
+                        ? null
+                        : () {
+                            KHaptics.select();
+                            setState(
+                              () => _displayMonth = DateTime(
+                                _displayMonth.year,
+                                _displayMonth.month + 1,
+                              ),
+                            );
+                          },
                   ),
                 ],
               ),
@@ -3591,7 +3321,7 @@ class _CalendarStripState extends State<_CalendarStrip> {
                               button: trained,
                               selected: isSelected,
                               label:
-                                  '$day ${_monthName(_displayMonth.month)}'
+                                  '$day ${_kMonthsShort[_displayMonth.month]}'
                                   '${trained ? ', workout logged' : ''}${isToday ? ', today' : ''}',
                               // excludeSemantics drops the detector's tap, so a
                               // screen reader gets it back here.
@@ -3602,59 +3332,58 @@ class _CalendarStripState extends State<_CalendarStrip> {
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onTap: pick,
-                                child: Container(
-                                  constraints: const BoxConstraints(minHeight: 48),
-                                  alignment: Alignment.center,
-                                  child: AnimatedContainer(
-                                    duration: KMotion.of(context, KMotion.quick),
-                                    curve: KMotion.easeOut,
-                                    margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-                                    constraints: const BoxConstraints(minHeight: 40),
-                                    // Selected = ink; trained = an ink tint + dot;
-                                    // today = a hairline ring.
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? KColor.ink
-                                          : trained
-                                          ? KColor.ink.withValues(
-                                              alpha: KColor.isDark ? 0.10 : 0.07,
-                                            )
-                                          : Colors.transparent,
-                                      borderRadius: KRadius.sm,
-                                      border: isToday && !isSelected
-                                          ? Border.all(
-                                              color: KColor.fg.withValues(alpha: 0.45),
-                                            )
-                                          : null,
-                                    ),
-                                    child: Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          '$day',
-                                          style: _num(
-                                            12,
-                                            color: isSelected
-                                                ? KColor.onInk
-                                                : trained
-                                                ? KColor.textPrimary
-                                                : KColor.textMuted,
-                                            weight: trained
-                                                ? FontWeight.w700
-                                                : FontWeight.w400,
-                                          ),
-                                        ),
-                                        if (trained && !isSelected)
-                                          Container(
-                                            margin: const EdgeInsets.only(top: 2),
-                                            width: 4,
-                                            height: 4,
+                                child: SizedBox(
+                                  height: 48,
+                                  // An even circle: as wide as the cell
+                                  // allows, up to 40 dp. (It used to take its
+                                  // width from the digits inside it: a
+                                  // centred box is only as wide as its child.)
+                                  child: Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 1),
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(maxWidth: 40, maxHeight: 40),
+                                        child: AspectRatio(
+                                          aspectRatio: 1,
+                                          child: AnimatedContainer(
+                                            duration: KMotion.of(context, KMotion.quick),
+                                            curve: KMotion.easeOut,
+                                            alignment: Alignment.center,
+                                            // Selected = ink; trained = an ink
+                                            // tint and a bold day; today = a
+                                            // hairline ring.
                                             decoration: BoxDecoration(
-                                              color: KColor.ink,
                                               shape: BoxShape.circle,
+                                              color: isSelected
+                                                  ? KColor.ink
+                                                  : KColor.ink.withValues(
+                                                      alpha: trained
+                                                          ? (KColor.isDark ? 0.16 : 0.12)
+                                                          : 0,
+                                                    ),
+                                              border: isToday && !isSelected
+                                                  ? Border.all(
+                                                      color: KColor.fg.withValues(alpha: 0.45),
+                                                    )
+                                                  : null,
+                                            ),
+                                            child: Text(
+                                              '$day',
+                                              style: _num(
+                                                13,
+                                                color: isSelected
+                                                    ? KColor.onInk
+                                                    : trained
+                                                    ? KColor.textPrimary
+                                                    : KColor.textMuted,
+                                                weight: trained
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w400,
+                                              ),
                                             ),
                                           ),
-                                      ],
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -3672,22 +3401,6 @@ class _CalendarStripState extends State<_CalendarStrip> {
       ),
     );
   }
-
-  static String _monthName(int m) => const [
-    '',
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ][m];
 }
 
 // ─── Sessions Tab ─────────────────────────────────────────────────────────────
@@ -3878,7 +3591,7 @@ class _SessionsTabState extends State<_SessionsTab>
               style: KText.body.copyWith(fontSize: 14),
               cursorColor: KColor.ink,
               decoration: InputDecoration(
-                hintText: 'Search exercise, split, day or notes…',
+                hintText: 'Search lifts, days or notes',
                 hintStyle: KText.body.copyWith(
                   fontSize: 14,
                   color: KColor.textMuted,
@@ -3973,8 +3686,6 @@ class _SessionsTabState extends State<_SessionsTab>
                       itemBuilder: (context, i) => _SessionTile(
                         session: sessions[i],
                         service: widget.service,
-                        isFirst: i == 0,
-                        isLast: i == sessions.length - 1,
                       ),
                     ),
                   ),
@@ -3999,309 +3710,224 @@ class _SessionGroupHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalVol = sessions.fold<double>(
-      0,
-      (s, w) => s + w.totalWorkingVolume,
-    );
+    final moved = sessions.fold<double>(0, (a, w) => a + w.totalVolume);
     return ColoredBox(
       color: KColor.bg,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.lg, KSpacing.lg, 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                // Sentence case: 'This Week' to 'This week'; 'Week of ...'
-                // already reads correctly.
-                child: Text(
-                  title.replaceAll(' Week', ' week'),
-                  style: KText.h3.copyWith(
-                    fontSize: 14,
-                    color: KColor.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: KSpacing.sm),
-            Flexible(
-              child: Text(
-                '${sessions.length} · ${totalVol.toStringAsFixed(0)} kg total',
-                textAlign: TextAlign.end,
-                style: _num(
-                  12,
-                  color: KColor.textMuted,
-                  weight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
+        padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.xl, KSpacing.lg, 2),
+        // Sentence case: 'This Week' to 'This week'; 'Week of ...' already
+        // reads correctly. One session's own row says its numbers.
+        child: _SectionHeader(
+          title.replaceAll(' Week', ' week'),
+          caption: sessions.length < 2
+              ? null
+              : '${plural(sessions.length, 'session')}'
+                    '${moved > 0 ? ', ${thousands(moved)} kg' : ''}',
         ),
       ),
     );
   }
 }
 
-// ─── Session Tile (timeline node + card) ──────────────────────────────────────
+// ─── Session Tile ─────────────────────────────────────────────────────────────
+// One session: its date (once), what the day was, what it added up to, the
+// muscles it worked and its best lift.
 
 class _SessionTile extends StatelessWidget {
   final WorkoutSession session;
   final WorkoutService service;
-  final bool isFirst;
-  final bool isLast;
+
+  /// Off where the date is already the heading (the heatmap's day sheet).
+  final bool showDate;
 
   const _SessionTile({
     required this.session,
     required this.service,
-    this.isFirst = false,
-    this.isLast = false,
+    this.showDate = true,
   });
-
-  String _formatDate(DateTime d) {
-    final days = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final months = [
-      '',
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    return '${days[d.weekday]}, ${months[d.month]} ${d.day}';
-  }
-
-  static const double _rail = 26;
 
   @override
   Widget build(BuildContext context) {
-    final totalSets = session.totalSets;
-    final volume = session.totalWorkingVolume;
-    final duration = session.durationMinutes;
-    final prs = _countPrsInSession();
-    final hasPr = prs > 0;
-    final prLabel = '$prs PR${prs > 1 ? 's' : ''}';
+    final head = headlineOf(session);
+    final minutes = session.durationMinutes;
+    final facts = [
+      '${thousands(head.value)} ${head.unit}',
+      if (!head.unit.startsWith('set')) plural(session.totalSets, 'set'),
+      if (minutes != null) '$minutes min',
+    ];
+    final (bests: bests, top: top) = _read();
+    final name = session.splitDayName.trim().isEmpty
+        ? 'Workout'
+        : session.splitDayName;
+    final muscles = MuscleCrop.distinct([
+      for (final m in musclesOf(session)) m.muscle,
+    ]);
+    // The muscles it worked most; the session's page has them all. Large
+    // text needs the room they take.
+    final roomy = MediaQuery.textScalerOf(context).scale(10) <= 12.5;
+    final shown = !roomy
+        ? 0
+        : MediaQuery.sizeOf(context).width < 390
+        ? 2
+        : 3;
+    final partial = session.status != WorkoutStatus.completed;
 
-    return Stack(
-      children: [
-        // Timeline rail
-        if (!(isFirst && isLast))
-          Positioned(
-            left: 8,
-            top: isFirst ? 22 : 0,
-            bottom: isLast ? null : 0,
-            height: isLast ? 22 : null,
-            // One flat hairline of ink; no fade along the rail.
-            child: Container(
-              width: 1.5,
-              color: KColor.ink.withValues(alpha: KColor.isDark ? 0.24 : 0.2),
-            ),
-          ),
-        // Node: a PR is told by the trophy glyph and the "PR" badge, in ink.
-        // Ember stays for what needs attention (a session still running).
-        Positioned(
-          left: hasPr ? 0 : 3.5,
-          top: hasPr ? 13 : 17.5,
-          child: ExcludeSemantics(
-            child: hasPr
-                ? Container(
-                    width: 18,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: KColor.ink,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: KColor.bg, width: 2),
-                    ),
-                    child: Icon(
-                      Icons.emoji_events_rounded,
-                      size: 11,
-                      color: KColor.onInk,
-                    ),
-                  )
-                : Container(
-                    width: 10.5,
-                    height: 10.5,
-                    decoration: BoxDecoration(
-                      color: KColor.bg,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: KColor.ink, width: 2),
-                    ),
-                  ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: KSpacing.sm),
+      child: Pressable(
+        semanticLabel: '${[
+          name,
+          longDate(session.date),
+          if (partial) 'partial',
+          ...facts,
+          if (top != null) 'top lift ${top.name}, ${liftText(top.set)}',
+          if (bests > 0) plural(bests, 'new best'),
+        ].join(', ')}. Open session',
+        borderRadius: KRadius.lg,
+        scale: 0.98,
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                SessionDetailPage(session: session, service: service),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.only(left: _rail, bottom: KSpacing.sm),
-          child: Pressable(
-            semanticLabel:
-                '${session.splitDayName}, ${_formatDate(session.date)}, '
-                '${whole(volume)} kg, ${plural(totalSets, 'set')}'
-                '${duration != null ? ', $duration minutes' : ''}'
-                '${hasPr ? ', $prLabel' : ''}. Open session',
-            borderRadius: KRadius.lg,
-            scale: 0.98,
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) =>
-                    SessionDetailPage(session: session, service: service),
-              ),
-            ),
-            child: KCard(
-              padding: const EdgeInsets.all(14),
-              borderRadius: KRadius.lg,
-              boxShadow: const [],
-              border: Border.all(color: _hairline),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Date block: flies into the date line of the session's
-                  // own page (SessionHero), and back.
-                  SessionHero(
-                    sessionId: session.id,
-                    child: Container(
-                      width: 44,
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      decoration: BoxDecoration(
-                        color: _insetFill,
-                        borderRadius: KRadius.sm,
-                        border: Border.all(color: _hairline),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '${session.date.day}',
-                            style: _num(17, weight: FontWeight.w800),
-                          ),
-                          Text(
-                            _kMonthsShort[session.date.month],
-                            style: KText.caption.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: KColor.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: KSpacing.md),
-                  Expanded(
-                    child: Column(
+        child: KCard(
+          padding: const EdgeInsets.fromLTRB(KSpacing.lg, 14, KSpacing.lg, 14),
+          borderRadius: KRadius.lg,
+          boxShadow: const [],
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showDate) ...[
+                // The date, once. It flies into the date line of the
+                // session's own page (SessionHero), and back.
+                SessionHero(
+                  sessionId: session.id,
+                  child: _DateBlock(session.date),
+                ),
+                const SizedBox(width: KSpacing.lg),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          session.splitDayName,
-                          style: KText.h3.copyWith(fontSize: 16),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _formatDate(session.date),
-                          style: KText.caption.copyWith(
-                            fontSize: 12,
-                            color: KColor.textMuted,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: KSpacing.sm,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(name, style: KText.h3.copyWith(fontSize: 17, height: 1.25)),
+                                  if (partial) _StatusBadge(session.status),
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 2,
+                                children: [
+                                  for (final (i, f) in facts.indexed)
+                                    Text(
+                                      f,
+                                      style: _num(
+                                        13.5,
+                                        color: i == 0
+                                            ? KColor.textPrimary
+                                            : KColor.textSecondary,
+                                        weight: i == 0
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                      ).copyWith(height: 1.35),
+                                    ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 14,
-                          runSpacing: 6,
-                          children: [
-                            if (duration != null)
-                              _StatChip(
-                                icon: Icons.timer_rounded,
-                                label: '${duration}m',
-                              ),
-                            _StatChip(
-                              icon: Icons.scale_rounded,
-                              label: '${volume.toStringAsFixed(0)} kg',
-                            ),
-                            _StatChip(
-                              icon: Icons.fitness_center_rounded,
-                              label: plural(totalSets, 'set'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            _StatusBadge(session.status),
-                            if (hasPr) _PrBadge(prLabel),
-                          ],
-                        ),
+                        for (final (i, m) in muscles.take(shown).indexed)
+                          Padding(
+                            padding: EdgeInsets.only(left: i == 0 ? KSpacing.sm : 4),
+                            child: MuscleCrop(m, size: 34, radius: KRadius.xs),
+                          ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: KColor.textMuted,
-                    size: 18,
-                  ),
-                ],
+                    if (top != null) ...[
+                      const SizedBox(height: 5),
+                      // The set stays in one piece when the line wraps.
+                      Text(
+                        unbroken('${top.name}, ${liftText(top.set)}'),
+                        style: KText.caption.copyWith(
+                          fontSize: 13,
+                          color: KColor.textSecondary,
+                          fontFeatures: _kTabular,
+                        ),
+                      ),
+                    ],
+                    if (bests > 0) ...[
+                      const SizedBox(height: 7),
+                      _BestsLabel(bests),
+                    ],
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 
-  /// PR counts per session, valid while the workout history is unchanged.
-  /// Counting walks the whole history for every exercise in the session, so
-  /// it must not rerun every time a tile scrolls back into view.
-  static final _prCache = Expando<(DateTime, int)>('sessionPrs');
+  /// Bests per session, valid while the workout history is unchanged.
+  /// Finding them walks the whole history for every exercise in the session,
+  /// so it must not rerun every time a tile scrolls back into view.
+  static final _cache = Expando<(DateTime, _TileFacts)>('sessionTile');
 
-  int _countPrsInSession() {
+  _TileFacts _read() {
     final stamp = service.lastWorkoutsChangedAt;
-    final cached = _prCache[session];
+    final cached = _cache[session];
     if (cached != null && cached.$1 == stamp) return cached.$2;
-    final count = _computePrs();
-    _prCache[session] = (stamp, count);
-    return count;
-  }
-
-  /// The app's one PR rule (WorkoutService.beatsPreviousBest): a lift only
-  /// counts when it beats an earlier best, so a first-ever lift sets the
-  /// baseline and is not a PR.
-  int _computePrs() {
-    int count = 0;
-    for (final entry in session.entries) {
-      final top =
-          entry.topProgressionSet ?? entry.topWorkingSet ?? entry.topSet;
-      if (top == null) continue;
-      final prev = service.bestSetBefore(entry.exercise.id, session.date);
-      if (WorkoutService.beatsPreviousBest(top, prev)) count++;
-    }
-    return count;
+    final bests = sessionBests(session, service);
+    final facts = (bests: bests.length, top: topLiftOf(session));
+    _cache[session] = (stamp, facts);
+    return facts;
   }
 }
 
-class _StatChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  const _StatChip({required this.icon, required this.label});
+typedef _TileFacts = ({int bests, ({String name, SetEntry set})? top});
+
+/// "Mon / 21 / Dec", set like a page of a desk calendar, without a box.
+class _DateBlock extends StatelessWidget {
+  const _DateBlock(this.date);
+  final DateTime date;
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      ExcludeSemantics(child: Icon(icon, color: KColor.textMuted, size: 14)),
-      const SizedBox(width: 4),
-      Text(
-        label,
-        style: _num(13, color: KColor.textSecondary, weight: FontWeight.w600),
+  Widget build(BuildContext context) {
+    final small = KText.caption.copyWith(
+      fontSize: 12,
+      height: 1.2,
+      color: KColor.textSecondary,
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(weekdayShort(date), style: small),
+          const SizedBox(height: 1),
+          Text('${date.day}', style: KText.numMedium.copyWith(fontSize: 26, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 1),
+          Text(_kMonthsShort[date.month], style: small),
+        ],
       ),
-    ],
-  );
+    );
+  }
 }
 
 // ─── SessionHero ──────────────────────────────────────────────────────────────
@@ -4387,15 +4013,82 @@ class SessionDetailPage extends StatefulWidget {
   State<SessionDetailPage> createState() => _SessionDetailPageState();
 }
 
+/// What the page says about its session, worked out from the history once
+/// per change of either.
+class _SessionReport {
+  _SessionReport(this.session, WorkoutService service)
+    : stamp = service.lastWorkoutsChangedAt,
+      bests = sessionBests(session, service),
+      previous = previousOf(session, service),
+      changes = planChangesOf(session),
+      muscles = musclesOf(session),
+      lifts = [
+        for (final e in session.entries)
+          if (e.logicalSets.isNotEmpty)
+            (entry: e, history: liftHistory(e, session.date, service)),
+      ];
+
+  final WorkoutSession session;
+  final DateTime stamp;
+  final List<SessionBest> bests;
+  final WorkoutSession? previous;
+  final List<PlanChange> changes;
+  final List<({String muscle, int sets})> muscles;
+  final List<({ExerciseEntry entry, LiftHistory? history})> lifts;
+
+  SessionBest? bestFor(String exerciseId) {
+    for (final b in bests) {
+      if (b.exerciseId == exerciseId) return b;
+    }
+    return null;
+  }
+
+  /// The other lifts in [entry]'s superset that were done, by name.
+  List<String> partnersOf(ExerciseEntry entry) {
+    final group = entry.exercise.supersetGroupId ?? '';
+    if (group.isEmpty) return const [];
+    return [
+      for (final l in lifts)
+        if (!identical(l.entry, entry) && l.entry.exercise.supersetGroupId == group)
+          l.entry.exercise.name,
+    ];
+  }
+}
+
 class _SessionDetailPageState extends State<SessionDetailPage> {
   late WorkoutSession _currentSession;
   bool _enableRpeTracking = false;
+
+  final _scroll = ScrollController();
+
+  /// The session's name sits big at the top of the page; the bar takes it
+  /// over once that has scrolled away.
+  final _nameInBar = ValueNotifier<bool>(false);
+
+  _SessionReport? _report;
+  _SessionReport get _read {
+    final r = _report;
+    if (r != null &&
+        identical(r.session, _currentSession) &&
+        r.stamp == widget.service.lastWorkoutsChangedAt) {
+      return r;
+    }
+    return _report = _SessionReport(_currentSession, widget.service);
+  }
 
   @override
   void initState() {
     super.initState();
     _currentSession = widget.session;
+    _scroll.addListener(() => _nameInBar.value = _scroll.offset > 72);
     _loadRpeSetting();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _nameInBar.dispose();
+    super.dispose();
   }
 
   void _loadRpeSetting() async {
@@ -4407,135 +4100,20 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
     }
   }
 
-  List<Widget> _buildPlannedList() {
-    final style = KText.caption.copyWith(
-      fontSize: 13,
-      color: KColor.textSecondary,
-      height: 1.35,
+  void _share(_SessionReport report, int minutes) {
+    final session = _currentSession;
+    showWorkoutShareSheet(
+      context,
+      WorkoutShareData.fromSession(
+        session,
+        duration: Duration(minutes: minutes),
+        prCount: report.bests.length,
+        isPr: (id, set) => WorkoutService.beatsPreviousBest(
+          set,
+          widget.service.bestSetBefore(id, session.date),
+        ),
+      ),
     );
-    final list = _currentSession.plannedExercises;
-    if (list == null || list.isEmpty) {
-      final fallback = _currentSession.entries
-          .where((e) => !e.isTemporaryAddition && !e.isSubstitution)
-          .map((e) => e.exercise)
-          .toList();
-      if (fallback.isEmpty) {
-        return [
-          Text(
-            'No plan recorded',
-            style: KText.caption.copyWith(
-              fontSize: 12.5,
-              color: KColor.textMuted,
-            ),
-          ),
-        ];
-      }
-      return List.generate(fallback.length, (index) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(
-            '${index + 1}. ${fallback[index].name}',
-            style: style,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        );
-      });
-    }
-    return List.generate(list.length, (index) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Text(
-          '${index + 1}. ${list[index].name}',
-          style: style,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-      );
-    });
-  }
-
-  List<Widget> _buildExecutedList() {
-    int displayIndex = 1;
-    return _currentSession.entries.map((entry) {
-      final name = entry.exercise.name;
-      String statusText = '';
-      Color statusColor = KColor.textPrimary;
-
-      if (entry.isSkipped) {
-        statusText = ' (Skipped)';
-        statusColor = KColor.danger;
-      } else if (entry.isTemporaryAddition) {
-        statusText = ' (Added)';
-        statusColor = KColor.green;
-      } else if (entry.isSubstitution) {
-        statusText = ' (Replaced)';
-        statusColor = KColor.blue;
-      }
-
-      final idx = displayIndex++;
-
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Text.rich(
-          TextSpan(
-            style: KText.caption.copyWith(fontSize: 13, height: 1.35),
-            children: [
-              TextSpan(
-                text: '$idx. $name',
-                style: TextStyle(
-                  color: entry.isSkipped
-                      ? KColor.textMuted
-                      : KColor.textPrimary,
-                  decoration: entry.isSkipped
-                      ? TextDecoration.lineThrough
-                      : null,
-                ),
-              ),
-              if (statusText.isNotEmpty)
-                TextSpan(
-                  text: statusText,
-                  style: TextStyle(
-                    color: statusColor,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-            ],
-          ),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-      );
-    }).toList();
-  }
-
-  String _formatDate(DateTime d) {
-    const days = [
-      '',
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ];
-    const months = [
-      '',
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
-    ];
-    return '${days[d.weekday]}, ${months[d.month]} ${d.day}, ${d.year}';
   }
 
   // Delete with Undo, no confirmation: the page closes, the workout leaves
@@ -4556,9 +4134,10 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final duration = _currentSession.durationMinutes;
-    final volume = _currentSession.totalWorkingVolume;
+    final report = _read;
+    final minutes = _currentSession.durationMinutes;
     final bottom = MediaQuery.paddingOf(context).bottom + 40;
+    const gap = SizedBox(height: KSpacing.xxxl);
 
     return KPage(
       tone: KTone.train,
@@ -4567,37 +4146,46 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         titleSpacing: 0,
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                _currentSession.splitDayName,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: KText.h3.copyWith(fontSize: 16),
-              ),
+        title: ValueListenableBuilder<bool>(
+          valueListenable: _nameInBar,
+          builder: (context, on, name) => ExcludeSemantics(
+            child: AnimatedOpacity(
+              opacity: on ? 1 : 0,
+              duration: KMotion.of(context, KMotion.quick),
+              curve: KMotion.easeOut,
+              child: name,
             ),
-            const SizedBox(width: KSpacing.sm),
-            _StatusBadge(_currentSession.status),
-          ],
+          ),
+          child: Text(
+            _currentSession.splitDayName,
+            maxLines: 2,
+            style: KText.h3.copyWith(fontSize: 16),
+          ),
         ),
         leading: BackButton(color: KColor.textSecondary),
         actions: [
           TextButton.icon(
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-            icon: Icon(Icons.edit_rounded, color: KColor.textPrimary, size: 16),
+            icon: Icon(Icons.edit_outlined, color: KColor.textPrimary, size: 18),
             label: Text(
               'Edit',
               style: KText.bodyMedium.copyWith(
                 color: KColor.textPrimary,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w600,
               ),
             ),
             onPressed: _openEditSessionScreen,
           ),
+          // The share cards print how long it took, so a session saved
+          // without a time has nothing true to put there.
+          if (minutes != null && report.lifts.isNotEmpty)
+            IconButton(
+              tooltip: 'Share workout',
+              icon: Icon(Icons.ios_share_rounded, color: KColor.textPrimary, size: 20),
+              onPressed: () => _share(report, minutes),
+            ),
           IconButton(
             tooltip: 'Delete workout',
-            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
             icon: Icon(Icons.delete_outline_rounded, color: KColor.textSecondary, size: 20),
             onPressed: _deleteSession,
           ),
@@ -4605,373 +4193,64 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
         ],
       ),
       body: ListView(
+        controller: _scroll,
         padding: EdgeInsets.fromLTRB(
-          KSpacing.lg,
+          KSpacing.xl,
           KSpacing.sm,
-          KSpacing.lg,
+          KSpacing.xl,
           bottom,
         ),
         children: [
-          // Session meta (hero)
           // Fade only: the page itself slides in, and a rise on top of that
           // read as diagonal motion (and moved the hero's landing spot).
-          KReveal(
-            index: 0,
-            rise: 0,
-            child: KCard(
-              padding: const EdgeInsets.all(KSpacing.lg),
-              borderRadius: KRadius.xl,
-              border: Border.all(
-                color: KColor.hairline,
-              ),
+          KReveal(index: 0, rise: 0, child: _SessionHeadline(report: report)),
+          if (report.bests.isNotEmpty) ...[
+            gap,
+            KReveal(
+              index: 1,
+              rise: 0,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Where the history row's date block (or Train's last
-                  // workout chip) lands. One flex-free Text so it can fly,
-                  // and still wraps in place at large text.
-                  SessionHero(
-                    sessionId: _currentSession.id,
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          WidgetSpan(
-                            alignment: PlaceholderAlignment.middle,
-                            child: Padding(
-                              padding: const EdgeInsetsDirectional.only(end: 6),
-                              child: ExcludeSemantics(
-                                child: Icon(
-                                  Icons.event_rounded,
-                                  size: 14,
-                                  color: KColor.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ),
-                          TextSpan(text: _formatDate(_currentSession.date)),
-                        ],
-                      ),
-                      style: KText.caption.copyWith(
-                        color: KColor.textSecondary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: KSpacing.lg),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DetailStat(
-                        label: 'Volume',
-                        value: '${volume.toStringAsFixed(0)} kg',
-                      ),
-                      _DetailStat(
-                        label: 'Total sets',
-                        value: '${_currentSession.totalSets}',
-                      ),
-                      if (duration != null)
-                        _DetailStat(label: 'Duration', value: '${duration}m'),
-                    ],
-                  ),
-                  if (_currentSession.notes != null &&
-                      _currentSession.notes!.isNotEmpty) ...[
-                    const SizedBox(height: KSpacing.md),
-                    Container(height: 1, color: KColor.divider),
-                    const SizedBox(height: KSpacing.md),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ExcludeSemantics(
-                          child: Icon(
-                            Icons.notes_rounded,
-                            color: KColor.textMuted,
-                            size: 15,
-                          ),
-                        ),
-                        const SizedBox(width: KSpacing.sm),
-                        Expanded(
-                          child: Text(
-                            _currentSession.notes!,
-                            style: KText.caption.copyWith(
-                              fontSize: 13.5,
-                              height: 1.45,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  _SectionHeader(report.bests.length == 1 ? 'New best' : 'New bests'),
+                  for (final (i, b) in report.bests.indexed) ...[
+                    if (i > 0) const KHairline(),
+                    _BestRow(best: b),
                   ],
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: KSpacing.lg),
-
-          // Planned vs Executed Structure Section
-          KReveal(
-            index: 1,
-            rise: 0,
-            child: KCard(
-              padding: const EdgeInsets.all(KSpacing.lg),
-              borderRadius: KRadius.lg,
-              boxShadow: const [],
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Planned vs. executed',
-                    style: KText.h3.copyWith(fontSize: 15),
-                  ),
-                  const SizedBox(height: KSpacing.md),
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Planned Workout Column
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Planned',
-                                style: KText.caption.copyWith(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: KColor.textMuted,
-                                ),
-                              ),
-                              const SizedBox(height: KSpacing.sm),
-                              ..._buildPlannedList(),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: KSpacing.md),
-                        VerticalDivider(
-                          width: 1,
-                          thickness: 1,
-                          color: _hairline,
-                        ),
-                        const SizedBox(width: KSpacing.md),
-                        // Executed Workout Column
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Executed',
-                                style: KText.caption.copyWith(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: KColor.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: KSpacing.sm),
-                              ..._buildExecutedList(),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+          ],
+          if (report.muscles.isNotEmpty) ...[
+            gap,
+            KReveal(
+              index: 2,
+              rise: 0,
+              child: _MusclesWorked(muscles: report.muscles),
+            ),
+          ],
+          gap,
+          if (report.lifts.isNotEmpty || report.changes.isNotEmpty)
+            const _SectionHeader('Exercises'),
+          if (report.changes.isNotEmpty) ...[
+            for (final c in report.changes) _PlanChangeLine(change: c),
+            const SizedBox(height: KSpacing.md),
+          ],
+          for (final l in report.lifts)
+            _KeepAlive(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: KSpacing.md),
+                child: SessionExerciseCard(
+                  entry: l.entry,
+                  history: l.history,
+                  best: report.bestFor(l.entry.exercise.id),
+                  supersetWith: report.partnersOf(l.entry),
+                  showEffort: _enableRpeTracking,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: KSpacing.lg),
-
-          KReveal(index: 2, rise: 0, child: _buildProgressionContext()),
-
-          // Exercise breakdown timeline
-          const _SectionHeader('Exercises'),
-          for (final entry in _currentSession.entries)
-            if (!entry.isEmpty || entry.isSkipped || entry.isSubstitution)
-              _ExerciseDetailCard(
-                entry: entry,
-                service: widget.service,
-                sessionDate: _currentSession.date,
-                splitDayName: _currentSession.splitDayName,
-                enableRpeTracking: _enableRpeTracking,
-              ),
         ],
       ),
-    );
-  }
-
-  Widget _buildProgressionContext() {
-    WorkoutSession? prevSession;
-    final sameSplitSessions = widget.service.sessionsForSplitDay(
-      _currentSession.splitDayName,
-    );
-    for (final s in sameSplitSessions) {
-      if (s.date.isBefore(_currentSession.date)) {
-        prevSession = s;
-        break;
-      }
-    }
-
-    int prCount = 0;
-    for (final entry in _currentSession.entries) {
-      final top =
-          entry.topProgressionSet ?? entry.topWorkingSet ?? entry.topSet;
-      if (top == null) continue;
-      final prevBest = widget.service.bestSetBefore(
-        entry.exercise.id,
-        _currentSession.date,
-      );
-      final isPr = WorkoutService.beatsPreviousBest(top, prevBest);
-      if (isPr) prCount++;
-    }
-
-    if (prevSession == null && prCount == 0) {
-      return const SizedBox.shrink();
-    }
-
-    final double curVol = _currentSession.totalWorkingVolume;
-    final double prevVol = prevSession?.totalWorkingVolume ?? 0;
-    final double volDiff = curVol - prevVol;
-    final double volDiffPct = prevVol > 0 ? (volDiff / prevVol * 100) : 0;
-
-    final int curSets = _currentSession.totalSets;
-    final int prevSets = prevSession?.totalSets ?? 0;
-    final int setsDiff = curSets - prevSets;
-    final double setsDiffPct = prevSets > 0
-        ? (setsDiff.toDouble() / prevSets * 100)
-        : 0;
-
-    final int? curDur = _currentSession.durationMinutes;
-    final int? prevDur = prevSession?.durationMinutes;
-    final int durDiff = (curDur != null && prevDur != null)
-        ? (curDur - prevDur)
-        : 0;
-    final double durDiffPct = (prevDur != null && prevDur > 0)
-        ? (durDiff.toDouble() / prevDur * 100)
-        : 0;
-
-    String formatSign(double val) =>
-        val >= 0 ? '+${val.toStringAsFixed(0)}%' : '${val.toStringAsFixed(0)}%';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _SectionHeader('Compared with last time'),
-        KCard(
-          padding: const EdgeInsets.all(KSpacing.lg),
-          borderRadius: KRadius.lg,
-          boxShadow: const [],
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (prevSession != null) ...[
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: KSpacing.sm,
-                  runSpacing: 4,
-                  children: [
-                    Text(
-                      'vs. last ${_currentSession.splitDayName} session',
-                      style: KText.caption.copyWith(
-                        fontSize: 13,
-                        color: KColor.textSecondary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Text(
-                      '${prevSession.date.day}/${prevSession.date.month}/${prevSession.date.year}',
-                      style: _num(
-                        12,
-                        color: KColor.textSecondary,
-                        weight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: KSpacing.md),
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _ProgressionIndicatorCard(
-                        title: 'Volume',
-                        pctText: formatSign(volDiffPct),
-                        detailText:
-                            '${volDiff.abs().toStringAsFixed(0)} kg ${volDiff >= 0 ? 'more' : 'less'}',
-                        isPositive: volDiff >= 0,
-                      ),
-                      const SizedBox(width: KSpacing.sm),
-                      _ProgressionIndicatorCard(
-                        title: 'Sets',
-                        pctText: formatSign(setsDiffPct),
-                        detailText:
-                            '${setsDiff.abs()} set${setsDiff.abs() == 1 ? '' : 's'} ${setsDiff >= 0 ? 'more' : 'less'}',
-                        isPositive: setsDiff >= 0,
-                      ),
-                      if (curDur != null && prevDur != null) ...[
-                        const SizedBox(width: KSpacing.sm),
-                        _ProgressionIndicatorCard(
-                          title: 'Duration',
-                          pctText: formatSign(durDiffPct),
-                          detailText:
-                              '${durDiff.abs()} min ${durDiff >= 0 ? 'longer' : 'shorter'}',
-                          isPositive: durDiff >= 0,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-              if (prCount > 0) ...[
-                if (prevSession != null) ...[
-                  const SizedBox(height: KSpacing.md),
-                  Container(height: 1, color: KColor.divider),
-                  const SizedBox(height: KSpacing.md),
-                ],
-                Container(
-                  padding: const EdgeInsets.all(KSpacing.md),
-                  decoration: BoxDecoration(
-                    color: KColor.ember.withValues(
-                      alpha: KColor.isDark ? 0.08 : 0.07,
-                    ),
-                    borderRadius: KRadius.md,
-                    border: Border.all(
-                      color: KColor.ember.withValues(alpha: 0.30),
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _IconTile(
-                        icon: Icons.emoji_events_rounded,
-                        color: KColor.ember,
-                        size: 32,
-                      ),
-                      const SizedBox(width: KSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '$prCount personal record${prCount == 1 ? '' : 's'} broken',
-                              style: KText.h3.copyWith(fontSize: 15),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'New bests in this one. Keep building.',
-                              style: KText.caption.copyWith(
-                                fontSize: 12.5,
-                                color: KColor.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: KSpacing.xxl),
-      ],
     );
   }
 
@@ -4991,103 +4270,325 @@ class _SessionDetailPageState extends State<SessionDetailPage> {
   }
 }
 
-class _ProgressionIndicatorCard extends StatelessWidget {
-  final String title;
-  final String pctText;
-  final String detailText;
-  final bool isPositive;
-
-  const _ProgressionIndicatorCard({
-    required this.title,
-    required this.pctText,
-    required this.detailText,
-    required this.isPositive,
-  });
+/// The top of a session's page: the day, what it was, and what it moved,
+/// big; then what changed since last time in one sentence, and how long,
+/// how many sets and how many new bests.
+class _SessionHeadline extends StatelessWidget {
+  const _SessionHeadline({required this.report});
+  final _SessionReport report;
 
   @override
   Widget build(BuildContext context) {
-    final displayColor = isPositive ? KColor.green : KColor.danger;
-    return Expanded(
-      child: Semantics(
-        container: true,
-        label: '$title $pctText, $detailText',
-        excludeSemantics: true,
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: KColor.bg.withValues(alpha: KColor.isDark ? 0.6 : 1),
-            borderRadius: KRadius.sm,
-            border: Border.all(color: _hairline),
+    final session = report.session;
+    final head = headlineOf(session);
+    final name = session.splitDayName.trim();
+    final minutes = session.durationMinutes;
+    final bests = report.bests.length;
+    final before = report.previous;
+    final notes = session.notes?.trim() ?? '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Where the history row's date (or Train's last workout chip) lands.
+        // One flex-free Text so it can fly, and still wraps at large text.
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: SessionHero(
+            sessionId: session.id,
+            child: Text(
+              longDate(session.date),
+              style: KText.bodyMedium.copyWith(color: KColor.textSecondary),
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        const SizedBox(height: 2),
+        Wrap(
+          spacing: KSpacing.md,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Semantics(
+              container: true,
+              header: true,
+              child: Text(
+                name.isEmpty ? 'Workout' : name,
+                style: KText.display.copyWith(fontSize: 34),
+              ),
+            ),
+            if (session.status != WorkoutStatus.completed)
+              _StatusBadge(session.status),
+          ],
+        ),
+        const SizedBox(height: KSpacing.xl),
+        Semantics(
+          container: true,
+          label: '${thousands(head.value)} ${head.unit == 'kg' ? 'kilograms moved' : head.unit}',
+          excludeSemantics: true,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                title,
-                style: KText.caption.copyWith(
-                  fontSize: 12,
-                  color: KColor.textSecondary,
+              // Rolls to its new value when an edit changes it.
+              Flexible(
+                child: KRollingNumber.int(
+                  head.value,
+                  style: KText.display.copyWith(fontSize: 72, height: 1, letterSpacing: -3),
+                  alignment: AlignmentDirectional.centerStart,
                 ),
               ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  Icon(
-                    isPositive
-                        ? Icons.trending_up_rounded
-                        : Icons.trending_down_rounded,
-                    color: displayColor,
-                    size: 14,
-                  ),
-                  const SizedBox(width: 3),
-                  Flexible(
-                    child: Text(
-                      pctText,
-                      style: _num(
-                        14.5,
-                        color: displayColor,
-                        weight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 2),
+              const SizedBox(width: KSpacing.sm),
               Text(
-                detailText,
-                style: KText.caption.copyWith(
-                  fontSize: 11,
-                  color: KColor.textSecondary,
-                  fontFeatures: _kTabular,
-                ),
+                head.unit,
+                style: KText.display.copyWith(fontSize: 22, color: KColor.textSecondary),
               ),
             ],
           ),
+        ),
+        const SizedBox(height: KSpacing.sm),
+        Text(
+          before == null
+              ? 'The first ${name.isEmpty ? 'one' : name} in your log.'
+              : unbroken(comparedWith(session, before)),
+          style: KText.body.copyWith(fontSize: 15, height: 1.45, color: KColor.textSecondary),
+        ),
+        const SizedBox(height: KSpacing.xl),
+        const KHairline(),
+        const SizedBox(height: KSpacing.lg),
+        KEqualHeightRow(
+          gap: KSpacing.xxl,
+          ruleColor: KColor.divider,
+          children: [
+            if (minutes != null) _HeadlineCell(minutes, 'min'),
+            // Skipped when the big number already is the set count.
+            if (!head.unit.startsWith('set'))
+              _HeadlineCell(session.totalSets, session.totalSets == 1 ? 'set' : 'sets'),
+            if (bests > 0)
+              _HeadlineCell(bests, bests == 1 ? 'new best' : 'new bests')
+            else
+              _HeadlineCell(
+                report.lifts.length,
+                report.lifts.length == 1 ? 'exercise' : 'exercises',
+              ),
+          ],
+        ),
+        if (notes.isNotEmpty) ...[
+          const SizedBox(height: KSpacing.lg),
+          const KHairline(),
+          const SizedBox(height: KSpacing.md),
+          Text(notes, style: KText.body.copyWith(fontSize: 15)),
+        ],
+      ],
+    );
+  }
+}
+
+/// One figure under the headline, over its unit.
+class _HeadlineCell extends StatelessWidget {
+  const _HeadlineCell(this.value, this.unit);
+  final int value;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    label: '${thousands(value)} $unit',
+    excludeSemantics: true,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        KRollingNumber.int(
+          value,
+          style: KText.numMedium.copyWith(fontSize: 30, fontWeight: FontWeight.w700),
+          alignment: AlignmentDirectional.centerStart,
+        ),
+        const SizedBox(height: 2),
+        Text(unit, style: KText.caption.copyWith(fontSize: 13)),
+      ],
+    ),
+  );
+}
+
+/// A new best, set the way the finish screen sets it: an ember tick, the
+/// lift, that day's set large and the set it beat.
+class _BestRow extends StatelessWidget {
+  const _BestRow({required this.best});
+  final SessionBest best;
+
+  @override
+  Widget build(BuildContext context) {
+    final set = KText.numMedium.copyWith(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.5, wordSpacing: 1);
+    final name = Text(
+      best.name,
+      style: KText.bodyMedium.copyWith(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600),
+    );
+    Widget figures({required bool stacked}) => Column(
+      crossAxisAlignment: stacked ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+      children: [
+        Text(liftText(best.set), style: set),
+        const SizedBox(height: 3),
+        Text(
+          'beat ${liftText(best.previous)}',
+          style: KText.caption.copyWith(fontSize: 12.5, fontFeatures: _kTabular),
+        ),
+      ],
+    );
+    return Semantics(
+      container: true,
+      label: '${best.name}, ${liftText(best.set)}, beat ${liftText(best.previous)}',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // Side by side while there is room; the figures drop under the
+            // name at large text or on a narrow phone.
+            final stacked = !SessionExerciseCard.fitsBeside(
+              context,
+              width: box.maxWidth - 28,
+              figure: liftText(best.set),
+              style: set,
+            );
+            return Row(
+              children: [
+                Container(
+                  width: 4,
+                  height: 40,
+                  decoration: BoxDecoration(borderRadius: KRadius.pill, color: KColor.ember),
+                ),
+                const SizedBox(width: KSpacing.md),
+                Expanded(
+                  child: stacked
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [name, const SizedBox(height: 4), figures(stacked: true)],
+                        )
+                      : name,
+                ),
+                if (!stacked) ...[
+                  const SizedBox(width: KSpacing.md),
+                  figures(stacked: false),
+                ],
+              ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _DetailStat extends StatelessWidget {
-  final String label;
-  final String value;
-  const _DetailStat({required this.label, required this.value});
+/// The body front and back, each muscle as bright as its share of the work,
+/// and the working sets behind it.
+class _MusclesWorked extends StatelessWidget {
+  const _MusclesWorked({required this.muscles});
+  final List<({String muscle, int sets})> muscles;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-    child: Column(
+  Widget build(BuildContext context) {
+    final most = muscles.first.sets;
+    final heat = {
+      for (final m in muscles)
+        if (MuscleThumb.canShow(m.muscle)) m.muscle: max(0.15, m.sets / most),
+    };
+    final list = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, m) in muscles.indexed) ...[
+          if (i > 0) const SizedBox(height: KSpacing.md),
+          Semantics(
+            container: true,
+            label: '${m.muscle}, ${plural(m.sets, 'working set')}',
+            excludeSemantics: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(m.muscle, style: KText.bodyMedium.copyWith(height: 1.3)),
+                    ),
+                    const SizedBox(width: KSpacing.sm),
+                    Text('${m.sets}', style: _num(14)),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                LoadBar(share: m.sets / most, color: KColor.ink),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+    // The list beside it says the same in words.
+    final map = ExcludeSemantics(
+      child: MuscleBodyMap(
+        view: BodyView.sideBySide,
+        muscleHeatmap: heat,
+        height: 168,
+      ),
+    );
+    // Large text: the list needs the whole width, so the body sits over it.
+    final stacked = MediaQuery.textScalerOf(context).scale(10) > 13;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _SectionHeader('Muscles worked', caption: 'Working sets'),
+        const SizedBox(height: KSpacing.xs),
+        if (heat.isEmpty)
+          list
+        else if (stacked) ...[
+          Center(child: SizedBox(width: 220, child: map)),
+          const SizedBox(height: KSpacing.lg),
+          list,
+        ] else
+          Row(
+            children: [
+              SizedBox(width: 196, child: map),
+              const SizedBox(width: KSpacing.xl),
+              Expanded(child: list),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// One thing that went differently from the plan, in a sentence.
+class _PlanChangeLine extends StatelessWidget {
+  const _PlanChangeLine({required this.change});
+  final PlanChange change;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: KText.caption.copyWith(
-            fontSize: 12,
-            color: KColor.textSecondary,
+        // Set on the first line, and as tall as it at any text size.
+        ExcludeSemantics(
+          child: SizedBox(
+            height: MediaQuery.textScalerOf(context).scale(14) * 1.45,
+            child: Icon(
+              switch (change.kind) {
+                PlanChangeKind.skipped => Icons.redo_rounded,
+                PlanChangeKind.missed => Icons.remove_rounded,
+                PlanChangeKind.swapped => Icons.swap_horiz_rounded,
+                PlanChangeKind.added => Icons.add_rounded,
+              },
+              size: 17,
+              color: KColor.textMuted,
+            ),
           ),
         ),
-        const SizedBox(height: 4),
-        Text(value, style: KText.numMedium.copyWith(fontSize: 22)),
+        const SizedBox(width: KSpacing.sm),
+        Expanded(
+          child: Text(
+            change.text,
+            style: KText.body.copyWith(height: 1.45, color: KColor.textSecondary),
+          ),
+        ),
       ],
     ),
   );
@@ -5378,7 +4879,7 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
                 const SizedBox(height: 6),
                 Pressable(
                   semanticLabel:
-                      'Workout date ${_date.day}/${_date.month}/${_date.year}. Change date',
+                      'Workout date ${longDate(_date)}. Change date',
                   borderRadius: KRadius.sm,
                   scale: 0.98,
                   onTap: _selectDate,
@@ -5405,7 +4906,7 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            '${_date.day}/${_date.month}/${_date.year}',
+                            longDate(_date),
                             style: _num(14),
                           ),
                         ),
@@ -5422,7 +4923,7 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
                   ),
                 ),
                 const SizedBox(height: KSpacing.lg),
-                Text('Duration (mins)', style: _formLabel),
+                Text('How long it took', style: _formLabel),
                 const SizedBox(height: 6),
                 TextField(
                   controller: _durationCtrl,
@@ -5629,12 +5130,22 @@ class _EditSessionScreenState extends State<_EditSessionScreen> {
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
-                items: SetType.values.map((t) {
-                  return DropdownMenuItem(
-                    value: t,
-                    child: Text(t.shortLabel),
-                  );
-                }).toList(),
+                // The row only has room for a letter; the menu says the word.
+                menuWidth: 148,
+                selectedItemBuilder: (context) => [
+                  for (final t in SetType.values)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(t.shortLabel, semanticsLabel: '${t.label} set'),
+                    ),
+                ],
+                items: [
+                  for (final t in SetType.values)
+                    DropdownMenuItem(
+                      value: t,
+                      child: Text('${t.label} set', style: KText.bodyMedium),
+                    ),
+                ],
                 onChanged: (newType) {
                   if (newType == null) return;
                   KHaptics.select();
@@ -5903,374 +5414,7 @@ class _EditTextFieldState extends State<_EditTextField> {
   }
 }
 
-// ─── Exercise Detail Card ─────────────────────────────────────────────────────
-
-class _ExerciseDetailCard extends StatelessWidget {
-  final ExerciseEntry entry;
-  final WorkoutService service;
-  final DateTime sessionDate;
-  final String splitDayName;
-  final bool enableRpeTracking;
-
-  const _ExerciseDetailCard({
-    required this.entry,
-    required this.service,
-    required this.sessionDate,
-    required this.splitDayName,
-    required this.enableRpeTracking,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final topSet =
-        entry.topProgressionSet ?? entry.topWorkingSet ?? entry.topSet;
-    final prevBest = service.bestSetBefore(entry.exercise.id, sessionDate);
-    final isPr =
-        !entry.isSkipped &&
-        topSet != null &&
-        WorkoutService.beatsPreviousBest(topSet, prevBest);
-
-    final badges = <Widget>[
-      if (entry.isSkipped)
-        _Badge(
-          label: entry.skipReason != null && entry.skipReason!.isNotEmpty
-              ? 'Skipped: ${entry.skipReason}'
-              : 'Skipped',
-          color: KColor.danger,
-          icon: Icons.block_rounded,
-        ),
-      if (entry.isSubstitution)
-        _Badge(
-          label: entry.substitutedForExerciseName != null
-              ? 'Substituted for ${entry.substitutedForExerciseName}'
-              : 'Substituted',
-          color: KColor.blue,
-          icon: Icons.swap_horiz_rounded,
-        ),
-      if (entry.isTemporaryAddition)
-        _Badge(
-          label: 'Manually added',
-          color: KColor.green,
-          icon: Icons.add_circle_outline_rounded,
-        ),
-      if (!entry.isSkipped && entry.logicalSets.isNotEmpty)
-        entry.isCompleted
-            ? _Badge(
-                label: 'Trained',
-                color: KColor.green,
-                icon: Icons.check_rounded,
-              )
-            : _Badge(
-                label: 'Logged',
-                color: KColor.textMuted,
-                icon: Icons.edit_note_rounded,
-              ),
-      if (isPr) const _PrBadge('New PR'),
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: KCard(
-        padding: const EdgeInsets.all(14),
-        borderRadius: KRadius.lg,
-        boxShadow: const [],
-        border: Border.all(
-          color: isPr ? KColor.ember.withValues(alpha: 0.40) : _hairline,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(entry.exercise.name, style: KText.h3.copyWith(fontSize: 15.5)),
-            const SizedBox(height: 2),
-            Text(
-              entry.exercise.muscleGroup,
-              style: KText.caption.copyWith(
-                fontSize: 12,
-                color: KColor.textSecondary,
-              ),
-            ),
-            if (badges.isNotEmpty) ...[
-              const SizedBox(height: KSpacing.sm),
-              Wrap(spacing: 6, runSpacing: 6, children: badges),
-            ],
-            const SizedBox(height: 10),
-            if (entry.isSkipped)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4.0),
-                child: Text(
-                  'Skipped this session.',
-                  style: KText.caption.copyWith(
-                    fontSize: 12.5,
-                    color: KColor.textSecondary,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              )
-            else ...[
-              // Hierarchical set list
-              for (int i = 0; i < entry.logicalSets.length; i++) ...[
-                Builder(
-                  builder: (context) {
-                    final group = entry.logicalSets[i];
-                    final set = group.mainSet;
-                    final typeColor = _setTypeColor(set.setType);
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Container(
-                                constraints: const BoxConstraints(minWidth: 24),
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: typeColor.withValues(
-                                    alpha: KColor.isDark ? 0.14 : 0.1,
-                                  ),
-                                  borderRadius: const BorderRadius.all(
-                                    Radius.circular(6),
-                                  ),
-                                ),
-                                child: Text(
-                                  set.setType.shortLabel,
-                                  style: KText.caption.copyWith(
-                                    color: typeColor,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: KSpacing.sm),
-                              Expanded(
-                                child: Wrap(
-                                  spacing: KSpacing.sm,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Text(
-                                      '${set.loadLabel} × ${plural(set.reps, 'rep')}',
-                                      style: _num(
-                                        14,
-                                        color: KColor.textPrimary,
-                                        weight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    if (enableRpeTracking && set.rpe != null)
-                                      Text(
-                                        'RPE ${set.rpe!.toStringAsFixed(1)}',
-                                        style: _num(
-                                          11.5,
-                                          color: KColor.textMuted,
-                                          weight: FontWeight.w500,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: KSpacing.sm),
-                              Text(
-                                '${set.estimatedOneRepMax.toStringAsFixed(1)} e1RM',
-                                style: _num(
-                                  11.5,
-                                  color: KColor.textMuted,
-                                  weight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (group.subSets.isNotEmpty) ...[
-                            for (int d = 0; d < group.subSets.length; d++) ...[
-                              Builder(
-                                builder: (context) {
-                                  final drop = group.subSets[d];
-                                  return Padding(
-                                    padding: const EdgeInsets.only(
-                                      left: 18,
-                                      top: 4,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        ExcludeSemantics(
-                                          child: Icon(
-                                            Icons
-                                                .subdirectory_arrow_right_rounded,
-                                            color: KColor.ember,
-                                            size: 14,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 5,
-                                            vertical: 1,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: KColor.ember.withValues(
-                                              alpha: 0.15,
-                                            ),
-                                            borderRadius:
-                                                const BorderRadius.all(
-                                                  Radius.circular(5),
-                                                ),
-                                          ),
-                                          child: Text(
-                                            group.subSets.length > 1
-                                                ? 'Drop ${d + 1}'
-                                                : 'Drop',
-                                            style: KText.caption.copyWith(
-                                              color: KColor.ember,
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w800,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Expanded(
-                                          child: Text(
-                                            '${drop.loadLabel} × ${plural(drop.reps, 'rep')}',
-                                            style: _num(
-                                              13,
-                                              color: KColor.textSecondary,
-                                              weight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: KSpacing.sm),
-                                        Text(
-                                          '${drop.volume.toStringAsFixed(0)} kg',
-                                          style: _num(
-                                            11,
-                                            color: KColor.textMuted,
-                                            weight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
-                              ),
-                            ],
-                          ],
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ],
-              // e1RM trend for this exercise
-              const SizedBox(height: 6),
-              _ExerciseSparkline(
-                exerciseId: entry.exercise.id,
-                service: service,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Color _setTypeColor(SetType t) => switch (t) {
-    SetType.normal => KColor.ink,
-    SetType.warmUp => KColor.blue,
-    SetType.dropSet => KColor.ember,
-  };
-}
-
-// ─── Exercise Sparkline (e1RM trend) ─────────────────────────────────────────
-
-class _ExerciseSparkline extends StatelessWidget {
-  final String exerciseId;
-  final WorkoutService service;
-
-  const _ExerciseSparkline({required this.exerciseId, required this.service});
-
-  @override
-  Widget build(BuildContext context) {
-    final history = service.exerciseOneRmTrend(exerciseId, limit: 6);
-    if (history.isEmpty || history.every((v) => v == 0)) {
-      return const SizedBox.shrink();
-    }
-    final maxVal = history.reduce(max);
-    if (maxVal == 0) return const SizedBox.shrink();
-
-    return Semantics(
-      label: 'e1RM history, latest ${history.last.toStringAsFixed(1)} kg',
-      excludeSemantics: true,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        decoration: BoxDecoration(
-          color: KColor.bg.withValues(alpha: 0.5),
-          borderRadius: KRadius.sm,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'e1RM history',
-                    style: KText.caption.copyWith(
-                      fontSize: 11,
-                      color: KColor.textMuted,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  SizedBox(
-                    height: 24,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: history
-                          .map(
-                            (v) => Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 1.5,
-                                ),
-                                child: Container(
-                                  height: v == 0
-                                      ? 3
-                                      : (v / maxVal * 22)
-                                            .clamp(3, 22)
-                                            .toDouble(),
-                                  decoration: BoxDecoration(
-                                    color: v == history.last
-                                        ? KColor.ink
-                                        : KColor.fg.withValues(
-                                            alpha: KColor.isDark ? 0.14 : 0.12,
-                                          ),
-                                    borderRadius: const BorderRadius.vertical(
-                                      top: Radius.circular(3),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: KSpacing.md),
-            Text(
-              '${history.last.toStringAsFixed(1)} kg',
-              style: _num(13, color: KColor.textPrimary),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+// ─── Training habits ──────────────────────────────────────────────────────────
 
 class _ConsistencyDashboardCard extends StatelessWidget {
   final WorkoutHistoryViewModel vm;
@@ -6278,99 +5422,51 @@ class _ConsistencyDashboardCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final gap = vm.averageDaysBetweenWorkouts;
+    final perWeek = amount(vm.workoutsPerWeek);
     return KCard(
-      padding: const EdgeInsets.all(KSpacing.lg),
+      padding: const EdgeInsets.fromLTRB(KSpacing.lg, KSpacing.lg, KSpacing.lg, 6),
       borderRadius: KRadius.lg,
       boxShadow: const [],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              _IconTile(
-                icon: Icons.analytics_outlined,
-                color: KColor.ink,
-                size: 26,
-              ),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: Text(
-                  'Consistency',
-                  style: KText.caption.copyWith(
-                    color: KColor.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: KSpacing.lg),
           // Lead metric: cadence, the number that drives everything else.
           Semantics(
             container: true,
-            label:
-                'Workouts per week: ${vm.workoutsPerWeek.toStringAsFixed(1)}',
+            label: '$perWeek workouts a week',
             excludeSemantics: true,
             child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
-                Text(
-                  vm.workoutsPerWeek.toStringAsFixed(1),
-                  style: KText.numDisplay.copyWith(fontSize: 38),
-                ),
+                Text(perWeek, style: KText.numDisplay.copyWith(fontSize: 40)),
                 const SizedBox(width: KSpacing.sm),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      'workouts a week',
-                      style: KText.caption.copyWith(
-                        fontSize: 13,
-                        color: KColor.textSecondary,
-                      ),
-                    ),
+                  child: Text(
+                    perWeek == '1' ? 'workout a week' : 'workouts a week',
+                    style: KText.body.copyWith(color: KColor.textSecondary),
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(height: KSpacing.md),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _ConsistencyMetricBox(
-                  title: 'Average gap',
-                  value: vm.averageDaysBetweenWorkouts == 0
-                      ? '-'
-                      : '${vm.averageDaysBetweenWorkouts.toStringAsFixed(1)}d',
-                  icon: Icons.hourglass_empty_rounded,
-                  color: KColor.textSecondary,
-                ),
-                const SizedBox(width: KSpacing.sm),
-                _ConsistencyMetricBox(
-                  title: 'Days off plan',
-                  value: '${vm.missedPlannedWorkouts}',
-                  icon: Icons.event_busy_rounded,
-                  color: KColor.textSecondary,
-                  subtitle: 'Life happens. The next one counts.',
-                ),
-              ],
-            ),
+          const KHairline(),
+          _HabitRow(
+            'Usual gap between workouts',
+            gap == 0 ? 'Not enough yet' : '${amount(gap)} ${amount(gap) == '1' ? 'day' : 'days'}',
           ),
-          const SizedBox(height: KSpacing.sm),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _ConsistencyMetricBox(
-                  title: 'Most common day',
-                  value: vm.mostCommonTrainingDay,
-                  icon: Icons.star_border_rounded,
-                  color: KColor.ink,
-                ),
-              ],
-            ),
+          const KHairline(),
+          _HabitRow(
+            'Most common day',
+            vm.mostCommonTrainingDay == 'N/A' ? 'None yet' : vm.mostCommonTrainingDay,
+          ),
+          const KHairline(),
+          _HabitRow(
+            'Planned days missed',
+            '${vm.missedPlannedWorkouts}',
+            note: vm.missedPlannedWorkouts == 0 ? null : 'Life happens. The next one counts.',
           ),
         ],
       ),
@@ -6378,188 +5474,134 @@ class _ConsistencyDashboardCard extends StatelessWidget {
   }
 }
 
-class _ConsistencyMetricBox extends StatelessWidget {
+/// A habit and its value on one line.
+class _HabitRow extends StatelessWidget {
+  const _HabitRow(this.title, this.value, {this.note});
   final String title;
   final String value;
-  final IconData icon;
-  final Color color;
-  final String? subtitle;
-
-  const _ConsistencyMetricBox({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-    this.subtitle,
-  });
+  final String? note;
 
   @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Semantics(
-        container: true,
-        label: '$title: $value${subtitle != null ? ', $subtitle' : ''}',
-        excludeSemantics: true,
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: KColor.bg.withValues(alpha: KColor.isDark ? 0.6 : 1),
-            borderRadius: KRadius.md,
-            border: Border.all(color: _hairline),
-          ),
-          child: Row(
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    label: '$title: $value${note != null ? '. $note' : ''}',
+    excludeSemantics: true,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: KSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _IconTile(icon: icon, color: color, size: 28),
-              const SizedBox(width: KSpacing.sm),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: KText.caption.copyWith(
-                        fontSize: 12,
-                        color: KColor.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(value, style: _num(16)),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 1),
-                      Text(
-                        subtitle!,
-                        style: KText.caption.copyWith(
-                          fontSize: 11,
-                          color: KColor.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
+                flex: 3,
+                child: Text(title, style: KText.body.copyWith(height: 1.35)),
+              ),
+              const SizedBox(width: KSpacing.md),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  value,
+                  textAlign: TextAlign.end,
+                  style: _num(14.5).copyWith(height: 1.3),
                 ),
               ),
             ],
           ),
-        ),
+          if (note != null)
+            Text(note!, style: KText.caption.copyWith(fontSize: 12.5)),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
+
+// ─── Exercise rankings ────────────────────────────────────────────────────────
 
 class _ExerciseRankingsCard extends StatelessWidget {
   final WorkoutHistoryViewModel vm;
   const _ExerciseRankingsCard({required this.vm});
 
+  /// The lift that climbed most over its last few sessions, by estimated
+  /// max; null when none climbed.
+  ({ExerciseAnalyticInfo info, String change})? _climbing() {
+    ExerciseAnalyticInfo? best;
+    var most = 0.0;
+    for (final info in vm.exerciseAnalytics) {
+      final lift = _recentLift(vm, info.exercise.id);
+      if (lift == null || lift.measure != LiftMeasure.estimatedMax) continue;
+      final change = lift.changeOver(_kRecentSessions);
+      if (change > most + 0.05) {
+        most = change;
+        best = info;
+      }
+    }
+    return best == null ? null : (info: best, change: 'up ${amount(most)} kg');
+  }
+
   @override
   Widget build(BuildContext context) {
-    final hasRankings =
-        vm.mostTrainedExercise != null ||
-        vm.highestVolumeExercise != null ||
-        vm.strongestExercise != null;
-
-    if (!hasRankings) {
-      return KCard(
-        padding: const EdgeInsets.all(KSpacing.lg),
-        borderRadius: KRadius.lg,
-        boxShadow: const [],
-        child: Center(
-          child: Text(
-            'Rankings show up after a few sessions with logged exercises.',
-            textAlign: TextAlign.center,
-            style: KText.caption.copyWith(
-              fontSize: 13,
-              color: KColor.textSecondary,
-            ),
-          ),
+    final climbing = _climbing();
+    final rows = [
+      if (vm.mostTrainedExercise case final e?)
+        _RankingRow(
+          title: 'Trained most',
+          exercise: e.exercise,
+          score: plural(e.totalSessions, 'session'),
         ),
-      );
-    }
+      if (vm.highestVolumeExercise case final e? when e.lifetimeVolume > 0)
+        _RankingRow(
+          title: 'Most weight moved',
+          exercise: e.exercise,
+          score: '${thousands(e.lifetimeVolume)} kg',
+        ),
+      if (vm.strongestExercise case final e? when e.bestE1rm > 0)
+        _RankingRow(
+          title: 'Strongest, by estimated max',
+          exercise: e.exercise,
+          score: '${amount(e.bestE1rm)} kg',
+        ),
+      if (climbing != null)
+        _RankingRow(
+          title: 'Climbing fastest lately',
+          exercise: climbing.info.exercise,
+          score: climbing.change,
+        ),
+    ];
 
     return KCard(
-      padding: const EdgeInsets.all(KSpacing.lg),
+      padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg, vertical: 6),
       borderRadius: KRadius.lg,
       boxShadow: const [],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _IconTile(
-                icon: Icons.star_rounded,
-                color: KColor.ember,
-                size: 26,
+      child: rows.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: KSpacing.md),
+              child: Text(
+                'Rankings show up after a few sessions with logged exercises.',
+                style: KText.body.copyWith(color: KColor.textSecondary),
               ),
-              const SizedBox(width: KSpacing.sm),
-              Expanded(
-                child: Text(
-                  'Records and rankings',
-                  style: KText.caption.copyWith(
-                    color: KColor.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: KSpacing.lg),
-          if (vm.mostTrainedExercise != null)
-            _RankingRow(
-              icon: Icons.repeat_rounded,
-              color: KColor.ink,
-              title: 'Most trained',
-              exerciseName: vm.mostTrainedExercise!.exercise.name,
-              score: '${vm.mostTrainedExercise!.totalSessions} sessions',
+            )
+          : Column(
+              children: [
+                for (final (i, row) in rows.indexed) ...[
+                  if (i > 0) const KHairline(),
+                  row,
+                ],
+              ],
             ),
-          if (vm.highestVolumeExercise != null) ...[
-            const SizedBox(height: KSpacing.md),
-            _RankingRow(
-              icon: Icons.fitness_center_rounded,
-              color: KColor.textSecondary,
-              title: 'Highest volume',
-              exerciseName: vm.highestVolumeExercise!.exercise.name,
-              score:
-                  '${(vm.highestVolumeExercise!.lifetimeVolume / 1000).toStringAsFixed(1)}k kg',
-            ),
-          ],
-          if (vm.strongestExercise != null) ...[
-            const SizedBox(height: KSpacing.md),
-            _RankingRow(
-              icon: Icons.bolt_rounded,
-              color: KColor.ember,
-              title: 'Strongest (best 1RM)',
-              exerciseName: vm.strongestExercise!.exercise.name,
-              score: '${vm.strongestExercise!.bestE1rm.toStringAsFixed(1)} kg',
-            ),
-          ],
-          if (vm.fastestGrowingExercise != null) ...[
-            const SizedBox(height: KSpacing.md),
-            _RankingRow(
-              icon: Icons.trending_up_rounded,
-              color: KColor.green,
-              title: 'Fastest growing',
-              exerciseName: vm.fastestGrowingExercise!.exercise.name,
-              score:
-                  '+${vm.fastestGrowingExercise!.currentTrend.toStringAsFixed(1)} kg recently',
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
 
 class _RankingRow extends StatelessWidget {
-  final IconData icon;
-  final Color color;
   final String title;
-  final String exerciseName;
+  final Exercise exercise;
   final String score;
 
   const _RankingRow({
-    required this.icon,
-    required this.color,
     required this.title,
-    required this.exerciseName,
+    required this.exercise,
     required this.score,
   });
 
@@ -6567,44 +5609,44 @@ class _RankingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       container: true,
-      label: '$title: $exerciseName, $score',
+      label: '$title: ${exercise.name}, $score',
       excludeSemantics: true,
-      child: Row(
-        children: [
-          _IconTile(icon: icon, color: color, size: 32),
-          const SizedBox(width: KSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: KText.caption.copyWith(
-                    fontSize: 12,
-                    color: KColor.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  exerciseName,
-                  style: KText.caption.copyWith(
-                    fontSize: 14,
-                    color: KColor.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: KSpacing.md),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 40,
+              child: MuscleThumb.canShow(exercise.muscleGroup)
+                  ? MuscleCrop(exercise.muscleGroup, size: 40)
+                  : null,
             ),
-          ),
-          const SizedBox(width: KSpacing.sm),
-          Flexible(
-            child: Text(
-              score,
-              textAlign: TextAlign.end,
-              style: _num(13, color: KColor.textPrimary),
+            const SizedBox(width: KSpacing.md),
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: KText.caption.copyWith(fontSize: 12.5)),
+                  const SizedBox(height: 1),
+                  Text(
+                    exercise.name,
+                    style: KText.h3.copyWith(fontSize: 14.5, height: 1.3),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: KSpacing.md),
+            Expanded(
+              flex: 2,
+              child: Text(
+                score,
+                textAlign: TextAlign.end,
+                style: _num(14.5).copyWith(height: 1.3),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

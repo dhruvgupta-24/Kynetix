@@ -5,18 +5,28 @@ import 'package:kynetix/models/workout_session.dart';
 import 'package:kynetix/models/workout_split.dart';
 import 'package:kynetix/screens/workout_history_screen.dart';
 import 'package:kynetix/services/workout_service.dart';
+import 'package:kynetix/widgets/session_summary.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 // Workout history polish: the session date flies into the session's page
 // (and closing history never flings it elsewhere), a first-ever lift is not
-// a PR, calendar days are full-size targets, and nothing overflows at 2x.
+// a record, calendar days are full-size targets drawn as even circles, a row
+// says its date once, the balance bars are really drawn, and nothing
+// overflows at 2x.
 
 const _bench = Exercise(
   id: 'bench',
   name: 'Bench Press',
   muscleGroup: 'Chest',
   type: ExerciseType.barbellCompound,
+);
+
+const _fly = Exercise(
+  id: 'fly',
+  name: 'Cable Fly',
+  muscleGroup: 'Chest',
+  type: ExerciseType.cableMachine,
 );
 
 WorkoutSession _session(String id, DateTime date, double kg) => WorkoutSession(
@@ -35,8 +45,8 @@ Future<void> _seed(List<WorkoutSession> sessions) async {
   }
 }
 
-Future<void> _pumpHistory(WidgetTester tester, {double textScale = 1.0}) async {
-  tester.view.physicalSize = const Size(411, 1800);
+Future<void> _pumpHistory(WidgetTester tester, {double textScale = 1.0, double width = 411}) async {
+  tester.view.physicalSize = Size(width, 1800);
   tester.view.devicePixelRatio = 1.0;
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
@@ -90,7 +100,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     expect(tester.takeException(), isNull);
     await tester.pumpAndSettle();
-    expect(find.text('Planned vs. executed'), findsOneWidget);
+    expect(find.byType(SessionDetailPage), findsOneWidget);
+    expect(find.text('Muscles worked'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pump();
@@ -110,7 +121,7 @@ void main() {
     expect(find.text('Open history'), findsOneWidget);
   });
 
-  testWidgets('a first-ever lift sets the baseline; only a later better lift is a PR', (tester) async {
+  testWidgets('a first-ever lift sets the baseline; only a later better lift is a new best', (tester) async {
     final now = DateTime.now();
     final first = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 9));
     await _seed([
@@ -120,7 +131,7 @@ void main() {
     await _pumpHistory(tester);
     await _openSessionsTab(tester);
 
-    expect(find.text('1 PR'), findsOneWidget, reason: 'the 70 kg session beat the 60 kg one; the first lift is no PR');
+    expect(find.text('1 new best'), findsOneWidget, reason: 'the 70 kg session beat the 60 kg one; the first lift is no record');
   });
 
   testWidgets('calendar days are 48 dp targets', (tester) async {
@@ -132,6 +143,109 @@ void main() {
 
     final cell = find.ancestor(of: find.text('1').first, matching: find.byType(GestureDetector)).first;
     expect(tester.getSize(cell).height, greaterThanOrEqualTo(48));
+  });
+
+  for (final (width, scale) in [(411.0, 1.0), (320.0, 1.5)]) {
+    testWidgets('a trained day is an even circle at ${width.toInt()} px and ${scale}x text, not a sliver', (tester) async {
+      final now = DateTime.now();
+      await _seed([_session('ws_cal', DateTime(now.year, now.month, 1, 18), 60)]);
+      await _pumpHistory(tester, textScale: scale, width: width);
+      await _openSessionsTab(tester);
+
+      final day = find.ancestor(of: find.text('1').first, matching: find.byType(AnimatedContainer)).first;
+      final size = tester.getSize(day);
+      expect(size.width, size.height, reason: 'as wide as it is tall');
+      expect(size.width, greaterThanOrEqualTo(36), reason: 'it used to shrink to its digits (about 8 px)');
+      final box = tester.widget<AnimatedContainer>(day).decoration! as BoxDecoration;
+      expect(box.shape, BoxShape.circle);
+      expect(box.color!.a, greaterThan(0.05), reason: 'a trained day is filled');
+    });
+  }
+
+  testWidgets('a session row says its date once, and only a partial session wears its status', (tester) async {
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day, 18).subtract(const Duration(days: 1));
+    await _seed([
+      _session('ws_full', day.subtract(const Duration(days: 20)), 1200),
+      _session('ws_part', day, 60).copyWith(status: WorkoutStatus.partial),
+    ]);
+    await _pumpHistory(tester);
+    await _openSessionsTab(tester);
+
+    expect(find.byType(SessionHero), findsNWidgets(2));
+    expect(find.text('Completed'), findsNothing);
+    expect(find.text('Partial'), findsOneWidget);
+    expect(find.text('9,600 kg'), findsOneWidget, reason: 'thousands are grouped');
+    expect(find.text('50 min'), findsNWidgets(2));
+    expect(find.byIcon(Icons.scale_rounded), findsNothing);
+    final date = find.descendant(of: find.byType(SessionHero).first, matching: find.byType(Text));
+    expect(
+      [for (final t in tester.widgetList<Text>(date)) t.data],
+      [weekdayShort(day), '${day.day}', dayMonth(day).split(' ')[1]],
+    );
+  });
+
+  testWidgets('the push and pull bar has a height, names at both ends and a tick at the middle', (tester) async {
+    final now = DateTime.now();
+    await _seed([_session('ws_push', DateTime(now.year, now.month, now.day, 18).subtract(const Duration(days: 1)), 60)]);
+    await _pumpHistory(tester);
+    await tester.dragUntilVisible(
+      find.byKey(const ValueKey('balance-Push')),
+      find.byType(CustomScrollView).first,
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+
+    final push = tester.getRect(find.byKey(const ValueKey('balance-Push')));
+    final pull = tester.getRect(find.byKey(const ValueKey('balance-Pull')));
+    expect(push.height, 10, reason: 'the halves used to collapse to 0');
+    expect(pull.height, 10);
+    expect(push.width, greaterThan(pull.width * 10), reason: 'only push was trained');
+
+    expect(find.text('100%'), findsNWidgets(2));
+    expect(tester.getTopLeft(find.text('Push').last).dx, closeTo(push.left, 1));
+    expect(tester.getTopRight(find.text('Pull')).dx, closeTo(pull.right, 1));
+    final tick = tester.getRect(find.byKey(const ValueKey('balance-middle')).first);
+    expect(tick.center.dx, closeTo((push.left + pull.right) / 2, 1));
+    expect(tick.height, greaterThan(push.height));
+  });
+
+  testWidgets('a skipped day is not a lift of 0 kg in the exercise directory', (tester) async {
+    final now = DateTime.now();
+    DateTime at(int ago) => DateTime(now.year, now.month, now.day, 18).subtract(Duration(days: ago));
+    await _seed([
+      _session('ws_s1', at(9), 60),
+      _session('ws_s2', at(6), 62.5),
+      WorkoutSession(
+        id: 'ws_s3',
+        date: at(3),
+        splitDayName: 'Push',
+        entries: [
+          ExerciseEntry(exercise: _bench, isSkipped: true),
+          ExerciseEntry(exercise: _fly, sets: const [SetEntry(weight: 20, reps: 10)]),
+        ],
+      ),
+    ]);
+    await _pumpHistory(tester);
+    await tester.dragUntilVisible(find.text('Chest, 2 sessions'), find.byType(CustomScrollView).first, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('+3.2 kg'), findsOneWidget, reason: '76 to 79.2 kg; the skip is left out');
+    expect(find.textContaining('e1RM'), findsNothing);
+  });
+
+  testWidgets('a day on the heatmap opens its sessions, and one opens its page', (tester) async {
+    final now = DateTime.now();
+    await _seed([_session('ws_heat', DateTime(now.year, now.month, now.day, 0, 5), 60)]);
+    await _pumpHistory(tester);
+    final heat = find.byWidgetPredicate((w) => w is CustomPaint && w.painter.runtimeType.toString() == '_HeatmapPainter');
+    // The last column holds today, at its weekday's row.
+    final r = tester.getRect(heat);
+    await tester.tapAt(Offset(r.right - 8, r.top + 14 * (now.weekday - 1) + 5));
+    await tester.pumpAndSettle();
+    expect(find.text(longDate(now)), findsOneWidget);
+    await tester.tap(find.text('480 kg').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionDetailPage), findsOneWidget);
   });
 
   testWidgets('analytics (achievements included) and sessions lay out at 2x text without overflow', (tester) async {
@@ -153,7 +267,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the e1RM chart: a touch reads one session with one tick, a vertical swipe never leaves it stuck', (tester) async {
+  testWidgets('the estimated max chart: a touch reads one session with one tick, a vertical swipe never leaves it stuck', (tester) async {
     final now = DateTime.now();
     await _seed([
       for (var i = 0; i < 5; i++)
@@ -173,12 +287,12 @@ void main() {
     await tester.tap(find.text('Analytics'));
     await tester.pumpAndSettle();
     await tester.dragUntilVisible(
-      find.text('Recent e1RM change'),
+      find.text('Chest, 5 sessions'),
       find.byType(CustomScrollView).first,
       const Offset(0, -300),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Recent e1RM change'));
+    await tester.tap(find.text('Chest, 5 sessions'));
     await tester.pumpAndSettle();
     const hint = 'Touch and drag to inspect each session';
     expect(find.text(hint), findsOneWidget);
