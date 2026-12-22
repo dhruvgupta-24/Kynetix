@@ -98,6 +98,16 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - The round ember "+" beside the island is Nutrition's log action and slides away on other tabs.
 - **Text size:** each name is measured at the user's text size (never clamped). The pill widens to fit it while the other icon slots keep the 48dp floor; if the name still can't fit, the pill shows the icon alone and a long press shows the name. Every tab keeps its spoken name and selected state.
 
+## Sign-in film (`SignInFilm` in `lib/widgets/sign_in_film.dart`)
+- The sign-in screen shows the app working instead of a photo: a typed meal becomes calories, protein and today's rings; a typed set becomes a new best. Large type is the picture, one thing moves at a time, and every hold schedules no frames.
+- Its numbers come from the app (`SignInFilmScript`; `test/sign_in_film_test.dart` runs them through the food table and the one rep max formula). Change them there, never by eye.
+- It holds its place while the keyboard is up, a sheet or page is on top, or the app is in the background. Under reduced motion or a screen reader it is one finished still.
+
+## Kyno on its own tab
+- One Kyno at a time: on a blank chat it stands on the page beside its greeting; with a conversation it sits in the header. Words share a row with it and wrap beside it. Nothing is ever drawn behind text.
+- `KynoAvatar(gaze:)` points its eyes at something. The chat uses it for the cursor while you type and for the words while Kyno answers.
+- `SettlingText` brings streamed words up to full ink as they arrive. It changes only paint: no layout, no semantics.
+
 ## Camera surfaces
 - The barcode scanner is dark in both themes (camera UI): it reads `KPalette.dark` directly, sets light status-bar icons, and uses its own ink pill for "Type the code".
 
