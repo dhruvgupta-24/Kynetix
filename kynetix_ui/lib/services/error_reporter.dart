@@ -246,11 +246,28 @@ class ErrorReporter {
   static String truncate(String s, int max) =>
       s.length <= max ? s : '${s.substring(0, max)}…';
 
+  // The address-only lines of an obfuscated release stack: the banner, the
+  // pid/os/build header and `#00 abs <hex> virt <hex> <symbol>+0x<hex>`
+  // frames. They hold no user data, and their long hex runs are what
+  // `flutter symbolize` needs, so the phone pattern must not touch them.
+  // Whole-line matches only: anything else on the line is scrubbed as usual.
+  static final _addressLine = RegExp(
+    r'^\s*(?:\*\*\*(?: \*\*\*)*'
+    r"|pid: \d+, tid: \d+, name [\w.\-]+"
+    r'|os: \w+ arch: \w+ comp: \w+ sim: \w+'
+    r"|build_id: '[0-9a-f]+'"
+    r'|isolate_dso_base: [0-9a-f]+, vm_dso_base: [0-9a-f]+'
+    r'|isolate_instructions: [0-9a-f]+, vm_instructions: [0-9a-f]+'
+    r'|#\d+ abs [0-9a-f]+(?: virt [0-9a-f]+)? [\w.$]+(?:\+0x[0-9a-f]+)?)\s*$',
+  );
+
   static String? scrubStack(StackTrace? stack) {
     if (stack == null) return null;
     final lines = stack.toString().split('\n').where((l) => l.trim().isNotEmpty);
-    final kept = lines.take(maxStackLines).join('\n');
-    return truncate(scrub(kept), maxStackLength);
+    final kept = [
+      for (final l in lines.take(maxStackLines)) _addressLine.hasMatch(l) ? l : scrub(l),
+    ].join('\n');
+    return truncate(kept, maxStackLength);
   }
 
   static String _describe(Object error) {

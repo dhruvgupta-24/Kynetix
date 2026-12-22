@@ -5,6 +5,32 @@ import 'package:kynetix/services/error_reporter.dart';
 
 void main() {
   group('ErrorReporter.scrub', () {
+    // Release builds are obfuscated: their stacks are hex addresses that
+    // `flutter symbolize` turns back into code, so those lines must survive
+    // whole (the phone pattern used to eat the 16-digit virt addresses).
+    test('keeps the address lines of an obfuscated stack intact', () {
+      const raw = '''*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+pid: 9450, tid: 9478, name 1.ui
+os: android arch: x64 comp: yes sim: no
+build_id: '098f22964627c89021ce97ce49d91a23'
+isolate_dso_base: 7728aad05000, vm_dso_base: 7728aad05000
+isolate_instructions: 7728ab03af80, vm_instructions: 7728ab025000
+    #00 abs 00007728ab07d7c6 virt 0000000000042846 _kDartIsolateSnapshotInstructions+0x42846
+    #01 abs 00007728ab07d725 virt 00000000000427a5 _kDartIsolateSnapshotInstructions+0x427a5
+#0      callMe (package:kynetix/x.dart:12:3) for +91 98765 43210''';
+      final out = ErrorReporter.scrubStack(StackTrace.fromString(raw))!;
+      final lines = out.split('\n');
+      expect(lines.sublist(0, 8), raw.split('\n').sublist(0, 8));
+      expect(lines.last, contains('[phone]'));
+      expect(lines.last, isNot(contains('98765')));
+    });
+
+    test('an address-looking line with extra text is still scrubbed', () {
+      const raw = '    #00 abs 00007728ab07d7c6 virt 0000000000042846 call +91 98765 43210';
+      final out = ErrorReporter.scrubStack(StackTrace.fromString(raw))!;
+      expect(out, isNot(contains('98765')));
+    });
+
     test('removes emails, phone numbers and tokens', () {
       final out = ErrorReporter.scrub(
         'Login failed for dhruv.gupta+test@example.co.in, phone +91 98765 43210 '
