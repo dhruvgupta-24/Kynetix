@@ -28,6 +28,26 @@ String thousands(num value) {
   return b.toString();
 }
 
+/// A weight for reading: 57.5 → "57.5 kg", 6783 → "6,783 kg".
+String kgText(num value) => '${value.abs() >= 1000 ? thousands(value) : amount(value)} kg';
+
+/// Time since something, the way you'd say it: "just now", "7 h ago",
+/// "yesterday", "5 days ago", "3 weeks ago". Days count midnights, so
+/// something from last night is "yesterday" even at 8 am.
+String agoText(DateTime then, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final d = n.difference(then);
+  if (d.inMinutes < 1) return 'just now';
+  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+  final days = DateTime(n.year, n.month, n.day).difference(DateTime(then.year, then.month, then.day)).inHours / 24;
+  final whole = days.round();
+  if (whole == 0) return '${d.inHours} h ago';
+  if (whole == 1) return 'yesterday';
+  if (whole < 14) return '$whole days ago';
+  if (whole < 60) return '${whole ~/ 7} weeks ago';
+  return '${whole ~/ 30} months ago';
+}
+
 /// Kynetix never shows an em dash: AI replies and imported text get commas
 /// instead. "Dal, rice — 420 kcal" → "Dal, rice, 420 kcal".
 String noEmDash(String s) {

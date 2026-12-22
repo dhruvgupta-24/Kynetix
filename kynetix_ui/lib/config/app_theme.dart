@@ -24,6 +24,7 @@ export '../ui/k_icons.dart';
 export '../ui/k_loaders.dart';
 export '../ui/k_motion.dart';
 export '../ui/k_reveal.dart';
+export '../ui/k_sparkline.dart';
 export '../ui/k_surfaces.dart';
 export '../ui/k_transitions.dart';
 export '../ui/k_widgets.dart';
