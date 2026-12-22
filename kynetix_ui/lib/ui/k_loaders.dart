@@ -107,7 +107,7 @@ double _ease(double x) =>
 
 // ─── KOrbitLoader ─────────────────────────────────────────────────────────────
 // The brand loader: three thin orbits (fuel, protein, train) with comet heads
-// around a breathing ink core. Echoes the sign-in KineticOrbit.
+// around a breathing ink core.
 
 class KOrbitLoader extends StatefulWidget {
   const KOrbitLoader({

@@ -39,8 +39,9 @@ enum KynoMood {
 /// Motion layers:
 /// • ambient — breathing, antenna drift, talking and waving. Only when
 ///   ambient motion is on, and only while Kyno is doing something (any mood
-///   but idle) or drawn large (80 and up): idle breathing at chat size moves
-///   a fraction of a pixel, so it isn't worth a repaint every frame;
+///   but idle) or drawn large (80 and up), where it breathes three times and
+///   rests: idle breathing at chat size moves a fraction of a pixel, so it
+///   isn't worth a repaint every frame;
 /// • blink   — every few seconds at random (and a glance now and then), and
 ///   once as the mood changes, the way people blink when they look up;
 /// • mood    — a 460 ms blend from the last pose to the new one;
@@ -70,6 +71,11 @@ class KynoAvatar extends StatefulWidget {
   /// right) and down (up to down). Null leaves the eyes to the mood.
   final Offset? gaze;
 
+  /// Lets a widget test run the ambient motion, which `flutter test` turns
+  /// off (as [KynoMark.debugForceAlive] does for the mark).
+  @visibleForTesting
+  static bool debugForceAlive = false;
+
   @override
   State<KynoAvatar> createState() => _KynoAvatarState();
 }
@@ -90,7 +96,11 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
   double _glance = 0;
   final _rng = math.Random();
 
-  bool get _motion => widget.ambient && KMotion.ambientAllowed(context);
+  /// The loop now running has no end (a mood, not idle breathing).
+  bool _endless = false;
+
+  bool get _motion =>
+      widget.ambient && (KynoAvatar.debugForceAlive ? !KMotion.reduced(context) : KMotion.ambientAllowed(context));
 
   /// The per-frame loop: only while Kyno is doing something, or big enough
   /// for breathing to show.
@@ -104,7 +114,14 @@ class _KynoAvatarState extends State<KynoAvatar> with TickerProviderStateMixin {
 
   void _syncAmbient() {
     if (_loop) {
-      if (!_ambient.isAnimating) _ambient.repeat();
+      // At rest: three breaths each time something stirs it, then still. A
+      // screen nobody is touching should not redraw all evening for a pixel
+      // of movement; blinks and glances keep it alive.
+      final endless = widget.mood != KynoMood.idle;
+      if (!_ambient.isAnimating || endless != _endless) {
+        _endless = endless;
+        _ambient.repeat(count: endless ? null : 3);
+      }
     } else if (_ambient.isAnimating || _ambient.value != 0) {
       _ambient
         ..stop()

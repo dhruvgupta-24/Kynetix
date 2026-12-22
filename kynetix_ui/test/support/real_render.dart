@@ -35,6 +35,7 @@ Future<void> _font(String family, List<String> files) async {
 Future<void> loadRealFonts() async {
   await _font('Inter', [for (final w in [400, 500, 600, 700]) 'assets/fonts/inter/Inter-$w.ttf']);
   await _font('InterTight', [for (final w in [400, 500, 600, 700]) 'assets/fonts/inter_tight/InterTight-$w.ttf']);
+  await _font('Bricolage', ['assets/fonts/bricolage/BricolageGrotesque-Display800.ttf']);
   final sdk = File(Platform.resolvedExecutable).parent.parent.parent.parent.path;
   for (final root in [Platform.environment['FLUTTER_ROOT'], r'C:\flutter', sdk]) {
     final icons = '$root/bin/cache/artifacts/material_fonts/materialicons-regular.otf';
