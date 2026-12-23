@@ -168,6 +168,10 @@ class AccompanimentPortionResolver {
     return _lockCarbs(out, carbIdx);
   }
 
+  /// Whether [items] hold any roti, bread or plain rice to size a curry by.
+  static bool hasCarbs(List<NutritionItem> items) =>
+      items.any((it) => (_rotiUnits(it) ?? _riceLadles(it) ?? 0) > 0);
+
   /// [dish] at [grams], with a ±10% range around the table value.
   ///
   /// The item is marked as eaten in context (sized by the meal) unless

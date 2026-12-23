@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -134,7 +136,7 @@ void main() {
   }
 
   testWidgets('plus and minus change the amount and every number with it', (tester) async {
-    await open(tester, _meal('2 roti, zqx dal', [_item('roti', 2, 'serving', 200, 6), _item('zqx dal', 60, 'g', 90, 6)]));
+    await open(tester, _meal('2 roti, 60 g zqx dal', [_item('roti', 2, 'serving', 200, 6), _item('zqx dal', 60, 'g', 90, 6)]));
     expect(says('200 kcal, 6 g protein'), findsOneWidget);
     expect(find.byType(TextField), findsNWidgets(3), reason: 'the meal and two names; number fields are closed');
 
@@ -187,6 +189,136 @@ void main() {
     await tester.pumpAndSettle();
     expect(says('390 kcal, 9 g protein'), findsOneWidget);
     expect(find.text('Your numbers'), findsOneWidget);
+  });
+
+  // A meal logged before comes back with every amount marked as typed. The
+  // words still tell which ones the person never gave.
+  group('a repeated meal', () {
+    double grams(WidgetTester tester, String food) {
+      final re = RegExp(r'^(\d+) g ' + food + r'$');
+      final f = tester.widgetList<TextField>(find.byType(TextField)).map((w) => re.firstMatch(w.controller!.text)).nonNulls;
+      return double.parse(f.single[1]!);
+    }
+
+    for (final (food, kcal) in [('dal', 53.0), ('aloo sabzi', 70.0), ('paneer bhurji', 132.0), ('chole', 98.0)]) {
+      testWidgets('$food named without an amount follows the roti, on the person\'s own numbers', (tester) async {
+        await open(tester, _meal('2 roti with $food', [_item('roti', 2, 'serving', 200, 6), _item(food, 70, 'g', kcal, 2.7)]));
+        expect(grams(tester, food), 70, reason: 'opens as it was logged');
+        await tester.tap(step('More roti'));
+        await tester.pumpAndSettle();
+        final at3 = grams(tester, food);
+        expect(at3, greaterThan(70));
+        await tester.tap(step('More roti'));
+        await tester.pumpAndSettle();
+        final at4 = grams(tester, food);
+        expect(at4, greaterThan(at3));
+        // Same food, same numbers per gram.
+        expect(says('Calories ${(400 + kcal * at4 / 70).round()} kcal'), findsOneWidget);
+        expect(find.text('Your numbers'), findsNothing, reason: 'growing with the roti is not an edit');
+        // And back, to the gram.
+        await tester.tap(step('Less roti'));
+        await tester.pumpAndSettle();
+        await tester.tap(step('Less roti'));
+        await tester.pumpAndSettle();
+        expect(grams(tester, food), 70);
+        expect(says('Calories ${(200 + kcal).round()} kcal'), findsOneWidget);
+      });
+    }
+
+    testWidgets('sixty random taps on roti and rice, then back: every gram and calorie returns', (tester) async {
+      await open(
+        tester,
+        _meal('2 roti with dal and aloo sabzi with 1 ladle rice', [
+          _item('roti', 2, 'serving', 200, 6),
+          _item('dal', 95, 'g', 71, 3.6),
+          _item('aloo sabzi', 65, 'g', 66, 1.9),
+          _item('rice', 1, 'ladle', 130, 2.7),
+        ]),
+      );
+      final rng = math.Random(7);
+      var roti = 2.0, rice = 1.0;
+      for (var i = 0; i < 60; i++) {
+        final up = rng.nextBool();
+        if (rng.nextBool()) {
+          final to = nextAmount('serving', roti, up: up);
+          if (to == null || to > 9) continue;
+          roti = to;
+          await tester.tap(step('${up ? 'More' : 'Less'} roti'));
+        } else {
+          final to = nextAmount('ladle', rice, up: up);
+          if (to == null || to > 6) continue;
+          rice = to;
+          await tester.tap(step('${up ? 'More' : 'Less'} rice'));
+        }
+        await tester.pump();
+        for (final food in ['dal', 'aloo sabzi']) {
+          expect(grams(tester, food), inInclusiveRange(5, 900), reason: 'after $roti roti, $rice rice');
+        }
+      }
+      while (roti != 2) {
+        final up = roti < 2;
+        roti = nextAmount('serving', roti, up: up)!;
+        await tester.tap(step('${up ? 'More' : 'Less'} roti'));
+        await tester.pump();
+      }
+      while (rice != 1) {
+        final up = rice < 1;
+        rice = nextAmount('ladle', rice, up: up)!;
+        await tester.tap(step('${up ? 'More' : 'Less'} rice'));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(grams(tester, 'dal'), 95);
+      expect(grams(tester, 'aloo sabzi'), 65);
+      expect(says('Calories 467 kcal'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an amount in the words stays as written', (tester) async {
+      await open(tester, _meal('2 roti with 70 g dal', [_item('roti', 2, 'serving', 200, 6), _item('dal', 70, 'g', 53, 2.7)]));
+      await tester.tap(step('More roti'));
+      await tester.pumpAndSettle();
+      expect(grams(tester, 'dal'), 70);
+    });
+
+    testWidgets('once the person sets the dal, the roti leaves it alone', (tester) async {
+      await open(tester, _meal('2 roti with dal', [_item('roti', 2, 'serving', 200, 6), _item('dal', 70, 'g', 53, 2.7)]));
+      await tester.tap(step('More dal'));
+      await tester.pumpAndSettle();
+      expect(grams(tester, 'dal'), 80);
+      await tester.tap(step('More roti'));
+      await tester.pumpAndSettle();
+      expect(grams(tester, 'dal'), 80);
+    });
+
+    testWidgets('taking the last roti away leaves the dal as it is', (tester) async {
+      await open(tester, _meal('1 roti with dal', [_item('roti', 1, 'serving', 100, 3), _item('dal', 50, 'g', 38, 2)]));
+      await tester.tap(step('Less roti'));
+      await tester.pumpAndSettle();
+      final half = grams(tester, 'dal');
+      await tester.tap(step('Remove roti'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(grams(tester, 'dal'), half);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('a logged meal opened to edit keeps every amount it was logged with', (tester) async {
+      final now = DateTime.now();
+      final meal = _meal('2 roti with dal', [_item('roti', 2, 'serving', 200, 6), _item('dal', 70, 'g', 53, 2.7)]);
+      await open(tester, meal,
+          editing: MealEntry(
+            rawInput: '2 roti with dal',
+            finalSavedInput: '2 roti with dal',
+            section: MealSection.lunch,
+            addedAt: now,
+            dayOfWeek: now.weekday,
+            parsedFoods: const ['roti', 'dal'],
+            result: meal,
+          ));
+      await tester.tap(step('More roti'));
+      await tester.pumpAndSettle();
+      expect(grams(tester, 'dal'), 70);
+    });
   });
 
   testWidgets('Re-estimate waits until the words change', (tester) async {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -85,6 +86,22 @@ class AddMealScreen extends StatefulWidget {
   State<AddMealScreen> createState() => _AddMealScreenState();
 }
 
+/// A recalled curry as it was logged, and the grams the app would size it to
+/// beside the same roti and rice ([basis]).
+class _RecalledCurry {
+  _RecalledCurry(_IngredientRow r, this.basis)
+      : grams = r.parsed.quantity,
+        calories = r.originalCalories,
+        protein = r.originalProtein,
+        carbs = r.originalCarbs,
+        fat = r.originalFat,
+        fiber = r.originalFiber,
+        micros = r.micros;
+
+  final double basis, grams, calories, protein, carbs, fat, fiber;
+  final Micronutrients? micros;
+}
+
 class _IngredientRow {
   final TextEditingController textCtrl;
   final FocusNode focusNode;
@@ -138,6 +155,11 @@ class _IngredientRow {
   /// then types their own amount, typed / sized teaches
   /// [CurryPortionLearner] how much they really eat.
   double? sizedGrams;
+
+  /// For a curry that came back with a repeated meal, its amount never named
+  /// in the words: what it was then. It follows the carbs in proportion to
+  /// this, so the person's own amount and numbers are what grows.
+  _RecalledCurry? recalled;
 
   /// Its step in the editor's one entrance. Rows that arrive with an
   /// estimate cascade in order; rows added later (an extra, a scanned pack,
@@ -508,6 +530,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
       _shown.add(row);
     }
     _answeredText = _controller.text.trim();
+    _markRecalledCurries();
     _updateTotalsAndValidate();
     debugPrint('''
 =================== REAL APP RUNTIME AUDIT TRACE (EDIT SCREEN INITIALIZED) ===================
@@ -571,6 +594,7 @@ class _AddMealScreenState extends State<AddMealScreen> {
         row.styled = NutritionPipeline.usedStyleScaling(result, p.normalizedName);
         // A different food: what the old one was sized to teaches nothing.
         if (p.normalizedName != row.parsed.normalizedName) row.sizedGrams = null;
+        row.recalled = null;
         row.parsed = p;
         // Only a bare curry name follows the carbs; "150 g dal" or
         // "1 katori dal" is an amount the person typed and stays as typed.
@@ -669,18 +693,44 @@ class _AddMealScreenState extends State<AddMealScreen> {
     return base(x) == base(y);
   }
 
-  /// After a roti or rice count changes, the dal / sabzi / chole that was
-  /// sized by the carbs is sized again: 3 roti take more chole than 2.
-  /// Rows whose macros were edited by hand, or that hold the person's own
-  /// saved values, are left alone.
-  void _resizeCarbSizedCurries() {
-    // Any macro the person changed (not just calories) keeps the row as is.
-    final follow = {
-      for (final r in _rows)
-        if (r.carbSized && !r.edited) r,
+  /// A saved meal marks every amount as typed, so a repeated "2 roti with
+  /// dal" comes back with a fixed 70 g. The words say otherwise: a curry they
+  /// name without an amount was sized by the app, and follows the carbs again.
+  ///
+  /// Not when editing a logged meal (those amounts are the record) and not
+  /// from a photo (those were seen on the plate).
+  void _markRecalledCurries() {
+    if (widget.initialEntry != null || _photo != null) return;
+    String key(String name) => name.toLowerCase().trim();
+    final unsized = {
+      for (final w in ItemParser.parse(_controller.text))
+        if (w.unit == 'serving' && w.quantity == 1) key(w.normalizedName),
     };
-    if (follow.isEmpty) return;
+    final found = {
+      for (final r in _rows)
+        if (!r.carbSized &&
+            r.parsed.unit == 'g' &&
+            r.parsed.quantity > 0 &&
+            unsized.contains(key(r.parsed.normalizedName)) &&
+            (IndianCurryTable.match(r.parsed.normalizedName) != null || r.role == FoodRole.accompaniment))
+          r,
+    };
+    if (found.isEmpty) return;
+    final now = _sizeByCarbs({...found, ..._rows.where((r) => r.carbSized)});
+    // Eaten on its own: nothing to follow.
+    if (!now.withCarbs) return;
+    for (final r in found) {
+      final basis = now.sizes[r]!;
+      if (basis.unit != 'g' || basis.quantity <= 0) continue;
+      r
+        ..recalled = _RecalledCurry(r, basis.quantity)
+        ..carbSized = true;
+    }
+  }
 
+  /// What the app would size [curries] to beside the roti and rice on screen
+  /// now, and whether there is any to size them by.
+  ({Map<_IngredientRow, NutritionItem> sizes, bool withCarbs}) _sizeByCarbs(Set<_IngredientRow> curries) {
     NutrientRange at(TextEditingController c) {
       final v = double.tryParse(c.text) ?? 0;
       return NutrientRange(min: v, max: v);
@@ -690,8 +740,8 @@ class _AddMealScreenState extends State<AddMealScreen> {
       for (final r in _rows)
         NutritionItem(
           name: r.parsed.normalizedName,
-          quantity: follow.contains(r) ? 1 : r.parsed.quantity,
-          unit: follow.contains(r) ? 'serving' : r.parsed.unit,
+          quantity: curries.contains(r) ? 1 : r.parsed.quantity,
+          unit: curries.contains(r) ? 'serving' : r.parsed.unit,
           estimated: true,
           mode: EstimationMode.contextualIntake,
           calories: at(r.calCtrl),
@@ -703,33 +753,86 @@ class _AddMealScreenState extends State<AddMealScreen> {
     final sized = AccompanimentPortionResolver.resolve(
       items,
       anchor: ProfileService.instance.activePortionAnchor,
-      userDishes: UserCurryDensity.forNames(follow.map((r) => r.parsed.normalizedName)),
+      userDishes: UserCurryDensity.forNames(curries.map((r) => r.parsed.normalizedName)),
       familyScale: CurryPortionLearner.instance.scales,
     );
-    for (var i = 0; i < _rows.length; i++) {
-      final row = _rows[i];
-      if (!follow.contains(row)) continue;
-      final it = sized[i];
-      final cal = it.calories.mid;
-      row.parsed = ParsedFoodItem(
-        rawChunk: row.parsed.rawChunk,
-        normalizedName: row.parsed.normalizedName,
-        quantity: it.quantity,
-        unit: it.unit,
-      );
-      final text = _constructItemString(row.parsed);
-      row.textCtrl.text = text;
-      row.lastParsedText = text;
-      row.calCtrl.text = cal.toStringAsFixed(0);
-      row.proCtrl.text = it.protein.mid.toStringAsFixed(1);
-      row.carbCtrl.text = (it.carbohydrates?.mid ?? 0).toStringAsFixed(1);
-      row.fatCtrl.text = (it.fat?.mid ?? 0).toStringAsFixed(1);
-      row.fibCtrl.text = (it.fiber?.mid ?? 0).toStringAsFixed(1);
-      if (row.microsKcal > 0) row.micros = row.micros?.scaled(cal / row.microsKcal);
-      row.microsKcal = cal;
-      row.rememberEstimate();
-      if (it.unit == 'g') row.sizedGrams = it.quantity;
+    return (
+      sizes: {
+        for (var i = 0; i < _rows.length; i++)
+          if (curries.contains(_rows[i])) _rows[i]: sized[i],
+      },
+      withCarbs: AccompanimentPortionResolver.hasCarbs(items),
+    );
+  }
+
+  /// After a roti or rice count changes, the dal / sabzi / chole that was
+  /// sized by the carbs is sized again: 3 roti take more chole than 2.
+  /// Rows whose macros were edited by hand, or whose amount the person gave,
+  /// are left alone.
+  void _resizeCarbSizedCurries() {
+    // Any macro the person changed (not just calories) keeps the row as is.
+    final follow = {
+      for (final r in _rows)
+        if (r.carbSized && !r.edited) r,
+    };
+    if (follow.isEmpty) return;
+    final now = _sizeByCarbs(follow);
+    for (final row in follow) {
+      final it = now.sizes[row]!;
+      final was = row.recalled;
+      if (was == null) {
+        _setCurry(row, it.quantity, it.unit,
+            cal: it.calories.mid,
+            pro: it.protein.mid,
+            carb: it.carbohydrates?.mid ?? 0,
+            fat: it.fat?.mid ?? 0,
+            fib: it.fiber?.mid ?? 0);
+        if (it.unit == 'g') row.sizedGrams = it.quantity;
+        continue;
+      }
+      // Recalled: as much more (or less) as the carbs call for, of the
+      // amount and the numbers it was logged with. Always worked out from
+      // that log, so going up and back down lands where it began.
+      if (!now.withCarbs || it.unit != 'g') continue;
+      final share = it.quantity / was.basis;
+      final grams = (share - 1).abs() < 0.01 ? was.grams : math.max(5.0, (was.grams * share / 5).round() * 5.0);
+      final k = grams / was.grams;
+      _setCurry(row, grams, 'g',
+          cal: was.calories * k,
+          pro: was.protein * k,
+          carb: was.carbs * k,
+          fat: was.fat * k,
+          fib: was.fiber * k);
+      row.micros = was.micros?.scaled(k);
     }
+  }
+
+  /// A curry's new amount and numbers, as the app's own (not an edit).
+  void _setCurry(
+    _IngredientRow row,
+    double quantity,
+    String unit, {
+    required double cal,
+    required double pro,
+    required double carb,
+    required double fat,
+    required double fib,
+  }) {
+    row.parsed = ParsedFoodItem(
+      rawChunk: row.parsed.rawChunk,
+      normalizedName: row.parsed.normalizedName,
+      quantity: quantity,
+      unit: unit,
+    );
+    row.lastParsedText = row.textCtrl.text = _constructItemString(row.parsed);
+    row.calCtrl.text = cal.toStringAsFixed(0);
+    row.proCtrl.text = pro.toStringAsFixed(1);
+    row.carbCtrl.text = carb.toStringAsFixed(1);
+    row.fatCtrl.text = fat.toStringAsFixed(1);
+    row.fibCtrl.text = fib.toStringAsFixed(1);
+    if (row.microsKcal > 0) row.micros = row.micros?.scaled(cal / row.microsKcal);
+    row.microsKcal = cal;
+    row.rememberEstimate();
   }
 
   /// Macro field listener. Controllers also notify on cursor / focus moves,
