@@ -20,8 +20,8 @@ import 'support/real_render.dart';
 const _forearm = Exercise(id: 'custom_1', name: 'Forearm Machine', muscleGroup: 'Forearms', type: ExerciseType.cableMachine);
 const _forearm2 = Exercise(id: 'custom_2', name: 'Forearm Machine', muscleGroup: 'Forearms', type: ExerciseType.cableMachine);
 const _smith = Exercise(id: 'custom_3', name: 'Smith Incline Press', muscleGroup: 'Chest', type: ExerciseType.barbellCompound);
-const _fky = Exercise(id: 'custom_4', name: 'Low To High Cable Fky', muscleGroup: 'Chest', type: ExerciseType.cableMachine);
-const _fly = Exercise(id: 'custom_5', name: 'Low To High Cable Fly', muscleGroup: 'Chest', type: ExerciseType.cableMachine);
+const _fky = Exercise(id: 'custom_4', name: 'Cable Wave Fky', muscleGroup: 'Chest', type: ExerciseType.cableMachine);
+const _fly = Exercise(id: 'custom_5', name: 'Cable Wave Fly', muscleGroup: 'Chest', type: ExerciseType.cableMachine);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -82,7 +82,7 @@ void main() {
     await tapAnd(tester, find.text('open'));
     expect(svc.duplicateSuggestions, hasLength(2));
 
-    await tapAnd(tester, find.bySemanticsLabel('Merge Low To High Cable Fky into Low To High Cable Fly'));
+    await tapAnd(tester, find.bySemanticsLabel('Merge Cable Wave Fky into Cable Wave Fly'));
     expect(svc.historyFor(_fly.id, limit: null), hasLength(2));
     expect(find.textContaining('One history now.'), findsOneWidget);
     await tapAnd(tester, find.text('Undo'));

@@ -10,6 +10,7 @@ import '../ui/k_toast.dart';
 import '../models/workout_split.dart';
 import '../models/workout_session.dart';
 import '../models/day_log.dart';
+import '../services/exercise_identity.dart';
 import '../services/workout_service.dart';
 import '../services/persistence_service.dart';
 import '../widgets/exercise_picker_sheet.dart';
@@ -248,7 +249,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen> with Widget
         for (final s in _service.sessions)
           if (s.date.isBefore(widget.date))
             for (final e in s.entries)
-              if (e.exercise.id == exerciseId) ...e.sets,
+              if (e.exercise.id == ExerciseIdentity.instance.idOf(exerciseId)) ...e.sets,
       ];
 
   /// Per exercise, how many sets the Log button has logged this session. The

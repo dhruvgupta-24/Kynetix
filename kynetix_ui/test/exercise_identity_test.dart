@@ -148,7 +148,7 @@ void main() {
       expect(like('Smith Incline Press', 'Smith Incline Bench Press'), greaterThan(0.72));
       expect(like('Smith Calf Raises', 'Smith Standing Leg Calf Raise'), greaterThan(like('Smith Calf Raises', 'Smith Reverse Calf Raise')));
       expect(like('Smith Shoulder Press', 'Dumbbell Shoulder Press'), 0);
-      expect(like('Low To High Cable Fky', 'Low To High Cable Fly'), greaterThan(0.9));
+      expect(like('Cable Wave Fky', 'Cable Wave Fly'), greaterThan(0.9));
       expect(like('Leg Press', 'Leg Curl'), 0);
       expect(like('Hammer Curl', 'Cable Curl'), 0);
     });
@@ -221,11 +221,14 @@ void main() {
       final calf = _custom(601, 'Smith Calf Raises', 'Calves', ExerciseType.barbellCompound);
       final row = _custom(602, 'Close Grip Seated Cable Row', 'Back');
       final odd = _custom(603, 'Forearm Machine', 'Forearms');
-      await load([skull, calf, row, odd], [_day(1, {skull: [(10, 10)], calf: [(40, 12)], row: [(50, 10)]})]);
+      final low = _custom(604, 'Low To High Cable Fky', 'Chest'), low2 = _custom(605, 'Low To High Cable Fly', 'Chest');
+      await load([skull, calf, row, odd, low, low2], [_day(1, {skull: [(10, 10)], calf: [(40, 12)], row: [(50, 10)]})]);
       expect(svc.historyFor('close_grip_cable_row', limit: null), hasLength(1), reason: 'Back and Upper Back are one muscle');
       expect({for (final d in svc.duplicateSuggestions) d.from.name: d.into.id}, {
         'Dumbell Skull Crusher': '0351',
         'Smith Calf Raises': '0773',
+        'Low To High Cable Fky': '0179',
+        'Low To High Cable Fly': '0179',
       });
     });
 
@@ -245,7 +248,9 @@ void main() {
       await load(customs, sessions());
       await svc.mergeExercises([(from: svc.customExercises.firstWhere((e) => e.name == 'Decline Dragon Fly'), into: forearm[2])]);
       expect(svc.historyFor(forearm[2].id, limit: null).length, 4, reason: 'both in the same two workouts');
-      expect(svc.historyFor(dragon[1].id, limit: null), isEmpty);
+      // A workout already on screen still asks under the old id.
+      expect(svc.historyFor(dragon[1].id, limit: null), hasLength(4));
+      expect(svc.bestSetEver(dragon[1].id)?.weight, 17.5);
       // A ring is refused.
       await svc.mergeExercises([(from: forearm[2], into: dragon[0])]);
       expect(ExerciseIdentity.instance.idOf(forearm[2].id), forearm[2].id);
@@ -254,7 +259,7 @@ void main() {
 
     test('an answer can be taken back: the question is open again, nothing moved for good', () async {
       await load(customs, sessions());
-      final typo = _custom(500, 'Low To High Cable Fky', 'Chest'), right = _custom(501, 'Low To High Cable Fly', 'Chest');
+      final typo = _custom(500, 'Cable Wave Fky', 'Chest'), right = _custom(501, 'Cable Wave Fly', 'Chest');
       await svc.addCustomExercise(typo);
       await svc.addCustomExercise(right);
       await svc.saveSession(_day(2, {typo: [(12, 12)]}));
@@ -266,7 +271,7 @@ void main() {
       expect(svc.historyFor(right.id, limit: null), hasLength(2));
       expect(svc.workoutsWith(typo.id), 2, reason: 'either id answers with the one history');
       await svc.takeBackExerciseRule(typo);
-      expect(svc.historyFor(typo.id, limit: null).single.entry.exercise.name, 'Low To High Cable Fky');
+      expect(svc.historyFor(typo.id, limit: null).single.entry.exercise.name, 'Cable Wave Fky');
       expect(svc.historyFor(right.id, limit: null), hasLength(1));
       expect(ask(), isNotNull);
 

@@ -601,6 +601,9 @@ class WorkoutService extends ChangeNotifier {
 
   // ── Performance queries ──────────────────────────────────────────────────
 
+  // Every lookup below answers for an id that has been merged away too: a
+  // workout on screen keeps the ids it started with.
+
   /// The sessions that trained [exerciseId], newest first: the last [limit]
   /// of them (10 by default, the recent window most screens want), or the
   /// whole stored history when [limit] is null.
@@ -608,6 +611,7 @@ class WorkoutService extends ChangeNotifier {
     String exerciseId, {
     int? limit = 10,
   }) {
+    exerciseId = ExerciseIdentity.instance.idOf(exerciseId);
     final out = <({DateTime date, ExerciseEntry entry})>[];
     for (final s in _sessions.reversed) {
       for (final e in s.entries) {
@@ -675,6 +679,7 @@ class WorkoutService extends ChangeNotifier {
 
   /// Last session's ExerciseEntry for a given exercise + split day.
   ExerciseEntry? lastEntryFor(String exerciseId, String splitDayName) {
+    exerciseId = ExerciseIdentity.instance.idOf(exerciseId);
     final last = lastSessionFor(splitDayName);
     if (last == null) return null;
     for (final e in last.entries) {
@@ -724,6 +729,7 @@ class WorkoutService extends ChangeNotifier {
 
   /// Calculates typical sets performed for an exercise in a given split day
   int typicalSetsForExercise(String exerciseId, String splitDayName) {
+    exerciseId = ExerciseIdentity.instance.idOf(exerciseId);
     final relevantSessions = _sessions
         .where((s) => s.splitDayName == splitDayName && !s.isEmpty)
         .toList();
@@ -932,6 +938,7 @@ class WorkoutService extends ChangeNotifier {
 
   /// All-time best set for an exercise (highest estimated 1RM).
   SetEntry? bestSetEver(String exerciseId) {
+    exerciseId = ExerciseIdentity.instance.idOf(exerciseId);
     SetEntry? best;
     for (final s in _sessions) {
       for (final e in s.entries) {
@@ -993,6 +1000,7 @@ class WorkoutService extends ChangeNotifier {
   }
 
   SetEntry? bestSetBefore(String exerciseId, DateTime beforeDate) {
+    exerciseId = ExerciseIdentity.instance.idOf(exerciseId);
     SetEntry? best;
     for (final s in _sessions) {
       if (!s.date.isBefore(beforeDate)) continue;
@@ -1371,8 +1379,9 @@ class WorkoutService extends ChangeNotifier {
 
     // 5. Generate progression recommendation based on the detected style
     final typicalSets = typicalSetsForExercise(exerciseId, splitDayName);
+    final ownId = ExerciseIdentity.instance.idOf(exerciseId);
     final exercise = allExercises.firstWhere(
-      (e) => e.id == exerciseId,
+      (e) => e.id == ownId,
       orElse: () => Exercise(
         id: exerciseId,
         name: 'Exercise',

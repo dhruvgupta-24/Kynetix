@@ -195,7 +195,7 @@ class ExerciseDuplicates {
   /// confirm. At most one guess each, and none when two fit equally well.
   /// Of two of the person's own, the one spelled right stays, then the one
   /// logged more ([logged]). [meant] knows gym words for the same movement
-  /// ("skull crusher" is a lying triceps extension); it is asked last.
+  /// ("skull crusher" is a lying triceps extension).
   static List<DuplicateSuggestion> similar({
     required List<Exercise> customs,
     required Iterable<NamedExercise> library,
@@ -207,23 +207,24 @@ class ExerciseDuplicates {
     final open = [for (final e in customs) if (!settled(e.id)) e];
     final taken = <String>{};
     final spelled = {for (final n in library) ...n.words};
-    int standing(Exercise e) =>
-        (words(e.name).every(spelled.contains) ? 1000000 : 0) + (logged[e.id] ?? 0);
+    int standing(Exercise e) => 1000000 * words(e.name).where(spelled.contains).length + (logged[e.id] ?? 0);
     for (final (i, e) in open.indexed) {
       if (taken.contains(e.id)) continue;
-      final into = closest(
-        e.name,
-        e.muscleGroup,
-        customs: open.skip(i + 1).where((x) => !taken.contains(x.id)),
-        library: library,
-      ) ??
-          meant?.call(e);
+      // The library's exercise first, so two copies of it are one question
+      // each, not a chain of them.
+      final into = closest(e.name, e.muscleGroup, customs: const [], library: library) ??
+          meant?.call(e) ??
+          closest(
+            e.name,
+            e.muscleGroup,
+            customs: open.skip(i + 1).where((x) => !taken.contains(x.id)),
+            library: const [],
+          );
       if (into == null || into.id == e.id) continue;
       final flip = into.id.startsWith('custom_') && standing(e) > standing(into);
       out.add(flip ? DuplicateSuggestion(into, e) : DuplicateSuggestion(e, into));
-      taken
-        ..add(e.id)
-        ..add(into.id);
+      taken.add(e.id);
+      if (into.id.startsWith('custom_')) taken.add(into.id);
     }
     return out;
   }
