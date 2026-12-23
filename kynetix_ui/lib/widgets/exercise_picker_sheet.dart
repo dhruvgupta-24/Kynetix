@@ -12,27 +12,40 @@ import '../screens/exercise_detail_sheet.dart';
 import '../screens/workout_setup_screen.dart' show showCreateCustomExerciseSheet;
 import '../config/app_theme.dart';
 import 'exercise_media_widget.dart';
+import 'exercise_tidy_sheet.dart';
 
 /// Shows the relevance-ranked Kynetix Exercise Discovery Picker.
 /// Features intelligent multi-signal ranking, alias resolution, instant favorites,
-/// recents prioritization, and clean display names across the 1,363+ catalog.
+/// recents prioritization, and clean display names across the 1,300+ catalog.
 Future<Exercise?> showExercisePickerSheet(
   BuildContext context, {
   List<Exercise>? initialAvailableExercises,
   Set<String>? excludeIds,
+  String title = 'Add an exercise',
+  bool canCreate = true,
 }) {
   return showKSheet<Exercise>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (ctx) => ExercisePickerSheet(excludeIds: excludeIds),
+    builder: (ctx) => ExercisePickerSheet(excludeIds: excludeIds, title: title, canCreate: canCreate),
   );
 }
 
 class ExercisePickerSheet extends StatefulWidget {
   final Set<String>? excludeIds;
+  final String title;
 
-  const ExercisePickerSheet({super.key, this.excludeIds});
+  /// Whether "Create a custom exercise" is offered (not when the question is
+  /// which existing exercise something is).
+  final bool canCreate;
+
+  const ExercisePickerSheet({
+    super.key,
+    this.excludeIds,
+    this.title = 'Add an exercise',
+    this.canCreate = true,
+  });
 
   @override
   State<ExercisePickerSheet> createState() => _ExercisePickerSheetState();
@@ -54,6 +67,11 @@ final class _HeaderEntry extends _Entry {
 final class _DidYouMeanEntry extends _Entry {
   const _DidYouMeanEntry(this.definition);
   final ExerciseDefinition definition;
+}
+
+/// The way to the merged exercises, with what is new there.
+final class _TidyEntry extends _Entry {
+  const _TidyEntry();
 }
 
 final class _RowEntry extends _Entry {
@@ -273,7 +291,8 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
 
   Future<void> _createCustomExercise() async {
     final navigator = Navigator.of(context);
-    final ex = await showCreateCustomExerciseSheet(context);
+    // What was searched for and not found is most likely the name to give it.
+    final ex = await showCreateCustomExerciseSheet(context, name: _query.trim());
     if (!mounted || ex == null) return;
     UserExercisePreferencesService.instance.recordSelection(ex.id);
     navigator.pop(ex);
@@ -346,6 +365,10 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
     final favs = <ExerciseSearchResult>[];
     final recents = <ExerciseSearchResult>[];
     final rest = <ExerciseSearchResult>[];
+    final svc = WorkoutService.instance;
+    if (widget.canCreate && (svc.exerciseMerges.isNotEmpty || svc.duplicateSuggestions.isNotEmpty)) {
+      entries.add(const _TidyEntry());
+    }
     if (own.isNotEmpty) {
       entries.add(_HeaderEntry('Your exercises', KColor.ember, Icons.person_rounded));
       entries.addAll(own.map((r) => _RowEntry(r, isBest: false)));
@@ -441,7 +464,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                           Semantics(
                             header: true,
                             child: Text(
-                              'Add an exercise',
+                              widget.title,
                               style: KText.h3.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -478,7 +501,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                     cursorColor: KColor.textPrimary,
                     textInputAction: TextInputAction.search,
                     decoration: InputDecoration(
-                      hintText: 'Search 1,363+ moves, like "bench" or "t bar"',
+                      hintText: 'Search 1,300+ moves, like "bench" or "t bar"',
                       hintStyle: KText.body.copyWith(color: KColor.textMuted, fontSize: 14, height: 1.3),
                       prefixIcon: AnimatedSwitcher(
                         duration: KMotion.of(context, KMotion.quick),
@@ -586,7 +609,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
               const SizedBox(height: KSpacing.xs),
 
               // 5. Add Custom Exercise Quick Bar
-              Padding(
+              if (widget.canCreate) Padding(
                 padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg),
                 child: Semantics(
                   button: true,
@@ -749,6 +772,7 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
         _HeaderEntry(:final title, :final accent, :final icon) =>
           _buildSectionHeader(title, accent, icon),
         _DidYouMeanEntry(:final definition) => _buildDidYouMean(definition),
+        _TidyEntry() => const _TidyRow(),
         _RowEntry(:final result, :final isBest) =>
           _buildExerciseRow(result, isBest: isBest, key: rowKeys[i]),
       },
@@ -834,7 +858,15 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
   Widget _buildExerciseRow(ExerciseSearchResult result, {required bool isBest, Key? key}) {
     final def = result.definition;
     final isSplit = _splitIds.contains(def.id);
-    final reasonLabel = result.matchReason.label;
+    // Why a row is here is worth a line only when its name doesn't show it.
+    final why = _query.trim().isEmpty
+        ? null
+        : switch (result.matchReason.type) {
+            MatchReasonType.aliasMatch => result.matchReason.label.replaceFirst('Alias: ', 'Also called '),
+            MatchReasonType.synonymMatch => result.matchReason.label.replaceFirst('Shorthand: ', 'Matches '),
+            MatchReasonType.typoCorrection => result.matchReason.label,
+            _ => null,
+          };
 
     return Material(
       key: key,
@@ -960,15 +992,13 @@ class _ExercisePickerSheetState extends State<ExercisePickerSheet> {
                             maxLines: 1,
                           ),
                         ),
-                        if (reasonLabel.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Flexible(
-                            flex: 4,
-                            child: _ReasonPill(reason: result.matchReason),
-                          ),
-                        ],
                       ],
                     ),
+                    if (why != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(why, style: KText.caption.copyWith(color: KColor.textMuted, fontSize: 13)),
+                      ),
                   ],
                 ),
               ),
@@ -1145,63 +1175,32 @@ class _TrainBadge extends StatelessWidget {
   }
 }
 
-/// Match-reason pill: colour + a distinct glyph per reason so the signal
-/// survives without hue.
-class _ReasonPill extends StatelessWidget {
-  const _ReasonPill({required this.reason});
-  final MatchReason reason;
+/// One quiet line above the person's own exercises: what was tidied, or what
+/// the app would like to ask. Stays as the way back to every merge.
+class _TidyRow extends StatelessWidget {
+  const _TidyRow();
 
   @override
   Widget build(BuildContext context) {
-    final (color, icon) = _style(reason);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: KColor.isDark ? 0.14 : 0.10),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: color),
-          const SizedBox(width: 3),
-          Flexible(
-            child: Text(
-              reason.label,
-              style: KText.caption.copyWith(
-                color: color,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                height: 1.2,
-              ),
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-            ),
-          ),
-        ],
+    final svc = WorkoutService.instance;
+    final fresh = svc.newMerges, asks = svc.duplicateSuggestions.length, merged = svc.exerciseMerges.length;
+    final (title, detail) = switch ((fresh, asks)) {
+      (> 0, _) => (
+          'Tidied up ${plural(fresh, 'duplicate')}',
+          asks > 0 ? 'Their history is together now. $asks more to check.' : 'Their history is together now.',
+        ),
+      (_, > 0) => ('${plural(asks, 'exercise looks', plural: 'exercises look')} the same', 'Merge them to join their history.'),
+      _ => ('Merged exercises', plural(merged, 'copy', plural: 'copies')),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: KSpacing.lg),
+      child: KOptionRow(
+        icon: Icons.merge_rounded,
+        title: title,
+        subtitle: detail,
+        onTap: () => showExerciseTidySheet(context),
       ),
     );
   }
-
-  static (Color, IconData) _style(MatchReason r) {
-    // Empty-query personal labels reuse the exact-match type.
-    if (r.label == 'Favorite') return (KColor.ember, Icons.favorite_rounded);
-    if (r.label == 'Recent') return (KColor.textSecondary, Icons.history_rounded);
-    switch (r.type) {
-      case MatchReasonType.exactMatch:
-        return (KColor.green, Icons.check_rounded);
-      case MatchReasonType.phraseMatch:
-        return (KColor.ink, Icons.format_quote_rounded);
-      case MatchReasonType.aliasMatch:
-        return (KColor.textSecondary, Icons.alternate_email_rounded);
-      case MatchReasonType.synonymMatch:
-        return (KColor.blue, Icons.short_text_rounded);
-      case MatchReasonType.typoCorrection:
-        return (KColor.ember, Icons.spellcheck_rounded);
-      case MatchReasonType.categoryMatch:
-      case MatchReasonType.equipmentMatch:
-      case MatchReasonType.tokenMatch:
-        return (KColor.textMuted, Icons.search_rounded);
-    }
-  }
 }
+

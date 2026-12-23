@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'exercise_identity.dart';
 import 'internal/scoped_prefs.dart';
 
 /// Represents a local user's historical interaction with a specific exercise.
@@ -53,8 +54,46 @@ class UserExercisePreferencesService extends ChangeNotifier {
 
   bool _initialized = false;
   String? _userId;
-  final Set<String> _favorites = {};
-  final Map<String, ExerciseUsageRecord> _usageHistory = {};
+  final Set<String> _storedFavorites = {};
+  final Map<String, ExerciseUsageRecord> _storedUsage = {};
+
+  Set<String> get _favorites {
+    _fold();
+    return _storedFavorites;
+  }
+
+  Map<String, ExerciseUsageRecord> get _usageHistory {
+    _fold();
+    return _storedUsage;
+  }
+
+  int _foldedAt = -1;
+
+  /// Hearts and uses of an exercise merged into another count for that one.
+  void _fold() {
+    final identity = ExerciseIdentity.instance;
+    if (_foldedAt == identity.revision && _initialized) return;
+    _foldedAt = identity.revision;
+    for (final id in _storedFavorites.toList()) {
+      final to = identity.idOf(id);
+      if (to == id) continue;
+      _storedFavorites
+        ..remove(id)
+        ..add(to);
+    }
+    for (final id in _storedUsage.keys.toList()) {
+      final to = identity.idOf(id);
+      if (to == id) continue;
+      final moved = _storedUsage.remove(id)!;
+      final has = _storedUsage[to];
+      _storedUsage[to] = ExerciseUsageRecord(
+        exerciseId: to,
+        selectionCount: moved.selectionCount + (has?.selectionCount ?? 0),
+        completedWorkoutCount: moved.completedWorkoutCount + (has?.completedWorkoutCount ?? 0),
+        lastUsedAt: has != null && has.lastUsedAt.isAfter(moved.lastUsedAt) ? has.lastUsedAt : moved.lastUsedAt,
+      );
+    }
+  }
 
   Set<String> get favorites => Set.unmodifiable(_favorites);
   Map<String, ExerciseUsageRecord> get usageHistory =>

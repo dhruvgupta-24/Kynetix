@@ -333,6 +333,10 @@ class ExerciseEntry {
   final String? substitutedForExerciseName;
   final bool isTemporaryAddition;
 
+  /// The id this was logged under, when that exercise has since been merged
+  /// into [exercise]. Taking the merge back gives the entry back.
+  final String? loggedAs;
+
   factory ExerciseEntry({
     required Exercise exercise,
     List<LogicalSetGroup>? logicalSets,
@@ -344,6 +348,7 @@ class ExerciseEntry {
     String? substitutedForExerciseId,
     String? substitutedForExerciseName,
     bool isTemporaryAddition = false,
+    String? loggedAs,
   }) {
     if (logicalSets != null) {
       return ExerciseEntry.raw(
@@ -356,6 +361,7 @@ class ExerciseEntry {
         substitutedForExerciseId: substitutedForExerciseId,
         substitutedForExerciseName: substitutedForExerciseName,
         isTemporaryAddition: isTemporaryAddition,
+        loggedAs: loggedAs,
       );
     }
     return ExerciseEntry.raw(
@@ -368,6 +374,7 @@ class ExerciseEntry {
       substitutedForExerciseId: substitutedForExerciseId,
       substitutedForExerciseName: substitutedForExerciseName,
       isTemporaryAddition: isTemporaryAddition,
+      loggedAs: loggedAs,
     );
   }
 
@@ -381,7 +388,30 @@ class ExerciseEntry {
     this.substitutedForExerciseId,
     this.substitutedForExerciseName,
     this.isTemporaryAddition = false,
+    this.loggedAs,
   });
+
+  /// An empty [loggedAs] clears it.
+  ExerciseEntry copyWith({
+    Exercise? exercise,
+    List<LogicalSetGroup>? logicalSets,
+    String? notes,
+    bool? isSkipped,
+    String? substitutedForExerciseId,
+    String? loggedAs,
+  }) =>
+      ExerciseEntry.raw(
+        exercise: exercise ?? this.exercise,
+        logicalSets: logicalSets ?? this.logicalSets,
+        notes: notes ?? this.notes,
+        isSkipped: isSkipped ?? this.isSkipped,
+        skipReason: skipReason,
+        isSubstitution: isSubstitution,
+        substitutedForExerciseId: substitutedForExerciseId ?? this.substitutedForExerciseId,
+        substitutedForExerciseName: substitutedForExerciseName,
+        isTemporaryAddition: isTemporaryAddition,
+        loggedAs: loggedAs == null ? this.loggedAs : (loggedAs.isEmpty ? null : loggedAs),
+      );
 
   /// Flattened physical sets for backwards compatibility
   List<SetEntry> get sets =>
@@ -463,6 +493,7 @@ class ExerciseEntry {
         if (substitutedForExerciseId != null) 'substitutedForExerciseId': substitutedForExerciseId,
         if (substitutedForExerciseName != null) 'substitutedForExerciseName': substitutedForExerciseName,
         'isTemporaryAddition': isTemporaryAddition,
+        if (loggedAs != null) 'loggedAs': loggedAs,
       };
 
   factory ExerciseEntry.fromJson(Map<String, dynamic> j) {
@@ -490,6 +521,7 @@ class ExerciseEntry {
       substitutedForExerciseId: j['substitutedForExerciseId'] as String?,
       substitutedForExerciseName: j['substitutedForExerciseName'] as String?,
       isTemporaryAddition: j['isTemporaryAddition'] as bool? ?? false,
+      loggedAs: j['loggedAs'] as String?,
     );
   }
 }

@@ -10,8 +10,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 Future<void> pickBench(WidgetTester tester) async {
   await tester.enterText(find.byType(TextField).first, 'flat bench');
   await tester.pumpAndSettle();
-  expect(find.text('Flat Bench Press'), findsAtLeastNWidgets(1));
-  await tester.tap(find.text('Flat Bench Press').first);
+  expect(find.text('Bench Press'), findsAtLeastNWidgets(1));
+  await tester.tap(find.text('Bench Press').first);
 }
 
 void main() {
@@ -84,7 +84,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Bench Press is added to the session
-    expect(find.text('Flat Bench Press'), findsAtLeastNWidgets(1));
+    expect(find.text('Bench Press'), findsAtLeastNWidgets(1));
     expect(find.text('Empty workout'), findsNothing);
 
     // 3. Log a Set
@@ -128,7 +128,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify exercise is present
-    expect(find.text('Flat Bench Press'), findsAtLeastNWidgets(1));
+    expect(find.text('Bench Press'), findsAtLeastNWidgets(1));
 
     // 2. Remove Exercise (from the exercise menu; the dock's trash icon is gone)
     await tester.tap(find.byTooltip('Exercise actions').first);
@@ -199,7 +199,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify draft was restored correctly: Bench Press is present and set counts are retrieved
-    expect(find.text('Flat Bench Press'), findsAtLeastNWidgets(1));
+    expect(find.text('Bench Press'), findsAtLeastNWidgets(1));
     expect(find.text('Log set 2'), findsOneWidget); // since set 1 was logged
 
     // Ensure we exited without exceptions
@@ -258,7 +258,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Bench Press is present
-    expect(find.text('Flat Bench Press'), findsAtLeastNWidgets(1));
+    expect(find.text('Bench Press'), findsAtLeastNWidgets(1));
 
     // Click Finish
     await tester.tap(find.text('Finish'));

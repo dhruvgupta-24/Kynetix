@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -5,8 +7,11 @@ import '../config/app_theme.dart';
 import '../ui/k_rolling.dart';
 import '../ui/k_toast.dart';
 import '../data/exercise_classification.dart';
+import '../models/exercise_definition.dart';
 import '../models/workout_split.dart';
+import '../services/exercise_library_service.dart';
 import '../services/workout_service.dart';
+import '../widgets/exercise_media_widget.dart';
 import '../widgets/exercise_picker_sheet.dart';
 
 // ─── Training Onboarding Questionnaire Enums ────────────────────────────────
@@ -1710,16 +1715,78 @@ class _AddExerciseButton extends StatelessWidget {
   }
 }
 
-Future<Exercise?> showCreateCustomExerciseSheet(BuildContext context) {
+/// Returns the exercise to use: the new one, or the one that already has the
+/// name. [name] fills the field.
+Future<Exercise?> showCreateCustomExerciseSheet(BuildContext context, {String name = ''}) {
   return showKSheet<Exercise>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => const _CreateCustomExerciseSheet(),
+    builder: (_) => _CreateCustomExerciseSheet(name: name),
   );
 }
 
+/// "You already have this one", before a second copy is made: its demo, how
+/// often it was logged, and one tap to use it.
+class _AlreadyThere extends StatelessWidget {
+  const _AlreadyThere({required this.exercise, required this.same, required this.onUse});
+  final Exercise exercise;
+  final bool same;
+  final VoidCallback onUse;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = WorkoutService.instance.workoutsWith(exercise.id);
+    final def = ExerciseLibraryService.instance.getById(exercise.id) ?? ExerciseDefinition.fromExercise(exercise);
+    final what = same ? 'This one exists.' : 'Did you mean this one?';
+    final facts = n == 0 ? what : '$what ${plural(n, 'workout')} logged.';
+    return Padding(
+      padding: const EdgeInsets.only(top: KSpacing.md),
+      child: Pressable(
+        onTap: onUse,
+        borderRadius: KRadius.md,
+        scale: 0.985,
+        semanticLabel: 'Use ${exercise.name}. $facts',
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(borderRadius: KRadius.md, border: Border.all(color: _hairline)),
+          child: Row(
+            children: [
+              ExerciseMediaWidget(
+                definition: def,
+                height: 48,
+                width: 48,
+                borderRadius: KRadius.sm,
+                showMuscleMapFallback: false,
+                interactiveZoom: false,
+                preferAnimation: false,
+                showAttribution: false,
+                fit: BoxFit.cover,
+              ),
+              const SizedBox(width: KSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(exercise.name, style: KText.bodyMedium.copyWith(fontSize: 15, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(facts, style: KText.caption.copyWith(fontSize: 13, color: KColor.textSecondary)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: KSpacing.sm),
+              Text('Use it', style: KText.bodyMedium.copyWith(fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 4),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CreateCustomExerciseSheet extends StatefulWidget {
-  const _CreateCustomExerciseSheet();
+  const _CreateCustomExerciseSheet({required this.name});
+  final String name;
 
   @override
   State<_CreateCustomExerciseSheet> createState() =>
@@ -1728,7 +1795,7 @@ class _CreateCustomExerciseSheet extends StatefulWidget {
 
 class _CreateCustomExerciseSheetState
     extends State<_CreateCustomExerciseSheet> {
-  final _nameCtrl = TextEditingController();
+  late final _nameCtrl = TextEditingController(text: widget.name);
   final _repMinCtrl = TextEditingController();
   final _repMaxCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
@@ -1738,10 +1805,40 @@ class _CreateCustomExerciseSheetState
   bool _typePicked = false;
   bool _saving = false;
 
+  /// The exercise this name already belongs to, or is one slip away from.
+  Exercise? _known;
+  bool _knownIsSame = false;
+  Timer? _lookUp;
+
   @override
   void initState() {
     super.initState();
     _nameCtrl.addListener(_suggestType);
+    _nameCtrl.addListener(_lookUpSoon);
+    if (widget.name.isNotEmpty) {
+      _suggestType();
+      _findKnown();
+    }
+  }
+
+  void _lookUpSoon() {
+    _lookUp?.cancel();
+    _lookUp = Timer(const Duration(milliseconds: 250), () {
+      if (mounted) setState(_findKnown);
+    });
+  }
+
+  void _findKnown() {
+    final svc = WorkoutService.instance;
+    final name = _nameCtrl.text.trim();
+    final same = name.length < 3 ? null : svc.sameNamed(name, _muscleGroup);
+    _knownIsSame = same != null;
+    _known = same ?? (name.length < 5 ? null : svc.closeTo(name, _muscleGroup));
+  }
+
+  void _useKnown(Exercise e) {
+    KHaptics.commit();
+    Navigator.of(context).pop(e);
   }
 
   void _suggestType() {
@@ -1773,6 +1870,7 @@ class _CreateCustomExerciseSheetState
 
   @override
   void dispose() {
+    _lookUp?.cancel();
     _nameCtrl.dispose();
     _repMinCtrl.dispose();
     _repMaxCtrl.dispose();
@@ -1810,9 +1908,13 @@ class _CreateCustomExerciseSheetState
           ? ExerciseExecutionMode.weightedBodyweight
           : ExerciseExecutionMode.weightReps,
     );
-    await WorkoutService.instance.addCustomExercise(ex);
+    // The name may already be another one's: that is the exercise to use.
+    final use = await WorkoutService.instance.addCustomExercise(ex);
     if (mounted) {
-      Navigator.of(context).pop(ex);
+      if (use.id != ex.id) {
+        showKToast(context, 'You already have ${use.name}, so its history carries on.');
+      }
+      Navigator.of(context).pop(use);
     }
   }
 
@@ -1852,6 +1954,12 @@ class _CreateCustomExerciseSheetState
                     decoration: _fieldDecoration(
                       label: 'Exercise name (e.g. Preacher curl)',
                     ),
+                  ),
+                  KEaseSize(
+                    alignment: Alignment.topCenter,
+                    child: _known == null
+                        ? const SizedBox(width: double.infinity)
+                        : _AlreadyThere(exercise: _known!, same: _knownIsSame, onUse: () => _useKnown(_known!)),
                   ),
                   const SizedBox(height: KSpacing.xl),
                   Text('Default rep range (optional)', style: _fieldLabel),
@@ -1908,7 +2016,10 @@ class _CreateCustomExerciseSheetState
                         child: Pressable(
                           onTap: () {
                             if (!selected) KHaptics.select();
-                            setState(() => _muscleGroup = g);
+                            setState(() {
+                              _muscleGroup = g;
+                              _findKnown();
+                            });
                             _suggestType();
                           },
                           child: Padding(
@@ -1916,7 +2027,6 @@ class _CreateCustomExerciseSheetState
                             child: AnimatedContainer(
                               duration: KMotion.of(context, KMotion.quick),
                               constraints: const BoxConstraints(minHeight: 40),
-                              alignment: Alignment.center,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                                 vertical: 8,
@@ -1934,14 +2044,20 @@ class _CreateCustomExerciseSheetState
                                   color: selected ? KColor.ink : _hairline,
                                 ),
                               ),
-                              child: Text(
-                                g,
-                                style: KText.caption.copyWith(
-                                  fontSize: 13,
-                                  color: selected
-                                      ? KColor.onInk
-                                      : KColor.textSecondary,
-                                  fontWeight: FontWeight.w600,
+                              // As wide as its word: `alignment` on the
+                              // container stretched every chip to a full row.
+                              child: Align(
+                                widthFactor: 1,
+                                heightFactor: 1,
+                                child: Text(
+                                  g,
+                                  style: KText.caption.copyWith(
+                                    fontSize: 13,
+                                    color: selected
+                                        ? KColor.onInk
+                                        : KColor.textSecondary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ),

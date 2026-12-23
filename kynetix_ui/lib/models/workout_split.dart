@@ -704,6 +704,7 @@ const _legacyDevelopersChoiceName = "Developer's Choice";
 
 /// Exercises the Developer's Choice uses that the day library doesn't list.
 const _dcExtras = <Exercise>[
+  // The bench press under the name and id older plans gave it.
   Exercise(id: 'flat_bench_press', name: 'Flat Bench Press', muscleGroup: 'Chest', type: ExerciseType.barbellCompound),
   Exercise(id: 'incline_bench_press', name: 'Incline Bench Press', muscleGroup: 'Chest', type: ExerciseType.barbellCompound),
   Exercise(id: 'close_grip_cable_row', name: 'Close Grip Seated Cable Row', muscleGroup: 'Back', type: ExerciseType.cableMachine),
@@ -720,7 +721,7 @@ WorkoutSplit get developersChoiceSplit => WorkoutSplit(
   name: developersChoiceName,
   days: [
     SplitDay(weekday: 1, name: 'Chest + Triceps', exercises: [
-      _ex('flat_bench_press'), _ex('incline_db_press'), _ex('cable_chest_fly'),
+      _ex('bench_press'), _ex('incline_db_press'), _ex('cable_chest_fly'),
       _ex('pec_dec'), _ex('tri_pushdown'), _ex('overhead_tri_ext'),
     ]),
     SplitDay(weekday: 2, name: 'Back + Biceps', exercises: [

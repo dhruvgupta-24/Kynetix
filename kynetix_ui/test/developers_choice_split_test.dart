@@ -13,7 +13,7 @@ void main() {
     expect(s.days.map((d) => d.name).toList(), [
       'Chest + Triceps', 'Back + Biceps', 'Shoulders', 'Legs', 'Push', 'Pull', 'Rest Day',
     ]);
-    expect(s.dayFor(1)!.exercises.first.name, 'Flat Bench Press');
+    expect(s.dayFor(1)!.exercises.first.name, 'Bench Press');
     expect(s.dayFor(5)!.exercises.map((e) => e.name), contains('Rod Tricep Pushdown'));
     expect(s.dayFor(7)!.isRestDay, isTrue);
     expect(isUnchangedDevelopersChoice(s), isTrue);

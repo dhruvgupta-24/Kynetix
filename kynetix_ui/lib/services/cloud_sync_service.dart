@@ -435,9 +435,7 @@ class CloudSyncService {
         List<Exercise> customExercises = [];
         if (customExercisesJson != null) {
           try {
-            customExercises = customExercisesJson
-                .map((e) => Exercise.fromJson(e as Map<String, dynamic>))
-                .toList();
+            customExercises = WorkoutService.readCustomExercises(customExercisesJson);
           } catch (e) {
             _debugLog('[CloudSyncService] Error parsing custom exercises from cloud: $e');
           }
@@ -455,6 +453,7 @@ class CloudSyncService {
             WorkoutService.instance.split,
             WorkoutService.instance.customExercises,
           );
+          await WorkoutService.instance.settleExercisesWithCloud(customExercisesJson ?? const []);
         } else if (splitJson != null) {
           try {
             final cloudSplit = WorkoutSplit.fromJson(splitJson as Map<String, dynamic>);
@@ -464,6 +463,7 @@ class CloudSyncService {
               cloudUpdatedAt: cloudUpdatedAt,
               stillCurrent: stillCurrent,
             );
+            await WorkoutService.instance.settleExercisesWithCloud(customExercisesJson ?? const []);
             _debugLog('[CloudSyncService] 🔄 Hydrated workout split and custom exercises from cloud');
           } catch (e) {
             _debugLog('[CloudSyncService] Error parsing cloud workout split: $e');
@@ -962,7 +962,8 @@ class CloudSyncService {
       await _supabase.from('workout_splits').upsert({
         'user_id': userId,
         'split_json': split.toJson(),
-        'custom_exercises_json': customExercises.map((e) => e.toJson()).toList(),
+        // With the exercises folded into another, so a merge travels too.
+        'custom_exercises_json': WorkoutService.instance.customExercisesJson,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }, onConflict: 'user_id').within(NetTimeouts.sync, 'split upload');
       _debugLog('[CloudSyncService] 🔄 Workout split and custom exercises synced successfully.');

@@ -7,6 +7,8 @@ import '../models/workout_split.dart';
 import '../models/workout_session.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/recovery_service.dart';
+import 'exercise_duplicates.dart';
+import 'exercise_identity.dart';
 import 'exercise_library_service.dart';
 import 'nutrition_target_engine.dart';
 import 'persistence_service.dart';
@@ -1543,16 +1545,311 @@ class WorkoutService extends ChangeNotifier {
 
   // ── Custom exercise write API ─────────────────────────────────────────────
 
-  Future<void> addCustomExercise(Exercise exercise) async {
+  /// Adds [exercise] and returns the one to use: itself, or the exercise it
+  /// already is when the name says so (making "Forearm Machine" again gives
+  /// back the first one, with its history).
+  Future<Exercise> addCustomExercise(Exercise exercise) async {
+    final same = sameNamed(exercise.name, exercise.muscleGroup);
+    if (same != null && same.id != exercise.id) return same;
     _customExercises.removeWhere((e) => e.id == exercise.id);
     _customExercises.add(exercise);
     _splitUpdatedAt = DateTime.now();
+    _joinSameNames();
+    _applyIdentity();
     _publishCustomExercises();
     await _persist();
     notifyListeners();
 
     // Sync to cloud
     CloudSyncService.instance.syncWorkoutSplitBackground(split, _customExercises);
+    return ExerciseIdentity.instance.canonical(exercise);
+  }
+
+  /// The exercise that already has [name], in any spelling: one of the
+  /// person's own, or the library's.
+  Exercise? sameNamed(String name, String muscle) {
+    final key = ExerciseDuplicates.nameKey(name);
+    if (key.isEmpty) return null;
+    for (final e in _customExercises) {
+      if (ExerciseDuplicates.nameKey(e.name) == key && ExerciseDuplicates.muscleFits(e.muscleGroup, muscle)) return e;
+    }
+    final own = ExerciseLibraryService.instance.names[key];
+    return own != null && ExerciseDuplicates.muscleFits(own.muscleGroup, muscle)
+        ? ExerciseIdentity.instance.canonical(own)
+        : null;
+  }
+
+  /// The exercise [name] is probably a misspelling or a reordering of.
+  Exercise? closeTo(String name, String muscle) => ExerciseDuplicates.closest(
+        name,
+        muscle,
+        customs: _customExercises,
+        library: ExerciseLibraryService.instance.named,
+      );
+
+  /// What the split row carries as custom exercises: the person's own, and
+  /// the ones folded into another (so a merge follows them to a new phone).
+  List<Map<String, dynamic>> get customExercisesJson => [
+        for (final e in _customExercises) e.toJson(),
+        for (final m in ExerciseIdentity.instance.rules) m.toJson(),
+      ];
+
+  /// Reads [customExercisesJson]: takes in its merges and returns the
+  /// exercises that stand on their own.
+  static List<Exercise> readCustomExercises(List<dynamic> json) {
+    final out = <String, Exercise>{};
+    for (final raw in json) {
+      if (raw is! Map<String, dynamic>) continue;
+      final rule = ExerciseMerge.fromJson(raw);
+      if (rule == null) {
+        final e = Exercise.fromJson(raw);
+        out[e.id] = e;
+        continue;
+      }
+      ExerciseIdentity.instance.add(rule);
+      if (rule.apart && rule.from.id.startsWith('custom_')) out.putIfAbsent(rule.from.id, () => rule.from);
+    }
+    return [
+      for (final e in out.values)
+        if (ExerciseIdentity.instance.idOf(e.id) == e.id) e,
+    ];
+  }
+
+  /// How many workouts each exercise id appears in.
+  Map<String, int> get _workoutsLogged {
+    final out = <String, int>{};
+    for (final s in _sessions) {
+      for (final id in {for (final e in s.entries) e.exercise.id}) {
+        out[id] = (out[id] ?? 0) + 1;
+      }
+    }
+    return out;
+  }
+
+  /// How many workouts [id] appears in.
+  int workoutsWith(String id) {
+    final own = ExerciseIdentity.instance.idOf(id);
+    return _sessions.where((s) => s.entries.any((e) => e.exercise.id == own)).length;
+  }
+
+  /// Joins custom exercises that carry the name of another one. Returns
+  /// whether any were.
+  bool _joinSameNames() {
+    if (_customExercises.isEmpty) return false;
+    final identity = ExerciseIdentity.instance;
+    var joined = false;
+    for (final m in ExerciseDuplicates.sameName(
+      customs: _customExercises,
+      logged: _workoutsLogged,
+      library: ExerciseLibraryService.instance.names,
+      settled: (id) => identity.keptApart(id) || identity.idOf(id) != id,
+      at: DateTime.now(),
+    )) {
+      joined |= identity.add(m);
+    }
+    return joined;
+  }
+
+  /// Puts every loaded workout, the split and the draft under the one id of
+  /// each exercise. Returns whether anything moved.
+  bool _applyIdentity() {
+    final identity = ExerciseIdentity.instance;
+    var moved = false;
+    final sessions = [for (final s in _sessions) identity.canonicalSession(s)];
+    for (var i = 0; i < sessions.length && !moved; i++) {
+      moved = !identical(sessions[i], _sessions[i]);
+    }
+    if (moved) _sessions = sessions;
+    final split = _split;
+    if (split != null) {
+      final next = identity.canonicalSplit(split);
+      if (!identical(next, split)) {
+        _split = next;
+        moved = true;
+      }
+    }
+    final draft = _draftSession;
+    if (draft != null) {
+      final next = identity.canonicalSession(draft);
+      if (!identical(next, draft)) {
+        _draftSession = next;
+        moved = true;
+      }
+    }
+    final before = _customExercises.length;
+    _customExercises = [for (final e in _customExercises) if (identity.idOf(e.id) == e.id) e];
+    return moved || _customExercises.length != before;
+  }
+
+  /// After a load: joins same names, applies every merge, and keeps the
+  /// result. The split row is not uploaded here: before the cloud copy has
+  /// been read, this phone's split may be the older one
+  /// ([settleExercisesWithCloud] sends the merges).
+  Future<void> _settleExercises() async {
+    final joined = _joinSameNames();
+    final moved = _applyIdentity();
+    if (!joined && !moved) return;
+    _publishCustomExercises();
+    await _persist();
+    notifyListeners();
+  }
+
+  /// The catalog loads beside the workouts and can come second: the names in
+  /// it are matched once it is there.
+  void _onLibraryLoaded() {
+    if (!_ready || _matchedLibrary || !ExerciseLibraryService.instance.isInitialized) return;
+    _matchedLibrary = true;
+    _settleExercises().then((_) => settleExercisesWithCloud(null)).ignore();
+  }
+
+  bool _matchedLibrary = false;
+  bool _watchingLibrary = false;
+
+  /// Sends the split row when it lacks a merge this phone knows. [cloud] is
+  /// the custom exercises just read from it; null after a later change, once
+  /// the cloud copy has been read in this session.
+  Future<void> settleExercisesWithCloud(List<dynamic>? cloud) async {
+    if (cloud != null) {
+      _cloudRules = {
+        for (final raw in cloud)
+          if (raw is Map<String, dynamic>)
+            if (ExerciseMerge.fromJson(raw) case final m?) m.from.id: m.at,
+      };
+    }
+    final known = _cloudRules;
+    if (known == null || _currentUserId == null) return;
+    final missing = ExerciseIdentity.instance.rules.any((m) => known[m.from.id]?.isBefore(m.at.toUtc()) ?? true);
+    if (!missing) return;
+    _cloudRules = {for (final m in ExerciseIdentity.instance.rules) m.from.id: m.at.toUtc()};
+    _splitUpdatedAt = DateTime.now();
+    await _persist();
+    await CloudSyncService.instance.syncWorkoutSplitBackground(split, _customExercises);
+  }
+
+  /// The merges the cloud's split row has; null until it has been read.
+  Map<String, DateTime>? _cloudRules;
+
+  /// Merges in force, newest first: what the app joined and what the person
+  /// did.
+  List<ExerciseMerge> get exerciseMerges => ExerciseIdentity.instance.merges;
+
+  /// Custom exercises that look like another one, for the person to decide.
+  List<DuplicateSuggestion> get duplicateSuggestions {
+    if (_customExercises.isEmpty) return const [];
+    final library = ExerciseLibraryService.instance.named;
+    final key = (
+      ExerciseIdentity.instance.revision,
+      library.length,
+      Object.hashAll([for (final e in _customExercises) Object.hash(e.id, e.name)]),
+    );
+    if (key != _suggestedFor) {
+      _suggestedFor = key;
+      _suggested = ExerciseDuplicates.similar(
+        customs: _customExercises,
+        library: library,
+        logged: _workoutsLogged,
+        settled: ExerciseIdentity.instance.keptApart,
+      );
+    }
+    return _suggested;
+  }
+
+  Object? _suggestedFor;
+  List<DuplicateSuggestion> _suggested = const [];
+
+  static const _kMergesSeen = 'exercise_merges_seen_v1';
+  DateTime? _mergesSeenAt;
+
+  /// Merges the app made that the person has not been shown yet.
+  int get newMerges {
+    final seen = _mergesSeenAt;
+    return ExerciseIdentity.instance.merges.where((m) => m.auto && (seen == null || m.at.isAfter(seen))).length;
+  }
+
+  void markMergesSeen() {
+    if (newMerges == 0) return;
+    final now = _mergesSeenAt = DateTime.now();
+    final key = ScopedPrefs.key(_kMergesSeen, _currentUserId);
+    SharedPreferences.getInstance().then((p) => p.setString(key, now.toIso8601String())).ignore();
+    notifyListeners();
+  }
+
+  /// The person says each [pairs] is one exercise: their histories join under
+  /// the second.
+  Future<void> mergeExercises(Iterable<({Exercise from, Exercise into})> pairs) async {
+    final now = DateTime.now();
+    var changed = false;
+    for (final p in pairs) {
+      final into = ExerciseIdentity.instance.canonical(p.into);
+      if (into.id == p.from.id) continue;
+      changed |= ExerciseIdentity.instance.add(ExerciseMerge(from: p.from, into: into, at: now));
+    }
+    if (changed) await _saveExerciseRules();
+  }
+
+  /// Not the same after all: [from] stands on its own again, with the
+  /// workouts logged under it, and is not joined again by itself. Works for a
+  /// merge in force and for a suggestion turned down.
+  Future<void> keepApart(Exercise from, Exercise into) async {
+    final identity = ExerciseIdentity.instance;
+    if (identity.separate(from.id) == null) {
+      identity.add(ExerciseMerge(from: from, into: into, at: DateTime.now(), apart: true));
+    }
+    _standAlone(from);
+    await _saveExerciseRules();
+  }
+
+  /// Takes back the last answer about [from], merged or kept apart: it is
+  /// its own exercise again and the question is open.
+  Future<void> takeBackExerciseRule(Exercise from) async {
+    if (ExerciseIdentity.instance.forget(from.id) == null) return;
+    _standAlone(from);
+    await _saveExerciseRules();
+  }
+
+  void _standAlone(Exercise from) {
+    _sessions = [for (final s in _sessions) ExerciseIdentity.givenBack(s, from)];
+    final draft = _draftSession;
+    if (draft != null) _draftSession = ExerciseIdentity.givenBack(draft, from);
+    if (from.id.startsWith('custom_') && !_customExercises.any((e) => e.id == from.id)) {
+      _customExercises = [..._customExercises, from];
+    }
+  }
+
+  /// A custom exercise's new name (a typo fixed), in its history too.
+  Future<void> renameCustomExercise(String id, String name) async {
+    final at = _customExercises.indexWhere((e) => e.id == id);
+    final clean = name.trim();
+    if (at < 0 || clean.isEmpty || clean == _customExercises[at].name) return;
+    final renamed = _customExercises[at].copyWith(name: clean);
+    Exercise named(Exercise e) => e.id == id ? e.copyWith(name: clean) : e;
+    WorkoutSession inSession(WorkoutSession s) => !s.entries.any((e) => e.exercise.id == id)
+        ? s
+        : s.copyWith(entries: [for (final e in s.entries) e.copyWith(exercise: named(e.exercise))]);
+    _customExercises = [for (final e in _customExercises) e.id == id ? renamed : e];
+    final draft = _draftSession;
+    if (draft != null) _draftSession = inSession(draft);
+    for (final (i, s) in _sessions.indexed.toList()) {
+      final next = inSession(s);
+      if (identical(next, s)) continue;
+      _sessions[i] = next;
+      _unsyncedSessionIds.add(s.id);
+    }
+    _split = _split?.copyWith(days: [
+      for (final d in _split!.days) d.copyWith(exercises: [for (final e in d.exercises) named(e)]),
+    ]);
+    await _persistSyncSets();
+    await _saveExerciseRules();
+  }
+
+  Future<void> _saveExerciseRules() async {
+    _splitUpdatedAt = DateTime.now();
+    _joinSameNames();
+    _applyIdentity();
+    _publishCustomExercises();
+    await _persist();
+    notifyListeners();
+    CloudSyncService.instance.syncWorkoutSplitBackground(split, _customExercises).ignore();
   }
 
   Future<void> removeCustomExercise(String id) async {
@@ -1580,7 +1877,7 @@ class WorkoutService extends ChangeNotifier {
     for (final s in sessions) {
       for (final entry in s.entries) {
         final ex = entry.exercise;
-        if (ex.id.startsWith('custom_') && known.add(ex.id)) {
+        if (ex.id.startsWith('custom_') && ExerciseIdentity.instance.idOf(ex.id) == ex.id && known.add(ex.id)) {
           _customExercises.add(ex);
           added = true;
         }
@@ -1687,6 +1984,7 @@ class WorkoutService extends ChangeNotifier {
     final draftBefore = _draftSession;
     final draftStartedBefore = _draftStartedAt;
 
+    session = ExerciseIdentity.instance.canonicalSession(session);
     _sessions.removeWhere((s) => s.id == session.id);
     _sessions.add(session);
     if (_adoptLoggedCustomExercises([session])) _publishCustomExercises();
@@ -1930,7 +2228,7 @@ class WorkoutService extends ChangeNotifier {
       if (isSessionDeleted(session.id)) continue;
       if (oldestKept != null && session.date.isBefore(oldestKept)) continue;
       _sessions.removeWhere((s) => s.id == session.id);
-      _sessions.add(session);
+      _sessions.add(ExerciseIdentity.instance.canonicalSession(session));
       added = true;
     }
     if (!added) return;
@@ -1940,6 +2238,7 @@ class WorkoutService extends ChangeNotifier {
     await _persist();
     notifyListeners();
     await _dropDuplicateSessions();
+    await _settleExercises();
   }
 
   /// Bumped on every draft write. See [draftListenable].
@@ -2013,14 +2312,24 @@ class WorkoutService extends ChangeNotifier {
         if (!cloudIds.contains(e.id)) e,
     ];
     _adoptLoggedCustomExercises(_sessions);
+    _applyIdentity();
     _publishCustomExercises();
     _setupDone = true;
     _splitUpdatedAt = cloudUpdatedAt ?? DateTime.now();
     await _persist();
     notifyListeners();
+    await _settleExercises();
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────────
+
+  /// Another account's merges are not this one's.
+  void _forgetIdentity() {
+    ExerciseIdentity.instance.clear();
+    _mergesSeenAt = null;
+    _cloudRules = null;
+    _matchedLibrary = false;
+  }
 
   /// Load for specific authenticated user
   Future<void> initForUser(String userId, {SharedPreferences? prefsOverride}) async {
@@ -2041,6 +2350,7 @@ class WorkoutService extends ChangeNotifier {
     _split = null;
     _sessions = [];
     _customExercises = [];
+    _forgetIdentity();
     _publishCustomExercises();
     _draftSession = null;
     _draftStartedAt = null;
@@ -2080,6 +2390,8 @@ class WorkoutService extends ChangeNotifier {
         ..clear()
         ..addAll(unsynced ?? const []);
       final raw = ScopedPrefs.getString(prefs, _kData, _currentUserId);
+      _forgetIdentity(); // this account's merges come from its own data
+      _mergesSeenAt = DateTime.tryParse(ScopedPrefs.getString(prefs, _kMergesSeen, _currentUserId) ?? '');
       if (raw != null) {
         final data = jsonDecode(raw) as Map<String, dynamic>;
         // Load each field independently so a corrupted session list doesn't
@@ -2117,9 +2429,7 @@ class WorkoutService extends ChangeNotifier {
           _sessions = [];
         }
         try {
-          _customExercises = (data['customExercises'] as List<dynamic>? ?? [])
-              .map((e) => Exercise.fromJson(e as Map<String, dynamic>))
-              .toList();
+          _customExercises = readCustomExercises(data['customExercises'] as List<dynamic>? ?? const []);
         } catch (e) {
           debugPrint('[WorkoutService] customExercises parse error: $e');
           _customExercises = [];
@@ -2245,9 +2555,17 @@ class WorkoutService extends ChangeNotifier {
     }
     _ready = true;
     final adopted = _adoptLoggedCustomExercises([..._sessions, ?_draftSession]);
+    // One exercise, one history, before any screen reads it.
+    final joined = _joinSameNames();
+    final moved = _applyIdentity();
+    _matchedLibrary = ExerciseLibraryService.instance.isInitialized;
+    if (!_watchingLibrary) {
+      _watchingLibrary = true;
+      ExerciseLibraryService.instance.addListener(_onLibraryLoaded);
+    }
     _publishCustomExercises();
     notifyListeners();
-    if (adopted) await _persist();
+    if (adopted || joined || moved) await _persist();
     await _dropDuplicateSessions();
   }
 
@@ -2264,6 +2582,7 @@ class WorkoutService extends ChangeNotifier {
     _split = null;
     _sessions = [];
     _customExercises = [];
+    _forgetIdentity();
     _publishCustomExercises();
     _draftSession = null;
     _draftStartedAt = null;
@@ -2315,7 +2634,7 @@ class WorkoutService extends ChangeNotifier {
       'setupDone': _setupDone,
       'split': split.toJson(),
       'splitUpdatedAt': _splitUpdatedAt.toIso8601String(),
-      'customExercises': _customExercises.map((e) => e.toJson()).toList(),
+      'customExercises': customExercisesJson,
       if (_draftSession != null) 'draftSession': _draftSession!.toJson(),
       if (_draftStartedAt != null)
         'draftStartedAt': _draftStartedAt!.toIso8601String(),

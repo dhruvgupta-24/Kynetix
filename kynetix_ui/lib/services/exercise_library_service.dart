@@ -6,14 +6,22 @@ import '../models/exercise_definition.dart';
 import '../models/workout_split.dart';
 import 'exercise_search_engine.dart';
 import 'exercise_display_enhancer.dart';
+import 'exercise_duplicates.dart';
+import 'exercise_identity.dart';
 
 /// Singleton service managing the comprehensive 1,300+ exercise library,
 /// fast multi-token fuzzy search, dynamic categorical & equipment filters,
 /// and custom exercise indexing.
 /// Parses and display-enhances the bundled library. Pure and top-level so it
 /// can run in a background isolate.
-({List<ExerciseDefinition> defs, ExerciseSearchIndex index}) _parseLibraryJson(
-    String jsonString) {
+typedef _ParsedLibrary = ({
+  List<ExerciseDefinition> defs,
+  ExerciseSearchIndex index,
+  Map<String, Exercise?> names,
+  List<NamedExercise> named,
+});
+
+_ParsedLibrary _parseLibraryJson(String jsonString) {
   final List<dynamic> parsed = jsonDecode(jsonString) as List<dynamic>;
   final defs = parsed.map((item) {
     final def = ExerciseDefinition.fromJson(item as Map<String, dynamic>);
@@ -42,7 +50,73 @@ import 'exercise_display_enhancer.dart';
       defaultRepMax: def.defaultRepMax,
     );
   }).toList();
-  return (defs: defs, index: ExerciseSearchIndex(defs));
+  final once = onceEach(defs);
+  return (
+    defs: once,
+    index: ExerciseSearchIndex(once),
+    names: ExerciseDuplicates.libraryNames(once),
+    named: ExerciseDuplicates.named(once),
+  );
+}
+
+/// The catalog with every exercise in it once. The file lists the popular
+/// ones twice (the app's own entry and the dataset's, with the same demo);
+/// the app's stays and also answers to the dataset's name. The exercises of
+/// the app's own plans that the file lacks join, with the details of the
+/// dataset entry they are.
+List<ExerciseDefinition> onceEach(List<ExerciseDefinition> all) {
+  final byId = {for (final d in all) d.id: d};
+  final names = {for (final e in deduplicatedLibrary) e.id: e.name};
+  final folded = <String, List<ExerciseDefinition>>{};
+  ExerciseIdentity.libraryTwins.forEach((twin, own) {
+    final d = byId[twin];
+    if (d != null) folded.putIfAbsent(own, () => []).add(d);
+  });
+
+  ExerciseDefinition named(ExerciseDefinition d, String id, String name, List<ExerciseDefinition> also) {
+    final aliases = {
+      ...d.aliases,
+      for (final x in also) ...[x.canonicalName.toLowerCase(), x.displayName.toLowerCase(), ...x.aliases],
+      if (names[id] case final plain?) plain.toLowerCase(),
+    }..remove(name.toLowerCase());
+    return ExerciseDefinition(
+      id: id,
+      name: name,
+      canonicalName: name,
+      displayName: name == d.canonicalName ? d.displayName : name,
+      category: d.category,
+      bodyPart: d.bodyPart,
+      equipment: d.equipment,
+      equipmentGroup: d.equipmentGroup,
+      targetMuscle: d.targetMuscle,
+      muscleGroup: d.muscleGroup,
+      secondaryMuscles: d.secondaryMuscles.isEmpty && also.isNotEmpty ? also.first.secondaryMuscles : d.secondaryMuscles,
+      instructions: also.isNotEmpty && also.first.instructions.isNotEmpty ? also.first.instructions : d.instructions,
+      aliases: aliases.toList(),
+      exerciseType: d.exerciseType,
+      imageRef: d.imageRef,
+      gifRef: d.gifRef,
+      notes: d.notes,
+      defaultTargetSets: d.defaultTargetSets,
+      defaultRepMin: d.defaultRepMin,
+      defaultRepMax: d.defaultRepMax,
+    );
+  }
+
+  final out = <ExerciseDefinition>[];
+  for (final d in all) {
+    final own = ExerciseIdentity.libraryTwins[d.id];
+    // Folded, unless this is an old id whose entry only the dataset has.
+    if (own != null && (byId.containsKey(own) || ExerciseIdentity.planExercises.containsKey(own))) continue;
+    final also = folded[d.id];
+    out.add(also == null ? d : named(d, d.id, d.canonicalName, also));
+  }
+  ExerciseIdentity.planExercises.forEach((id, from) {
+    final d = byId[from];
+    if (d == null || byId.containsKey(id)) return;
+    out.add(named(d, id, names[id] ?? d.canonicalName, folded[id] ?? const []));
+  });
+  return out;
 }
 
 class ExerciseLibraryService extends ChangeNotifier {
@@ -65,6 +139,18 @@ class ExerciseLibraryService extends ChangeNotifier {
     return List.unmodifiable([..._customDefinitions, ..._allDefinitions]);
   }
 
+  /// The built-in exercises alone; empty until loaded.
+  List<ExerciseDefinition> get catalog => _allDefinitions;
+
+  Map<String, Exercise?> _names = const {};
+  List<NamedExercise> _named = const [];
+
+  /// The built-in exercise each name belongs to (see
+  /// [ExerciseDuplicates.libraryNames]), worked out off the UI thread as the
+  /// catalog loads.
+  Map<String, Exercise?> get names => _names;
+  List<NamedExercise> get named => _named;
+
   Future<void>? _initFuture;
 
   /// Initialize and load the 1,300+ exercise database into memory.
@@ -82,6 +168,8 @@ class ExerciseLibraryService extends ChangeNotifier {
       final parsed = await compute(_parseLibraryJson, jsonString,
           debugLabel: 'parseExerciseLibrary');
       _allDefinitions = parsed.defs;
+      _names = parsed.names;
+      _named = parsed.named;
 
       _byId.clear();
       for (final def in _allDefinitions) {
@@ -140,8 +228,10 @@ class ExerciseLibraryService extends ChangeNotifier {
     ExerciseSearchEngine.instance.setDefinitions(allDefinitions);
   }
 
-  /// Retrieve definition by ID, checking custom definitions first, then built-ins.
-  ExerciseDefinition? getById(String id) {
+  /// Retrieve definition by ID, checking custom definitions first, then
+  /// built-ins. An id folded into another exercise answers with that one.
+  ExerciseDefinition? getById(String asked) {
+    final id = ExerciseIdentity.instance.idOf(asked);
     if (!_initialized && _allDefinitions.isEmpty) {
       _loadFallbackSync();
     }

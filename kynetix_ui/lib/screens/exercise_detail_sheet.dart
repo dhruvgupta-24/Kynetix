@@ -8,7 +8,10 @@ import '../services/strength_standards_service.dart';
 import '../widgets/strength_standard_card.dart';
 import '../config/app_theme.dart';
 import '../ui/k_rolling.dart';
+import '../ui/k_toast.dart';
 import '../widgets/exercise_media_widget.dart';
+import '../widgets/exercise_picker_sheet.dart';
+import '../widgets/exercise_tidy_sheet.dart';
 
 /// Shows the detailed anatomical information, step-by-step cues, equipment info,
 /// and personal historical PR stats for an exercise.
@@ -459,6 +462,31 @@ class _ExerciseDetailSheetState extends State<ExerciseDetailSheet> {
                         isLast: i == definition.instructions.length - 1,
                       ),
                   ],
+
+                  // 4. The person's own exercise: name it right, say which
+                  // one it really is, or drop it if it was never used.
+                  if (_own case final own?) ...[
+                    const SizedBox(height: KSpacing.xl),
+                    const _SectionHeader('Yours to change', Icons.tune_rounded),
+                    const SizedBox(height: KSpacing.xs),
+                    KOptionRow(icon: Icons.edit_outlined, title: 'Rename', onTap: () => _rename(own)),
+                    const KHairline(),
+                    KOptionRow(
+                      icon: Icons.merge_rounded,
+                      title: 'It\'s the same as another',
+                      subtitle: 'Joins both histories. You can undo it.',
+                      onTap: () => _mergeInto(own),
+                    ),
+                    if (_svc.isReady && _svc.workoutsWith(own.id) == 0) ...[
+                      const KHairline(),
+                      KOptionRow(
+                        icon: Icons.delete_outline_rounded,
+                        title: 'Remove',
+                        subtitle: 'You never logged it.',
+                        onTap: () => _remove(own),
+                      ),
+                    ],
+                  ],
                 ],
               ),
             ),
@@ -496,6 +524,43 @@ class _ExerciseDetailSheetState extends State<ExerciseDetailSheet> {
     );
   }
 
+  /// This exercise, if the person made it.
+  Exercise? get _own => _svc.customExercises.where((e) => e.id == widget.definition.id).firstOrNull;
+
+  Future<void> _rename(Exercise own) async {
+    final name = await showKSheet<String>(context: context, builder: (_) => _RenameSheet(name: own.name));
+    if (name == null || !mounted) return;
+    final toaster = KToaster.of(context);
+    await _svc.renameCustomExercise(own.id, name);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    toaster.show('Renamed to $name, in your history too.', kind: KToastKind.success).ignore();
+  }
+
+  Future<void> _mergeInto(Exercise own) async {
+    final into = await showExercisePickerSheet(
+      context,
+      excludeIds: {own.id},
+      title: 'Which one is it?',
+      canCreate: false,
+    );
+    if (into == null || !mounted) return;
+    final navigator = Navigator.of(context);
+    await mergeWithUndo(context, own, into);
+    if (mounted) navigator.pop();
+  }
+
+  Future<void> _remove(Exercise own) async {
+    KHaptics.commit();
+    final toaster = KToaster.of(context);
+    final navigator = Navigator.of(context);
+    await _svc.removeCustomExercise(own.id);
+    navigator.pop();
+    toaster
+        .show('Removed ${own.name}.', actionLabel: 'Undo', onAction: () => _svc.addCustomExercise(own))
+        .ignore();
+  }
+
   /// Short descriptive line under the title (equipment · primary muscle),
   /// written in sentence case so it never duplicates the uppercase tags.
   String? get _subtitle {
@@ -510,6 +575,65 @@ class _ExerciseDetailSheetState extends State<ExerciseDetailSheet> {
 }
 
 // ─── Private pieces ──────────────────────────────────────────────────────────
+
+class _RenameSheet extends StatefulWidget {
+  const _RenameSheet({required this.name});
+  final String name;
+
+  @override
+  State<_RenameSheet> createState() => _RenameSheetState();
+}
+
+class _RenameSheetState extends State<_RenameSheet> {
+  late final _ctrl = TextEditingController(text: widget.name)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.name.length);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _ctrl.text.trim();
+    if (name.isEmpty) return KHaptics.reject();
+    KHaptics.commit();
+    Navigator.of(context).pop(name == widget.name ? null : name);
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const KSheetHeader('Rename exercise', subtitle: 'Your history and plan follow the new name.'),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(KSpacing.p, KSpacing.lg, KSpacing.p, KSpacing.xxl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: _ctrl,
+                      autofocus: true,
+                      style: KText.body,
+                      cursorColor: KColor.ink,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(labelText: 'Exercise name'),
+                      onSubmitted: (_) => _save(),
+                    ),
+                    const SizedBox(height: KSpacing.lg),
+                    KButton(label: 'Save name', haptic: false, onTap: _save),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}
 
 class _SectionHeader extends StatelessWidget {
   final String title;

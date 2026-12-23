@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/workout_session.dart';
 import '../models/workout_split.dart';
+import 'exercise_identity.dart';
 import 'user_session_coordinator.dart';
 
 /// Remembered rest durations, one per exercise, scoped to the signed-in user.
@@ -93,7 +94,15 @@ class RestTimerPrefs {
       // values. Fall back to defaults until load() runs again.
       return defaultFor(exercise.type);
     }
-    return _durations[exercise.id] ?? defaultFor(exercise.type);
+    return _durations[exercise.id] ?? _fromMerged(exercise.id) ?? defaultFor(exercise.type);
+  }
+
+  /// The rest remembered for an exercise that has since become [id].
+  int? _fromMerged(String id) {
+    for (final e in _durations.entries) {
+      if (ExerciseIdentity.instance.idOf(e.key) == id) return e.value;
+    }
+    return null;
   }
 
   /// Whether [exerciseId] has a remembered (non-default) duration.
