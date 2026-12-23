@@ -61,9 +61,9 @@ void main() {
     });
 
     test('Standing Military Press / OHP resolves cleanly', () {
-      expect(service.getAnimationUrl('ohp'), contains('1456-wdRZISl.gif'));
-      expect(service.getAnimationUrl('standing overhead press'), contains('1456-wdRZISl.gif'));
-      expect(service.getAnimationUrl('military press'), contains('1456-wdRZISl.gif'));
+      expect(service.getAnimationUrl('ohp'), contains('1457-Kyd9Rz5.gif'));
+      expect(service.getAnimationUrl('standing overhead press'), contains('1457-Kyd9Rz5.gif'));
+      expect(service.getAnimationUrl('military press'), contains('1457-Kyd9Rz5.gif'));
     });
 
     test('Exercise with genuine absence of media returns null for graceful fallback', () {

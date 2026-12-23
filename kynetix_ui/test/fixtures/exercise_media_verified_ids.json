@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/hasaneyldrm/exercises-dataset (data/exercises.json)",
- "verified": "2026-10-18, HTTP 200 for videos/<id>.gif and images/<id>.jpg on cdn.jsdelivr.net",
+ "verified": "2026-12-23, HTTP 200 for videos/<id>.gif and images/<id>.jpg on cdn.jsdelivr.net",
  "media": {
   "0001-2gPfomN": "3/4 sit-up",
   "0002-Hy9D21L": "45° side bend",
