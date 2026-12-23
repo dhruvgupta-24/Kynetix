@@ -97,7 +97,8 @@ export const COACH_LIMITS: Limits = {
   maxImages: 6,
   maxImageChars: 2_800_000,       // ~2 MB binary; app sends <=1024px q75 JPEGs
   maxTotalImageChars: 9_000_000,
-  maxOutputTokens: 1500,
+  // A meal card (up to 8 foods) takes about 600 on top of the answer.
+  maxOutputTokens: 2100,
 };
 
 export interface ChatMessage {

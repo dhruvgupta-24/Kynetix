@@ -6,8 +6,8 @@ import 'kyno_context_service.dart';
 import 'meal_memory.dart';
 import 'persistence_service.dart';
 
-/// Logs a meal read from a photo straight to a day and section, after the
-/// person tapped Log meal on the result panel (their confirmation).
+/// Logs a meal Kyno read (from a photo, or in the chat) straight to a day and
+/// section, after the person tapped Log on it (their confirmation).
 ///
 /// Same path as every other meal add (AddMealScreen, barcode, Quick Add):
 /// the in-memory day log first (the source of truth), then MealMemory, then
@@ -24,6 +24,7 @@ class MealPhotoLogger {
     required DateTime date,
     required MealSection section,
     DateTime? now,
+    String method = 'photo',
   }) {
     final at = now ?? DateTime.now();
     final entry = MealEntry(
@@ -54,7 +55,7 @@ class MealPhotoLogger {
     PersistenceService.notifyLogsChanged();
     KynoContextService.instance.invalidate();
     AnalyticsService.instance.track('meal_logged', {
-      'method': 'photo',
+      'method': method,
       'kcal_bucket': AnalyticsService.kcalBucket(entry.calMid),
     });
     return entry;

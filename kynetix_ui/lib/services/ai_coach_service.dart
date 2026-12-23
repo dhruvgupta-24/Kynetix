@@ -170,6 +170,11 @@ class AiCoachService {
 
   // ─── Streaming ──────────────────────────────────────────────────────────────
 
+  /// Tests feed Kyno's reply here: the message and earlier turns in, the
+  /// streamed pieces out.
+  @visibleForTesting
+  static Stream<String> Function(String message, List<Map<String, String>> history)? debugReply;
+
   /// Streams tokens from ai-meal-coach word-by-word via SSE.
   /// Yields each content delta as it arrives from the AI provider.
   Stream<String> streamMessage({
@@ -183,6 +188,10 @@ class AiCoachService {
     WeightContext?   weightContext, // compact weight summary for Kyno coaching
     Map<String, dynamic>? appContext, // KynoBriefService brief: targets, trends, food options
   }) async* {
+    if (debugReply case final reply?) {
+      yield* reply(message, conversationHistory ?? const []);
+      return;
+    }
     final session = Supabase.instance.client.auth.currentSession;
     if (session == null) throw Exception('Not authenticated');
 
@@ -190,6 +199,8 @@ class AiCoachService {
       'message': message,
       'stream':  true,
       'date_key': _isoToday(dateKey),
+      // This build can show the one-tap log card (see kyno_reply.dart).
+      'log_card': true,
     };
     if (imagesBytes != null && imagesBytes.isNotEmpty) {
       final base64List = imagesBytes.map((img) => base64Encode(img)).toList();

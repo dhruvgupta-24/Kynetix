@@ -64,3 +64,90 @@ final RegExp _looseBold = RegExp(r'\*\*(\s*)([^*\n]+?)(\s*)\*\*');
 /// (no space may touch the marks) and would show its asterisks; the spaces
 /// move outside.
 String tightBold(String s) => s.replaceAllMapped(_looseBold, (m) => '${m[1]}**${m[2]}**${m[3]}');
+
+/// "2 335" with a thin or fixed space, as some models write it, becomes
+/// "2,335" like every other number in the app. A normal space is left alone:
+/// "day 2 335 kcal" is two numbers.
+String commaThousands(String s) =>
+    s.replaceAllMapped(RegExp('(\\d)[\u2009\u202F\u00A0](?=\\d{3}(?!\\d))'), (m) => '${m[1]},');
+
+/// How a food's amount reads: "2 pcs", "150 g", "1 bowl".
+String foodAmount(double q, String unit) {
+  final n = q == q.roundToDouble() ? q.round().toString() : q.toStringAsFixed(q * 2 == (q * 2).roundToDouble() ? 1 : 2);
+  return switch (unit) {
+    'serving' || 'piece' => q == 1 ? '1 pc' : '$n pcs',
+    _ => '$n $unit',
+  };
+}
+
+/// Most characters a table row can hold on a phone before words break.
+const int _tableChars = 34;
+
+final RegExp _tableRow = RegExp(r'^\s*\|.*\|\s*$');
+final RegExp _tableRule = RegExp(r'^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$');
+
+/// One cell of a table as part of a sentence: ("Protein (g)", "32") reads
+/// "32 g protein", ("Amount", "250 ml") just "250 ml".
+String _fact(String head, String value) {
+  final h = head.toLowerCase().replaceAll(RegExp(r'\s*\(.*\)'), '').trim();
+  final number = RegExp(r'^[~≈]?[\d.,]+$').hasMatch(value);
+  final text = switch (h) {
+    'amount' || 'quantity' || 'qty' || 'serving' || 'portion' || 'size' || '' => value,
+    'kcal' || 'calories' || 'cal' || 'energy' => number ? '$value kcal' : value,
+    'protein' || 'carbs' || 'fat' || 'fiber' || 'fibre' when number => '$value g $h',
+    'protein' || 'carbs' || 'fat' || 'fiber' || 'fibre' when value.endsWith('g') => '$value $h',
+    _ => '$head: $value',
+  };
+  // A number never parts from its unit at the end of a line.
+  return text.replaceAllMapped(RegExp(r'(\d) (kcal|kg|g|ml)\b'), (m) => '${m[1]}\u00A0${m[2]}');
+}
+
+/// Markdown tables that fit a phone stay tables; a wider one becomes a list,
+/// one item a row with its first cell as the name, so no word is ever split
+/// down a narrow column.
+String phoneTables(String md) {
+  if (!md.contains('|')) return md;
+  List<String> cells(String line) {
+    var t = line.trim();
+    if (t.startsWith('|')) t = t.substring(1);
+    if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+    return [for (final c in t.split('|')) c.trim()];
+  }
+
+  String plain(String c) => c.replaceAll(RegExp(r'[*_`]'), '');
+  final lines = md.split('\n');
+  final out = <String>[];
+  for (var i = 0; i < lines.length; i++) {
+    final isTable = _tableRow.hasMatch(lines[i]) && i + 1 < lines.length && _tableRule.hasMatch(lines[i + 1]);
+    if (!isTable) {
+      out.add(lines[i]);
+      continue;
+    }
+    final head = cells(lines[i]);
+    final rows = <List<String>>[];
+    var j = i + 2;
+    for (; j < lines.length && lines[j].trimLeft().startsWith('|'); j++) {
+      rows.add(cells(lines[j]));
+    }
+    final widest = [
+      for (var c = 0; c < head.length; c++)
+        [head, ...rows].map((r) => c < r.length ? plain(r[c]).length : 0).reduce((a, b) => a > b ? a : b),
+    ];
+    if (head.length <= 3 && widest.fold(0, (a, b) => a + b) <= _tableChars) {
+      out.addAll(lines.sublist(i, j));
+    } else {
+      if (out.isNotEmpty && out.last.trim().isNotEmpty) out.add('');
+      for (final r in rows) {
+        final facts = [
+          for (var c = 1; c < r.length; c++)
+            if (r[c].isNotEmpty && r[c] != '-') _fact(c < head.length ? plain(head[c]) : '', r[c]),
+        ];
+        final name = plain(r.first);
+        out.add('- ${name.isEmpty ? '' : '**$name**'}${facts.isEmpty ? '' : '${name.isEmpty ? '' : '  \n  '}${facts.join(', ')}'}');
+      }
+      out.add('');
+    }
+    i = j - 1;
+  }
+  return out.join('\n');
+}

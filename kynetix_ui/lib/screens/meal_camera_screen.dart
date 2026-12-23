@@ -1528,17 +1528,6 @@ class _ResultPanel extends StatelessWidget {
 
   static String _sentence(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-  static String _amount(NutritionItem i) {
-    final q = i.quantity;
-    final qs = q == q.roundToDouble() ? q.round().toString() : q.toStringAsFixed(q * 2 == (q * 2).roundToDouble() ? 1 : 2);
-    return switch (i.unit) {
-      'g' => '$qs g',
-      'ml' => '$qs ml',
-      'serving' => q == 1 ? '1 pc' : '$qs pcs',
-      final u => '$qs $u',
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final items = result.items;
@@ -1625,7 +1614,7 @@ class _ResultPanel extends StatelessWidget {
                   duration: KMotion.standard,
                   child: _FoodRow(
                     name: _sentence(item.name),
-                    amount: _amount(item),
+                    amount: foodAmount(item.quantity, item.unit),
                     kcal: item.calories.mid.round(),
                     protein: item.protein.mid,
                     check: check,

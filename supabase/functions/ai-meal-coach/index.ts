@@ -18,6 +18,7 @@ import { coachInputError, coachPortionHint } from "./limits.ts";
 import { cleanNumber, cleanUserText, fenceUserData, HISTORY_RULE, sanitizeCoachHistory, USER_DATA_RULES } from "./prompt_safety.ts";
 import { clientTargets, renderAppContext, sanitizeAppContext } from "./app_context.ts";
 import { publishableKey, secretKey } from '../shared/supabase_keys.ts';
+import { MEAL_CARD_RULES, wantsMealCard } from './meal_card.ts';
 
 declare const Deno: any;
 
@@ -639,12 +640,13 @@ function buildSystemPrompt(params: {
   appContextBlock:    string;
   hasAppDayType:      boolean; // the APP BRIEF carries today.day_type
   lowConfidenceWeight: boolean;
+  mealCard:           boolean; // the app can show the one-tap log card
 }): string {
   const { profile, targetCal, targetPro, targetFiber, targetCarbs, targetFat, dayLabel, userDataBlock,
           totalCal, totalPro, totalCarbs, totalFat, totalFiber, totalSugar, totalSatFat, totalSodium,
           remainCal, remainPro, isGymDay, isManualOverride,
           dailyNutritionScore, caloriePct, proteinPct, fiberPct, trendSummary, personalizationBlock, appContextBlock,
-          hasAppDayType, lowConfidenceWeight } = params;
+          hasAppDayType, lowConfidenceWeight, mealCard } = params;
 
   // When user has manually set a calorie target for the day, tell the AI explicitly
   // so it doesn't express surprise or confusion about an unusual number.
@@ -689,8 +691,12 @@ HOW TO ANSWER
    already added. When you add numbers yourself, write the sum out (518 + 270 = 788 kcal) and check it.
 5. Diet slipping (eating_trend worse this week, late-night share up, protein misses): say what changed
    and offer 2 to 3 specific swaps from foods they already eat.
-6. Format: short markdown. Bold the key numbers. Bullets for options. Under ~170 words unless they ask
-   for detail or a plan.
+6. Format: short markdown for a narrow phone screen. Bold the key numbers. Bullets for options, one idea a
+   line. A table only when it has 2 or 3 columns of a word or a number each; anything wider is a list.
+   Thousands take a comma: 2,335 (never a space). Under ~170 words unless they ask for detail or a plan.
+   PLAIN WORDS: the field names and labels in the data below are for you, not for the user. Never quote them
+   ("trend: up", "loading_pattern", "straight sets, reps fading", "late_night_share"): say what they mean
+   ("your bench is going up", "your reps drop after the first set").
 7. Stay in your lane: no medical diagnoses or medication advice; for pain, injury, or very low intakes
    (under ~1,200 kcal for days), say so and suggest a professional.
 8. If something isn't in the data, say you don't see it rather than guessing.
@@ -716,7 +722,7 @@ RULES
 - ${HISTORY_RULE}${appContextBlock ? `
 - The APP BRIEF is authoritative for today's numbers (targets, eaten, remaining, day type): it is what the
   user sees in the app. If it disagrees with the server totals in LAYER 3, use the APP BRIEF.` : ''}
-
+${mealCard ? MEAL_CARD_RULES : ''}
 =====================================================
 LAYER 2: USER PERSONALIZATION CONTEXT (DYNAMICALLY BUILT)
 =====================================================
@@ -1018,6 +1024,7 @@ Deno.serve(async (req: Request) => {
       appContextBlock: appContext ? renderAppContext(appContext) : '',
       hasAppDayType: !!appTargets?.dayType,
       lowConfidenceWeight: body.low_confidence_weight === true,
+      mealCard: wantsMealCard(body),
     });
 
     // Earlier turns sent by the app (multi-turn context). The server cannot

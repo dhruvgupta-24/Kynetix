@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config/app_theme.dart';
 import '../ui/k_toast.dart';
 import '../services/ai_coach_service.dart';
+import '../services/meal_photo_logger.dart';
 import '../services/chatgpt_link_service.dart';
 import '../models/day_log.dart';
 import '../services/health_service.dart' show WeightContext;
@@ -18,12 +19,15 @@ import '../services/kyno_brief_service.dart';
 import '../services/kyno_coaching_insight_service.dart';
 import '../services/kyno_context_service.dart' show KynoInsightItem;
 import '../services/kyno_fuel_planner.dart';
+import '../services/kyno_reply.dart';
+import '../services/nutrition_pipeline.dart';
 import '../services/persistence_service.dart';
 import '../services/profile_service.dart';
 import '../services/user_session_coordinator.dart';
 import '../services/workout_service.dart';
 import '../widgets/kyno_avatar.dart';
 import '../widgets/kyno_insight_copy.dart';
+import '../widgets/kyno_log_card.dart';
 import '../widgets/kyno_notes_sheet.dart';
 import '../services/kyno_notes_service.dart';
 import '../services/kyno_report_service.dart';
@@ -47,6 +51,9 @@ class _ChatMessage {
   /// Food options that fit the day, shown under a "what should I eat" answer.
   final FuelPlan?  fuel;
 
+  /// The meal this answer is about, one tap from the diary.
+  final KynoMealOffer? meal;
+
   /// Answered on the phone because there was no connection.
   final bool       offline;
 
@@ -55,6 +62,7 @@ class _ChatMessage {
     required this.text,
     this.imagesBytes,
     this.fuel,
+    this.meal,
     this.offline = false,
   });
 }
@@ -158,6 +166,9 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   bool        _loading      = false;
   bool        _isStreaming  = false;
   final ValueNotifier<String> _streamingTextNotifier = ValueNotifier<String>('');
+
+  /// Kyno has named the foods and their numbers are being added up.
+  final ValueNotifier<bool> _counting = ValueNotifier<bool>(false);
   final List<Uint8List> _pendingImages = [];
 
   // Messages whose entrance already played (or that pre-date this screen).
@@ -376,6 +387,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     _emptyScrollCtrl.dispose();
     _inputFocusNode.dispose();
     _streamingTextNotifier.dispose();
+    _counting.dispose();
     _composerFocused.dispose();
     _cursorX.dispose();
     _showJump.dispose();
@@ -627,6 +639,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     // Sending brings the reader back to the end of the thread.
     _showJump.value = false;
     _scrollToBottom();
+    if (imageList.isEmpty && _logOnSay(text)) return;
 
     // Fresh brief for every question: it reads the log as it is right now.
     _brief = null;
@@ -646,7 +659,12 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           .map((m) {
             final photos = m.imagesBytes?.length ?? 0;
             final note = photos == 0 ? '' : (photos == 1 ? '[sent a photo]' : '[sent $photos photos]');
-            final content = [if (note.isNotEmpty) note, if (m.text.isNotEmpty) m.text].join(' ');
+            final content = [
+              if (note.isNotEmpty) note,
+              if (m.text.isNotEmpty) m.text,
+              // So "make it 3 rotis" has something to refer to.
+              if (m.meal case final meal?) meal.note,
+            ].join(' ');
             return {
               'role': m.role == _Role.user ? 'user' : 'assistant',
               'content': content,
@@ -669,23 +687,55 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         appContext:             brief?.json,
       );
 
-      bool firstChunk = true;
-      await for (final token in stream) {
-        if (!mounted) return;
-        if (firstChunk) {
+      // What arrives, and what of it can be shown yet (see kyno_reply.dart):
+      // the meal block stays hidden, and a sentence waits for the app's
+      // numbers.
+      var raw = '';
+      KynoMealOffer? meal;
+      MealMarks? marks;
+      Future<void>? pricing;
+      void show({bool done = false}) {
+        final parts = splitKynoReply(raw, done: done);
+        if (parts.meal case final foods? when pricing == null) {
+          pricing = foods.estimate().then((r) {
+            if (r.items.isEmpty) return;
+            meal = KynoMealOffer.of(foods, r, photo: imageList.firstOrNull);
+            final today = brief?.json['today'];
+            marks = MealMarks.of(r, remaining: today is Map ? (today['remaining'] as Map?)?.cast<String, dynamic>() : null);
+          }).catchError((Object e) {
+            debugPrint('[AI_COACH_SCREEN] pricing the meal failed: ${e.runtimeType}');
+          }).then((_) {
+            if (mounted && _loading | _isStreaming) show();
+          });
+        }
+        final text = fillMealMarks(parts.text, marks, done: done);
+        _counting.value = parts.counting || (parts.meal != null && marks == null);
+        if (!done && text.trim().isNotEmpty && !_isStreaming) {
           setState(() {
             _loading     = false;   // hide typing dots
             _isStreaming = true;    // show live bubble
           });
-          firstChunk   = false;
         }
-        _streamingTextNotifier.value += token;
+        _streamingTextNotifier.value = text;
+      }
+
+      await for (final token in stream) {
+        if (!mounted) return;
+        raw += token;
+        show();
         _onContent();
       }
 
       // Stream completed — commit to history
       if (!mounted) return;
-      final finalResponseText = _streamingTextNotifier.value;
+      show(done: true);
+      if (pricing != null) await pricing;
+      if (!mounted) return;
+      show(done: true);
+      _counting.value = false;
+      final finalResponseText = _streamingTextNotifier.value.trim().isEmpty && meal != null
+          ? "Here's what I'd log."
+          : _streamingTextNotifier.value;
       setState(() {
         _isStreaming = false;
         _loading     = false;
@@ -693,7 +743,8 @@ class _AiCoachScreenState extends State<AiCoachScreen>
           final committed = _ChatMessage(
             role: _Role.assistant,
             text: finalResponseText,
-            fuel: wantsFood && plan != null && !plan.isEmpty ? plan : null,
+            fuel: meal == null && wantsFood && plan != null && !plan.isEmpty ? plan : null,
+            meal: meal,
           );
           // The live bubble already entered; the committed copy must not
           // replay the entrance. Its food card and options row are new, so
@@ -746,6 +797,36 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     }
   }
 
+  static final RegExp _sayLog = RegExp(
+    r'^(?:(?:yes|yeah|yep|ok|okay|haan|sure)[,\s]*)?(?:please\s+)?(?:log|add)(?:\s+(?:it|this|that))?'
+    r'(?:\s+(?:to|for|as|in)\s+(?:my\s+)?(breakfast|lunch|(?:evening\s+)?snacks?|dinner|late\s+night))?[.!\s]*$',
+    caseSensitive: false,
+  );
+
+  /// "Log it", said to a meal still waiting on the page: done here, at once.
+  bool _logOnSay(String text) {
+    final said = _sayLog.firstMatch(text);
+    if (said == null) return false;
+    final offer = _messages.reversed.where((m) => m.role == _Role.assistant).firstOrNull?.meal;
+    if (offer == null || offer.logged) return false;
+    final to = switch (said[1]?.toLowerCase()) {
+      'breakfast' => MealSection.breakfast,
+      'lunch' => MealSection.lunch,
+      'dinner' => MealSection.dinner,
+      final s? when s.contains('snack') => MealSection.eveningSnack,
+      final s? when s.contains('late') => MealSection.lateNight,
+      _ => null,
+    };
+    KHaptics.commit();
+    final entry = offer.log(to: to);
+    setState(() {
+      _loading = false;
+      _messages.add(_ChatMessage(role: _Role.assistant, text: MealPhotoLogger.toastFor(entry)));
+    });
+    _onContent(ease: true);
+    return true;
+  }
+
   static bool _isOffline(Object e) {
     final raw = e.toString().toLowerCase();
     return raw.contains('socket') ||
@@ -759,6 +840,22 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     final buf = StringBuffer(serverDown
         ? "_Kyno's AI is unavailable right now, so this is from your logs on the phone._\n\n"
         : '_No connection, so this is from your logs on the phone._\n\n');
+    // A food's numbers do not need the AI: the app has its own table.
+    if (foodAskedAbout(text) case final food?) {
+      try {
+        final r = await NutritionPipeline.instance.estimateMeal(food);
+        if (r.items.isNotEmpty && r.calories.mid > 0) {
+          final guess = r.fallbackReason != null;
+          return _ChatMessage(
+            role: _Role.assistant,
+            text: '${guess ? 'My rough guess' : 'From the food list on your phone'}: '
+                '**${thousands(r.calories.mid)} kcal** and **${r.protein.mid.round()} g protein**.',
+            meal: KynoMealOffer(text: food, result: r),
+            offline: true,
+          );
+        }
+      } catch (_) {/* the general answer below */}
+    }
     try {
       final reply = await KynoAssistantService.instance.processQuery(text);
       buf.writeln(reply.text);
@@ -1229,6 +1326,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
               child: _KynoTail(
                 streaming: _isStreaming,
                 textListenable: _streamingTextNotifier,
+                counting: _counting,
                 lookingAtPhoto: _messages.isNotEmpty &&
                     _messages.last.role == _Role.user &&
                     (_messages.last.imagesBytes?.isNotEmpty ?? false),
@@ -1987,6 +2085,7 @@ class _ChatBubble extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (message?.meal case final meal?) KynoLogCard(offer: meal),
                 if (message?.fuel != null && onLog != null)
                   _FuelPlanCard(plan: message!.fuel!, onLog: onLog!),
                 // The same actions, findable without knowing about long-press.
@@ -2014,21 +2113,48 @@ class _ChatBubble extends StatelessWidget {
   }
 }
 
+/// Three dots breathing in turn (opacity only, no bounce) and one truthful
+/// line about what Kyno is doing.
+class _Waiting extends StatelessWidget {
+  const _Waiting(this.line);
+  final String line;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: line,
+        liveRegion: true,
+        excludeSemantics: true,
+        child: Row(
+          children: [
+            KTypingDots(color: KColor.textSecondary),
+            const SizedBox(width: KSpacing.md),
+            Flexible(
+              child: Text(line, style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15)),
+            ),
+          ],
+        ),
+      );
+}
+
 // ─── Kyno tail: typing dots → live streaming bubble ──────────────────────────
 
 class _KynoTail extends StatelessWidget {
   final bool streaming;
   final ValueListenable<String> textListenable;
+  final ValueListenable<bool> counting;
   final bool lookingAtPhoto;
   const _KynoTail({
     required this.streaming,
     required this.textListenable,
+    required this.counting,
     this.lookingAtPhoto = false,
   });
 
   @override
   Widget build(BuildContext context) {
     // One truthful line while waiting: what Kyno is actually doing.
+    // Naming the foods is done by then; their numbers are being added up.
+    const addingLine = 'Adding it up…';
     final waiting = lookingAtPhoto ? 'Looking at your photo…' : 'Reading your logs…';
     return Padding(
       // The bottom holds room for the options row the finished reply gets
@@ -2065,24 +2191,9 @@ class _KynoTail extends StatelessWidget {
                         : Padding(
                             key: const ValueKey('typing'),
                             padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Semantics(
-                              label: waiting,
-                              liveRegion: true,
-                              excludeSemantics: true,
-                              child: Row(
-                                children: [
-                                  // Three dots breathing in turn: opacity
-                                  // only, no bounce.
-                                  KTypingDots(color: KColor.textSecondary),
-                                  const SizedBox(width: KSpacing.md),
-                                  Flexible(
-                                    child: Text(
-                                      waiting,
-                                      style: KText.body.copyWith(color: KColor.textSecondary, fontSize: 15),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                            child: ValueListenableBuilder<bool>(
+                              valueListenable: counting,
+                              builder: (context, adding, _) => _Waiting(adding ? addingLine : waiting),
                             ),
                           ),
                   ),
@@ -2165,6 +2276,7 @@ MarkdownStyleSheet _buildMarkdownSheet() {
         left: BorderSide(color: KColor.fg.withValues(alpha: KColor.isDark ? 0.3 : 0.25), width: 2),
       ),
     ),
+    tableColumnWidth: const IntrinsicColumnWidth(),
     tableHead: KText.caption.copyWith(color: KColor.textPrimary, fontWeight: FontWeight.w700),
     tableBody: KText.caption.copyWith(fontWeight: FontWeight.w400),
     tableBorder: TableBorder.all(color: _hairline(), width: 1),
@@ -2184,7 +2296,7 @@ class _MarkdownText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MarkdownBody(
-      data: tightBold(noEmDash(text)),
+      data: phoneTables(tightBold(commaThousands(noEmDash(text)))),
       styleSheet: _markdownSheet(),
       // Never fetch images from model output: a planted instruction (e.g. in
       // a crowd-sourced product name) could put the user's data in an image
