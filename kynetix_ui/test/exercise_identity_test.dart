@@ -216,6 +216,19 @@ void main() {
       expect(svc.historyFor(smith.id, limit: null), isEmpty);
     });
 
+    test('gym words for one movement are asked about, never joined', () async {
+      final skull = _custom(600, 'Dumbell Skull Crusher', 'Triceps', ExerciseType.dumbbell);
+      final calf = _custom(601, 'Smith Calf Raises', 'Calves', ExerciseType.barbellCompound);
+      final row = _custom(602, 'Close Grip Seated Cable Row', 'Back');
+      final odd = _custom(603, 'Forearm Machine', 'Forearms');
+      await load([skull, calf, row, odd], [_day(1, {skull: [(10, 10)], calf: [(40, 12)], row: [(50, 10)]})]);
+      expect(svc.historyFor('close_grip_cable_row', limit: null), hasLength(1), reason: 'Back and Upper Back are one muscle');
+      expect({for (final d in svc.duplicateSuggestions) d.from.name: d.into.id}, {
+        'Dumbell Skull Crusher': '0351',
+        'Smith Calf Raises': '0773',
+      });
+    });
+
     test('saying they are different gives the workouts back, and sticks', () async {
       await load(customs, sessions());
       await svc.keepApart(forearm[0], forearm[2]);

@@ -10,6 +10,7 @@ import '../services/recovery_service.dart';
 import 'exercise_duplicates.dart';
 import 'exercise_identity.dart';
 import 'exercise_library_service.dart';
+import 'exercise_media_service.dart';
 import 'nutrition_target_engine.dart';
 import 'persistence_service.dart';
 import 'internal/scoped_prefs.dart';
@@ -1749,9 +1750,20 @@ class WorkoutService extends ChangeNotifier {
         library: library,
         logged: _workoutsLogged,
         settled: ExerciseIdentity.instance.keptApart,
+        meant: _meant,
       );
     }
     return _suggested;
+  }
+
+  /// The library exercise whose demo [e] borrows: the same movement in other
+  /// words, or a typo of it.
+  static Exercise? _meant(Exercise e) {
+    final id = ExerciseMediaService.instance.resolveMedia(exercise: e).canonicalId;
+    final d = id == null ? null : ExerciseLibraryService.instance.getById(id);
+    return d == null || d.id.startsWith('custom_') || !ExerciseDuplicates.muscleFits(e.muscleGroup, d.muscleGroup)
+        ? null
+        : ExerciseDuplicates.plainly(d);
   }
 
   Object? _suggestedFor;

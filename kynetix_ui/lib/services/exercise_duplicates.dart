@@ -55,9 +55,9 @@ class ExerciseDuplicates {
   static String nameKey(String name) => words(name).join(' ');
 
   static const _families = [
-    {'back', 'lats', 'traps'},
+    {'back', 'upper back', 'lats', 'traps', 'spine', 'lower back'},
     {'shoulders', 'rear delts', 'traps'},
-    {'quads', 'hamstrings', 'glutes', 'adductors', 'abductors', 'legs'},
+    {'quads', 'hamstrings', 'glutes', 'adductors', 'abductors', 'calves', 'legs'},
     {'biceps', 'forearms', 'arms'},
     {'triceps', 'arms'},
     {'core', 'abs'},
@@ -87,7 +87,7 @@ class ExerciseDuplicates {
     final byId = <String, Exercise>{};
     for (final d in library) {
       if (d.id.startsWith('custom_')) continue;
-      final e = byId[d.id] = d.toExercise();
+      final e = byId[d.id] = plainly(d);
       put(d.canonicalName, e);
       if (d.displayName != d.canonicalName) put(d.displayName, e);
     }
@@ -147,6 +147,11 @@ class ExerciseDuplicates {
     'barbell', 'dumbbell', 'cable', 'machine', 'lever', 'smith', 'band', 'kettlebell', 'ez', 'rope', 'bodyweight', 'trap', //
   };
 
+  static final Map<String, Exercise> _plain = {for (final e in deduplicatedLibrary) e.id: e};
+
+  /// [d] under the app's own name for it, where it has one ("Bench Press").
+  static Exercise plainly(ExerciseDefinition d) => _plain[d.id] ?? d.toExercise();
+
   /// The library with its names split into words, once.
   static List<NamedExercise> named(Iterable<ExerciseDefinition> library) => [
         for (final d in library)
@@ -181,7 +186,7 @@ class ExerciseDuplicates {
       offer(e.id, e.muscleGroup, words(e.name), () => e);
     }
     for (final n in library) {
-      offer(n.definition.id, n.definition.muscleGroup, n.words, n.definition.toExercise);
+      offer(n.definition.id, n.definition.muscleGroup, n.words, () => plainly(n.definition));
     }
     return tie ? null : best?.call();
   }
@@ -189,12 +194,14 @@ class ExerciseDuplicates {
   /// Custom exercises that are probably another one, for the person to
   /// confirm. At most one guess each, and none when two fit equally well.
   /// Of two of the person's own, the one spelled right stays, then the one
-  /// logged more ([logged]).
+  /// logged more ([logged]). [meant] knows gym words for the same movement
+  /// ("skull crusher" is a lying triceps extension); it is asked last.
   static List<DuplicateSuggestion> similar({
     required List<Exercise> customs,
     required Iterable<NamedExercise> library,
     required Map<String, int> logged,
     required bool Function(String id) settled,
+    Exercise? Function(Exercise custom)? meant,
   }) {
     final out = <DuplicateSuggestion>[];
     final open = [for (final e in customs) if (!settled(e.id)) e];
@@ -209,8 +216,9 @@ class ExerciseDuplicates {
         e.muscleGroup,
         customs: open.skip(i + 1).where((x) => !taken.contains(x.id)),
         library: library,
-      );
-      if (into == null) continue;
+      ) ??
+          meant?.call(e);
+      if (into == null || into.id == e.id) continue;
       final flip = into.id.startsWith('custom_') && standing(e) > standing(into);
       out.add(flip ? DuplicateSuggestion(into, e) : DuplicateSuggestion(e, into));
       taken
