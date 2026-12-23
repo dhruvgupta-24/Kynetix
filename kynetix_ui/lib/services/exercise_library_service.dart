@@ -139,8 +139,13 @@ class ExerciseLibraryService extends ChangeNotifier {
     return List.unmodifiable([..._customDefinitions, ..._allDefinitions]);
   }
 
-  /// The built-in exercises alone; empty until loaded.
-  List<ExerciseDefinition> get catalog => _allDefinitions;
+  /// The built-in exercises alone, without the person's own.
+  List<ExerciseDefinition> get catalog {
+    if (!_initialized && _allDefinitions.isEmpty) {
+      _loadFallbackSync();
+    }
+    return _allDefinitions;
+  }
 
   Map<String, Exercise?> _names = const {};
   List<NamedExercise> _named = const [];

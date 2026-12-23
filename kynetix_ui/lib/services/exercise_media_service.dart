@@ -1,6 +1,8 @@
+import '../data/exercise_classification.dart';
 import '../models/exercise_definition.dart';
-import '../models/workout_split.dart' show Exercise;
+import '../models/workout_split.dart' show Exercise, ExerciseType, deduplicatedLibrary;
 import 'exercise_library_service.dart';
+import 'exercise_name_matcher.dart';
 
 /// Service managing exercise visual assets (thumbnails, animated GIFs),
 /// official GymVisual attribution, canonical exercise identity resolution,
@@ -83,7 +85,9 @@ class ExerciseMediaService {
     'cable_pullover': (image: '0238-x69MAlq.jpg', gif: '0238-x69MAlq.gif'), // cable straight arm pulldown
     'shrugs': (image: '0406-NJzBsGJ.jpg', gif: '0406-NJzBsGJ.gif'), // dumbbell shrug
     // Shoulders
-    'ohp': (image: '1456-wdRZISl.jpg', gif: '1456-wdRZISl.gif'), // barbell standing close grip military press
+    // The close grip press (1456) has the hands in front of the face; this one
+    // grips outside the shoulders, as an overhead press does.
+    'ohp': (image: '1457-Kyd9Rz5.jpg', gif: '1457-Kyd9Rz5.gif'), // barbell standing wide military press
     'arnold_press': (image: '2137-Xy4jlWA.jpg', gif: '2137-Xy4jlWA.gif'), // dumbbell arnold press
     'db_shoulder_press': (image: '0405-znQUdHY.jpg', gif: '0405-znQUdHY.gif'), // dumbbell seated shoulder press
     'machine_shoulder_press': (image: '0869-vqsbmL0.jpg', gif: '0869-vqsbmL0.gif'), // lever shoulder press v. 2
@@ -363,6 +367,25 @@ class ExerciseMediaService {
     'arnold press': 'arnold_press',
   };
 
+  /// Names whose demo differs from the exercise their history is filed under
+  /// ([_canonicalAliasMap]), or that have no filing of their own. Only the
+  /// picture is looked up here, so saved history is never touched.
+  static const Map<String, String> _mediaAliasMap = {
+    // Filed with the seated machine; said plainly it is the standing one.
+    'calf raise': 'standing_calf',
+    'wide grip lat pulldown': '0197', // cable pulldown (pro lat bar)
+    'hanging leg raise': '0475', // hanging straight leg raise
+    'hip thrust': '0058', // shoulders on a bench, bar on the hips
+    'glute bridge': '3013',
+    'machine chest press': '0577',
+    'cable crossover': '0227', // from the high pulleys
+    'high to low cable fly': '0227',
+    'crunch': '0274',
+    'cable crunch': '0175', // kneeling
+    'bulgarian split squat': '3533', // bodyweight
+    'skipping': '2612',
+  };
+
   static String _normalize(String s) {
     return s
         .toLowerCase()
@@ -371,9 +394,11 @@ class ExerciseMediaService {
         .trim();
   }
 
-  /// Resolves the canonical ID for any exercise name, ID, or alias.
+  /// Resolves the canonical ID for any exercise name, ID, or alias. History
+  /// is looked up under this id, so it never uses the looser name matching
+  /// that finds a demo.
   String getCanonicalId(String nameOrId) {
-    final res = resolveMedia(id: nameOrId, name: nameOrId);
+    final res = _resolveById(nameOrId) ?? _resolveByExactName(nameOrId) ?? _none;
     if (res.canonicalId != null && res.canonicalId!.isNotEmpty) {
       return res.canonicalId!;
     }
@@ -384,13 +409,16 @@ class ExerciseMediaService {
     return nameOrId;
   }
 
+  static const ({String? image, String? gif, String? canonicalId}) _none =
+      (image: null, gif: null, canonicalId: null);
+
   /// Resolves the canonical media filenames for any exercise input.
   /// Resolution priority:
-  /// 1. Explicit openGym media on [definition] or catalog item
-  /// 2. Canonical exercise ID in [_foundationalMediaMap]
-  /// 3. Normalized alias / synonym dictionary match
-  /// 4. Normalized exercise name match against catalog definitions
-  /// 5. Graceful fallback (null)
+  /// 1. The exercise's own id: the app's explicit map, then the library refs
+  /// 2. Its exact name or a gym alias, unless that shows other equipment than
+  ///    the user picked for it
+  /// 3. The same name in other words ([ExerciseNameMatcher])
+  /// 4. None: a wrong demo is worse than none
   ({String? image, String? gif, String? canonicalId}) resolveMedia({
     ExerciseDefinition? definition,
     Exercise? exercise,
@@ -400,94 +428,111 @@ class ExerciseMediaService {
     final effectiveId = id ?? exercise?.id ?? definition?.id ?? '';
     final effectiveName = name ?? exercise?.name ?? definition?.name ?? '';
 
-    // 1. Explicit, verified override for the app's own exercise ids. These
-    // win over refs carried on a definition so a stale ref can't show the
-    // wrong demo.
-    if (effectiveId.isNotEmpty && _foundationalMediaMap.containsKey(effectiveId)) {
-      final mapped = _foundationalMediaMap[effectiveId]!;
-      return (image: mapped.image, gif: mapped.gif, canonicalId: effectiveId);
+    final byId = _resolveById(effectiveId, definition: definition);
+    if (byId != null) return byId;
+    if (effectiveName.isEmpty) return _none;
+
+    final type = exercise?.type ?? definition?.exerciseType;
+    final muscle = exercise?.muscleGroup ?? definition?.targetMuscle;
+    final byName = _mediaFor(_mediaAliasMap[_normalize(effectiveName)]) ??
+        _resolveByExactName(effectiveName);
+    if (byName != null && _showsSaidKit(byName.canonicalId!, effectiveName, type, muscle)) {
+      return byName;
     }
-
-    // 1a. Media refs on the definition (dataset-backed library entries)
-    if (definition != null) {
-      final img = definition.imageRef;
-      final gf = definition.gifRef;
-      if (img != null && img.isNotEmpty && gf != null && gf.isNotEmpty) {
-        return (image: img, gif: gf, canonicalId: definition.id);
-      }
-    }
-
-    // 1b. Explicit canonical ID in catalog definitions
-    if (effectiveId.isNotEmpty) {
-      final catDef = ExerciseLibraryService.instance.getById(effectiveId);
-      if (catDef != null &&
-          catDef.imageRef != null &&
-          catDef.imageRef!.isNotEmpty &&
-          catDef.gifRef != null &&
-          catDef.gifRef!.isNotEmpty) {
-        return (image: catDef.imageRef, gif: catDef.gifRef, canonicalId: catDef.id);
-      }
-    }
-
-    // 2. Strict verified 1:1 alias in _canonicalAliasMap -> foundational or catalog ID
-    final normId = _normalize(effectiveId);
-    final normName = _normalize(effectiveName);
-
-    final mappedId = _canonicalAliasMap[effectiveId.toLowerCase()] ??
-        _canonicalAliasMap[normId] ??
-        _canonicalAliasMap[normName];
-
-    if (mappedId != null) {
-      if (_foundationalMediaMap.containsKey(mappedId)) {
-        final mapped = _foundationalMediaMap[mappedId]!;
-        return (image: mapped.image, gif: mapped.gif, canonicalId: mappedId);
-      }
-      final catDef = ExerciseLibraryService.instance.getById(mappedId);
-      if (catDef != null &&
-          catDef.imageRef != null &&
-          catDef.imageRef!.isNotEmpty &&
-          catDef.gifRef != null &&
-          catDef.gifRef!.isNotEmpty) {
-        return (image: catDef.imageRef, gif: catDef.gifRef, canonicalId: catDef.id);
-      }
-    }
-
-    // 3. Strict 1:1 exact name match against catalog definitions
-    // (Only if exactly 1 definition matches on canonicalName or displayName; NEVER match against ambiguous aliases)
-    if (normName.isNotEmpty) {
-      final matches = ExerciseLibraryService.instance.allDefinitions.where((def) =>
-          _normalize(def.canonicalName) == normName ||
-          _normalize(def.displayName) == normName).toList();
-
-      // The dataset repeats a few names (two angles of the same lift). Those
-      // are the same exercise, so the first one with media is safe to use.
-      final sameExercise = matches.length > 1 &&
-          matches.every((d) =>
-              _normalize(d.canonicalName) == _normalize(matches.first.canonicalName) &&
-              d.equipment.toLowerCase() == matches.first.equipment.toLowerCase());
-      if (matches.length == 1 || sameExercise) {
-        final def = matches.firstWhere(
-          (d) =>
-              (d.gifRef?.isNotEmpty ?? false) ||
-              _foundationalMediaMap.containsKey(d.id),
-          orElse: () => matches.first,
-        );
-        if (_foundationalMediaMap.containsKey(def.id)) {
-          final mapped = _foundationalMediaMap[def.id]!;
-          return (image: mapped.image, gif: mapped.gif, canonicalId: def.id);
-        }
-        if (def.imageRef != null &&
-            def.imageRef!.isNotEmpty &&
-            def.gifRef != null &&
-            def.gifRef!.isNotEmpty) {
-          return (image: def.imageRef, gif: def.gifRef, canonicalId: def.id);
-        }
-      }
-    }
-
-    // 4. Otherwise: Fail closed. If identity is not sufficiently certain, return no media.
-    return (image: null, gif: null, canonicalId: null);
+    return _mediaFor(_matcher.match(effectiveName, type: type, muscle: muscle)) ?? _none;
   }
+
+  /// Media of the exercise with this exact id, or null.
+  ({String? image, String? gif, String? canonicalId})? _mediaFor(String? id) {
+    if (id == null || id.isEmpty) return null;
+    final mapped = _foundationalMediaMap[id];
+    if (mapped != null) return (image: mapped.image, gif: mapped.gif, canonicalId: id);
+    return _mediaOf(ExerciseLibraryService.instance.getById(id));
+  }
+
+  static ({String? image, String? gif, String? canonicalId})? _mediaOf(ExerciseDefinition? def) {
+    final image = def?.imageRef ?? '', gif = def?.gifRef ?? '';
+    return image.isEmpty || gif.isEmpty ? null : (image: image, gif: gif, canonicalId: def!.id);
+  }
+
+  ({String? image, String? gif, String? canonicalId})? _resolveById(
+    String id, {
+    ExerciseDefinition? definition,
+  }) {
+    // The app's own ids win over refs carried on a definition, so a stale ref
+    // can't show the wrong demo.
+    final mapped = _foundationalMediaMap[id];
+    if (mapped != null) return (image: mapped.image, gif: mapped.gif, canonicalId: id);
+    return _mediaOf(definition) ??
+        _mediaFor(id) ??
+        _mediaFor(_canonicalAliasMap[id.toLowerCase()] ?? _canonicalAliasMap[_normalize(id)]);
+  }
+
+  ({String? image, String? gif, String? canonicalId})? _resolveByExactName(String name) {
+    final normName = _normalize(name);
+    if (normName.isEmpty) return null;
+
+    // Strict verified 1:1 alias.
+    final aliased = _mediaFor(_canonicalAliasMap[normName]);
+    if (aliased != null) return aliased;
+
+    // Strict 1:1 exact name match against catalog definitions
+    // (Only if exactly 1 definition matches on canonicalName or displayName; NEVER match against ambiguous aliases)
+    final matches = ExerciseLibraryService.instance.allDefinitions.where((def) =>
+        _normalize(def.canonicalName) == normName ||
+        _normalize(def.displayName) == normName).toList();
+    if (matches.isEmpty) return null;
+
+    // The dataset repeats a few names (two angles of the same lift). Those
+    // are the same exercise, so the first one with media is safe to use.
+    final sameExercise = matches.length > 1 &&
+        matches.every((d) =>
+            _normalize(d.canonicalName) == _normalize(matches.first.canonicalName) &&
+            d.equipment.toLowerCase() == matches.first.equipment.toLowerCase());
+    if (matches.length != 1 && !sameExercise) return null;
+    final def = matches.firstWhere(
+      (d) => (d.gifRef?.isNotEmpty ?? false) || _foundationalMediaMap.containsKey(d.id),
+      orElse: () => matches.first,
+    );
+    return _mediaFor(def.id);
+  }
+
+  /// False when the user gave an exercise other equipment than the demo of
+  /// [shownId] uses: a bench press they said is done with dumbbells must not
+  /// show the barbell one.
+  bool _showsSaidKit(String shownId, String name, ExerciseType? type, String? muscle) =>
+      ExerciseNameMatcher.sameKit(
+          ExerciseNameMatcher.kitSaid(name, type: type, muscle: muscle), _kitOf(shownId));
+
+  static EquipmentKind _kitOf(String id) {
+    final def = ExerciseLibraryService.instance.getById(id);
+    return ExerciseClassifier.classify(
+      id: id,
+      name: def?.canonicalName ?? '',
+      equipment: def?.equipment,
+      muscle: def?.targetMuscle,
+    ).equipment;
+  }
+
+  /// Every name with a demo, best known first. Rebuilt when the library loads.
+  ExerciseNameMatcher get _matcher {
+    final library = ExerciseLibraryService.instance.catalog;
+    if (_matcherCache == null || _matcherSize != library.length) {
+      _matcherSize = library.length;
+      _matcherCache = ExerciseNameMatcher([
+        for (final e in _mediaAliasMap.entries) (name: e.key, id: e.value),
+        for (final e in _canonicalAliasMap.entries) (name: e.key, id: e.value),
+        for (final e in deduplicatedLibrary)
+          if (_foundationalMediaMap.containsKey(e.id)) (name: e.name, id: e.id),
+        for (final d in library)
+          for (final n in {d.canonicalName, d.displayName}) (name: n, id: d.id),
+      ], kitOf: _kitOf);
+    }
+    return _matcherCache!;
+  }
+
+  ExerciseNameMatcher? _matcherCache;
+  int _matcherSize = -1;
 
   /// Resolves the static image/thumbnail URL.
   String? getThumbnailUrl([dynamic target, String? name]) {
