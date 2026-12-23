@@ -36,6 +36,14 @@ class KynoBrief {
   final FuelPlan? fuelPlan;
 
   String encode() => jsonEncode(json);
+
+  /// Enough to talk about one meal: today, the person and what they asked
+  /// Kyno to remember. Training, trends and food ideas stay home, so the
+  /// answer comes quicker and the free models' limits last longer.
+  Map<String, dynamic> get aboutAMeal => {
+        for (final k in const ['generated_for', 'local_time', 'profile', 'today', 'standing_notes', 'fasting'])
+          if (json.containsKey(k)) k: json[k],
+      };
 }
 
 class KynoBriefService {

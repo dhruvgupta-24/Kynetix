@@ -127,6 +127,45 @@ String fillMealMarks(String text, MealMarks? n, {required bool done}) {
       .trim();
 }
 
+/// What Kyno is told about a photographed meal the app has already read and
+/// priced: it answers the question in words, with these very numbers.
+String plateMessage(NutritionResult r, MealMarks n, String asked) {
+  final foods = [
+    for (final i in r.items) '${foodAmount(i.quantity, i.unit)} ${i.name} (${i.calories.mid.round()} kcal)',
+  ].join(', ');
+  final left = [
+    if (n.kcalLeft case final k?) k < 0 ? '${-k} kcal over the target' : '$k kcal left',
+    if (n.proteinLeft case final p?) '${math.max(0, p)} g protein left',
+  ].join(' and ');
+  return '[I sent a photo of my food. The app read it as: $foods. '
+      'Total: ${n.kcal} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat.'
+      '${left.isEmpty ? '' : ' Today after it: $left.'} '
+      'It is not logged yet; the app shows the foods and a log button itself, so do not mention logging and do not '
+      'list the foods. Answer like a person, in one to three short sentences: begin "About ${thousands(n.kcal)} kcal '
+      'and ${n.protein} g protein", then answer what I ask. Use exactly these numbers.]\n\n'
+      '${asked.isEmpty ? 'What does this come to, and does it fit today?' : asked}';
+}
+
+/// Totals Kyno wrote out itself, against the rules, as the app counts them:
+/// its own sum for the block becomes the card's.
+String alignTotals(String text, MealPhotoReading meal, MealMarks n) {
+  String swap(String t, num theirs, int ours, String unit) => theirs.round() == ours
+      ? t
+      : t.replaceAll(RegExp('(?<![\\d.,])${RegExp.escape(thousands(theirs))}(?=\\*{0,2}\\s*\\*{0,2}$unit)'), thousands(ours));
+  final protein = meal.foods.fold<double>(0, (a, f) => a + f.proteinG);
+  return swap(swap(text, meal.kcal, n.kcal, 'kcal'), protein, n.protein, r'g\*{0,2} protein');
+}
+
+final RegExp _wantsIdeas = RegExp(
+  r'\b(?:what|which)\b[^?.!]*\b(?:should|can|could|shall|to|do)\b[^?.!]*\b(?:eat|have|cook|order|make)\b'
+  r'|\b(?:suggest|suggestions?|ideas?|recommend|recipes?)\b',
+  caseSensitive: false,
+);
+
+/// "What should I eat for dinner?" is about food nobody has eaten yet: it
+/// gets the day's options, never a card to log.
+bool asksForIdeas(String text) => _wantsIdeas.hasMatch(text) && !RegExp(r'\blog\b', caseSensitive: false).hasMatch(text);
+
 // ─── A question answered from the phone ───────────────────────────────────────
 
 final RegExp _asksNumbers = RegExp(

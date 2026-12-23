@@ -11,6 +11,19 @@ Deno.test('only an app that asks for the card gets it', () => {
   for (const b of [{}, { log_card: 'true' }, { log_card: 1 }, null, 'x']) assert(!wantsMealCard(b), JSON.stringify(b));
 });
 
+Deno.test('a request for ideas never gets a block, a photo always may', () => {
+  for (const message of ['what should I eat for dinner?', 'suggest a snack', 'dinner ideas', 'What can I have after gym']) {
+    assert(!wantsMealCard({ log_card: true, message }), message);
+    assert(wantsMealCard({ log_card: true, message, images_base64: ['x'] }), `${message} with a photo`);
+  }
+  for (const message of ['why is my bench stuck', 'how was my training this week', 'did I hit my steps']) {
+    assert(!wantsMealCard({ log_card: true, message }), message);
+  }
+  for (const message of ['2 roti and dal', 'make it 3 rotis', 'what should I log for this', 'how many calories in 2 roti', 'I had a samosa', 'is this ok to eat now', '']) {
+    assert(wantsMealCard({ log_card: true, message }), message);
+  }
+});
+
 Deno.test('the example block is a meal the app accepts', () => {
   const m = MEAL_CARD_RULES.match(/```meal\n([\s\S]*?)\n```/);
   assert(m, 'has a block');

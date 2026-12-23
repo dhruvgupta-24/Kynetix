@@ -56,6 +56,24 @@ void main() {
     expect(fillMealMarks('Good pick. About {{kcal}} kcal. Add curd.', null, done: true), 'Good pick. Add curd.');
   });
 
+  test('totals the AI wrote itself become the app\'s', () {
+    final meal = splitKynoReply(_block, done: true).meal!;
+    expect(
+      alignTotals('About **360 kcal** and 14 g protein, not 1360 kcal. Milk has 360 mg.', meal,
+          const MealMarks(kcal: 320, protein: 12, carbs: 0, fat: 0)),
+      'About **320 kcal** and 12 g protein, not 1360 kcal. Milk has 360 mg.',
+    );
+  });
+
+  test('asking for ideas is not telling what was eaten', () {
+    for (final q in ['what should I eat for dinner?', 'What can I have after gym', 'suggest a snack', 'dinner ideas', 'which dal to make tonight']) {
+      expect(asksForIdeas(q), isTrue, reason: q);
+    }
+    for (final q in ['what should I log for this', 'how many calories in 2 roti', 'I had a samosa', 'is this ok to eat now', 'what are the macros in my dinner, 2 roti and dal']) {
+      expect(asksForIdeas(q), isFalse, reason: q);
+    }
+  });
+
   test('sloppy blocks: unclosed, json fence, not a meal', () {
     final unclosed = splitKynoReply(_block.replaceAll('```\n\n', '\nLooks fine.'), done: true);
     expect(unclosed.meal, isNotNull);

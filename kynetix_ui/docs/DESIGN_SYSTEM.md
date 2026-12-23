@@ -127,6 +127,13 @@ Kynetix is a coach for Indian gym-goers who track roti, dal, paneer and their li
 - `KynoAvatar(gaze:)` points its eyes at something. The chat uses it for the cursor while you type and for the words while Kyno answers.
 - `SettlingText` brings streamed words up to full ink as they arrive. It changes only paint: no layout, no semantics.
 
+- **An answer about food ends in the diary.** `KynoLogCard` sits under it: the foods, the total and one button that already names the meal it is time for. Logged, the button becomes a drawn check with Undo, in place. The sentence, the card and the diary show the app's own numbers, never the model's (`kyno_reply.dart`). A suggestion of food never gets this card.
+- Replies are written for a narrow screen: `phoneTables` turns a table that would split words into a list.
+
+## One exercise, one history (`ExerciseTidySheet`)
+- The same name joins by itself and is said once. A close name is a question with two plain answers. Every merge has a way back.
+- A name that is taken is offered while it is being typed, before a second copy exists.
+
 ## Camera surfaces
 - The barcode scanner is dark in both themes (camera UI): it reads `KPalette.dark` directly, sets light status-bar icons, and uses its own ink pill for "Type the code".
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,9 +9,11 @@ import 'package:kynetix/models/user_profile.dart';
 import 'package:kynetix/screens/ai_coach_screen.dart';
 import 'package:kynetix/screens/day_detail_screen.dart';
 import 'package:kynetix/services/ai_coach_service.dart';
+import 'package:kynetix/services/meal_photo_service.dart';
 import 'package:kynetix/services/profile_service.dart';
 import 'package:kynetix/services/user_session_coordinator.dart';
 import 'package:kynetix/widgets/kyno_log_card.dart';
+import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/real_render.dart';
@@ -68,10 +71,10 @@ void main() {
     await tester.pump();
   }
 
-  Future<void> open(WidgetTester tester, {double scale = 1}) async {
+  Future<void> open(WidgetTester tester, {double scale = 1, Uint8List? photo}) async {
     await pumpReal(
       tester,
-      AiCoachScreen(key: UniqueKey(), dateKey: '', embedded: true),
+      AiCoachScreen(key: UniqueKey(), dateKey: '', embedded: true, debugPhotos: [?photo]),
       textScale: scale,
       settle: false,
     );
@@ -88,7 +91,7 @@ void main() {
 
   testWidgets('one tap logs it with the numbers in the answer, and Undo takes it back', (tester) async {
     final pieces = StreamController<String>();
-    AiCoachService.debugReply = (_, _) => pieces.stream;
+    AiCoachService.debugReply = (_, _, _) => pieces.stream;
     await open(tester);
     await ask(tester, 'how many calories in this, 2 roti and zorble stew');
 
@@ -127,7 +130,7 @@ void main() {
 
   testWidgets('another meal can be picked, and "log it" works said out loud', (tester) async {
     final heard = <List<Map<String, String>>>[];
-    AiCoachService.debugReply = (_, history) {
+    AiCoachService.debugReply = (_, history, _) {
       heard.add(history);
       return Stream.fromIterable([_reply]);
     };
@@ -153,8 +156,76 @@ void main() {
     expect(find.text('Log to Late night'), findsOneWidget);
   });
 
+  group('a photo', () {
+    final photo = Uint8List.fromList(img.encodeJpg(img.Image(width: 8, height: 8)));
+    late List<String> asked;
+    late List<int> photosToKyno;
+
+    setUp(() {
+      asked = [];
+      photosToKyno = [];
+    });
+    tearDown(() => MealPhotoService.instance.invokeOverride = null);
+
+    void plateReader(Object Function() answer) =>
+        MealPhotoService.instance.invokeOverride = (body) async {
+          // What the person wrote to Kyno never leaves with the photo.
+          final said = ((body['messages'] as List).single['content'] as List).first as Map;
+          expect(said['text'], MealPhotoService.userText);
+          return answer();
+        };
+    void kyno(Stream<String> Function() answer) => AiCoachService.debugReply = (m, _, photos) {
+          asked.add(m);
+          photosToKyno.add(photos);
+          return answer();
+        };
+    Map<String, Object> plate() => {
+          'success': true,
+          'response': _reply.substring(_reply.indexOf('{'), _reply.indexOf('\n```\n')),
+        };
+
+    Future<void> send(WidgetTester tester, String text) async {
+      await open(tester, photo: photo);
+      await ask(tester, text);
+      await settle(tester);
+    }
+
+    testWidgets('of food is read and priced first; Kyno only adds the words', (tester) async {
+      plateReader(plate);
+      kyno(() => Stream.value('Fits well today.'));
+      await send(tester, 'what do I log for this');
+      final offer = tester.widget<KynoLogCard>(find.byType(KynoLogCard)).offer;
+      expect(asked.single, contains("Total: ${offer.result.calories.mid.round()} kcal"));
+      expect(asked.single, endsWith('what do I log for this'));
+      expect(photosToKyno, [0], reason: 'the photo went to the plate reader, not along with the diary');
+      expect(page(tester), contains('Fits well today.'));
+      await tester.ensureVisible(find.text('Log to ${now().displayName}'));
+      await tester.tap(find.text('Log to ${now().displayName}'));
+      await settle(tester);
+      expect(logged(), hasLength(1));
+    });
+
+    testWidgets('still gives the numbers and the button when Kyno is busy', (tester) async {
+      plateReader(plate);
+      kyno(() => Stream.error(Exception('busy')));
+      await send(tester, '');
+      expect(find.byType(KynoLogCard), findsOneWidget);
+      expect(page(tester), contains("That's about"));
+      expect(find.textContaining('back in the box'), findsNothing);
+    });
+
+    testWidgets('of anything else goes to Kyno as it is', (tester) async {
+      plateReader(() => {'success': false, 'error': 'not_food'});
+      kyno(() => Stream.value('That is a cable machine.'));
+      await send(tester, 'what is this');
+      expect(photosToKyno, [1]);
+      expect(asked.single, 'what is this');
+      expect(find.byType(KynoLogCard), findsNothing);
+    });
+  });
+
   testWidgets('no connection: the phone answers from its own table', (tester) async {
-    AiCoachService.debugReply = (_, _) => Stream.error(const SocketException('offline'));
+    AiCoachService.debugReply = (_, _, _) => Stream.error(const SocketException('offline'));
     await open(tester);
     await ask(tester, 'how many calories in 2 roti');
     await settle(tester);
@@ -163,7 +234,7 @@ void main() {
   });
 
   testWidgets('an ordinary answer has no card, and big text fits', (tester) async {
-    AiCoachService.debugReply = (m, _) => Stream.fromIterable([m.contains('roti') ? _reply : 'Sleep more.']);
+    AiCoachService.debugReply = (m, _, _) => Stream.fromIterable([m.contains('roti') ? _reply : 'Sleep more.']);
     await open(tester, scale: 2);
     await ask(tester, 'why am I tired');
     await settle(tester);

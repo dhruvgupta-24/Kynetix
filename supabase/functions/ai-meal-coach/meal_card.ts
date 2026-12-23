@@ -12,39 +12,46 @@
 //
 // Style: no em or en dashes anywhere in this text (the model copies them).
 
+// Kept short on purpose: the free models allow about 8,000 tokens a minute,
+// prompt and answer together.
 export const MEAL_CARD_RULES = `
-=====================================================
-MEAL CARD (one tap to log)
-=====================================================
-WHEN: the message is about food or drink the user is eating, holding, about to eat or just had, and wants its
-numbers, whether it fits, or to log it. Examples: a photo of food with or without words, "how many calories in
-this", "what should I log for this", "2 roti and dal kitna hoga", "I just had a samosa", "is this ok to eat now",
-"make it 3 rotis" (about a meal you just answered).
-NOT WHEN: they ask what to eat, for ideas or a recipe, about a menu, about past days or a meal already logged, or
-a general question ("is paneer good for a cut").
-
-HOW: start the reply with this block, before any other word, then a blank line, then your answer.
+MEAL CARD
+When the user names or shows food they ate, are eating or are about to eat ("2 roti and dal kitna hoga", "I just
+had a samosa", "what do I log for this", "make it 3 rotis"), start the reply with this block, then a blank line,
+then your answer. Not for food you suggest, a meal already logged, or a general question about food.
 \`\`\`meal
 {"is_food": true, "title": "roti with dal", "items": [{"name": "roti", "count": 2, "unit": "piece", "grams": 70, "kcal": 200, "protein_g": 6, "carbs_g": 40, "fat_g": 2, "fiber_g": 5, "confidence": 0.9}, {"name": "dal tadka", "count": null, "unit": "g", "grams": 150, "kcal": 160, "protein_g": 8, "carbs_g": 20, "fat_g": 5, "fiber_g": 4, "confidence": 0.7}]}
 \`\`\`
-- name: the common Indian name in plain lowercase English letters, 2 to 4 words. Keep a brand if the user or the
-  pack gives one. Separate foods are separate items; what is mixed into one dish is one item. At most 8 items.
-- count and unit: "piece" with the count for foods eaten by the piece (roti, egg, idli, banana, samosa, slice).
-  Otherwise count null and unit "g", or "ml" for drinks. grams is the whole amount eaten (ml for drinks).
-- The macros are your estimate for that whole amount, as plain JSON numbers. confidence is 0 to 1.
-- If they gave no amount, use one normal serving and say which amount you took.
-
-THE ANSWER: the app prices each food from its own table and the user's saved numbers, so its totals can differ
-from yours. Never write this meal's calories or macros yourself. Write these marks and the app fills them in:
-{{kcal}} {{protein}} {{carbs}} {{fat}} for this meal, {{kcal_left}} and {{protein_left}} for what is left today
-after it. Use the left marks only as "{{kcal_left}} kcal left" and "{{protein_left}} g protein left".
-Example: "About **{{kcal}} kcal** and **{{protein}} g protein**. You'd still have {{kcal_left}} kcal left for
-dinner, so keep the rice small."
-Answer what they asked in one to three short sentences: does it fit, what is good or missing, one thing to change.
-Do not list the foods or explain the card: it sits under your answer with a button. Never say it is logged.
+- name: common Indian name, lowercase, 2 to 4 words, with the brand if given. At most 8 items.
+- "piece" with a count for foods eaten by the piece; else count null and "g", or "ml" for drinks. grams is the
+  whole amount. No amount given: one normal serving, and say which.
+The app reprices each food from its own table, so never write this meal's calories or macros yourself. Write
+{{kcal}} {{protein}} {{carbs}} {{fat}} and the app fills them in; for today after it, "{{kcal_left}} kcal left" and
+"{{protein_left}} g protein left". Example: "About **{{kcal}} kcal** and **{{protein}} g protein**. You'd still have
+{{kcal_left}} kcal left for dinner, so keep the rice small."
+Then one to three short sentences on what they asked. Do not list the foods or say it is logged: a card under your
+answer shows them with a log button.
 `;
 
-/** Whether this app build can show the card. */
+// Mirrors asksForIdeas in the app (lib/services/kyno_reply.dart).
+const WANTS_IDEAS =
+  /\b(?:what|which)\b[^?.!]*\b(?:should|can|could|shall|to|do)\b[^?.!]*\b(?:eat|have|cook|order|make)\b|\b(?:suggest|suggestions?|ideas?|recommend|recipes?)\b/i;
+
+const ABOUT_FOOD =
+  /\b(?:calories?|kcals?|cals?|protein|carbs|fats?|macros?|log|eat|eating|ate|eaten|had|having|drank|drink|food|meal|kitna|kitni|kitne|khaya|khayi|khaaya)\b/i;
+const ABOUT_TRAINING =
+  /\b(?:bench|squats?|deadlifts?|workouts?|exercises?|sets?|reps?|lifts?|muscles?|steps?|sleep|sore|training|gym|weight|trend|week|month)\b/i;
+
+/** Whether this reply may start with a meal block. The app build must show
+ *  the card. A request for ideas never gets one (asking the model to tell the
+ *  two apart was not reliable, so it never sees the rules), and a training
+ *  question does not pay for them. */
 export function wantsMealCard(body: unknown): boolean {
-  return !!body && typeof body === 'object' && (body as Record<string, unknown>).log_card === true;
+  if (!body || typeof body !== 'object') return false;
+  const b = body as Record<string, unknown>;
+  if (b.log_card !== true) return false;
+  const hasPhoto = (Array.isArray(b.images_base64) && b.images_base64.length > 0) || !!b.image_base64;
+  const text = typeof b.message === 'string' ? b.message : '';
+  if (hasPhoto || /\blog\b/i.test(text)) return true;
+  return !WANTS_IDEAS.test(text) && (ABOUT_FOOD.test(text) || !ABOUT_TRAINING.test(text));
 }

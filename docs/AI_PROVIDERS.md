@@ -20,6 +20,12 @@ served with zero data retention, with data collection denied, and takes no
 photos. If billing is ever linked to the Gemini project, set the secret
 GEMINI_PAID=true and Gemini (Helium first) also answers conversations.
 
+A photo sent in Kyno's chat is a meal photo first: the app has it read by the
+quick chain (the photo alone, never the text typed with it), prices the foods
+itself, and Kyno then answers in words about the priced meal. Only a photo that
+shows no food goes to the conversation chain, where Groq has one vision model
+with a small per-minute limit.
+
 Teens (13 to 17): Groq only (free). Never Gemini or OpenRouter (18+ in their
 terms). A paid OpenAI backup can be added with OPENAI_TEEN_MODELS=gpt-6-luna.
 

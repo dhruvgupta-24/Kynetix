@@ -11,6 +11,7 @@ import '../config/app_theme.dart';
 import '../ui/k_toast.dart';
 import '../services/ai_coach_service.dart';
 import '../services/meal_photo_logger.dart';
+import '../services/meal_photo_service.dart';
 import '../services/chatgpt_link_service.dart';
 import '../models/day_log.dart';
 import '../services/health_service.dart' show WeightContext;
@@ -646,8 +647,25 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     final brief = _todayBrief;
     final plan = brief?.fuelPlan;
     final wantsFood = imageList.isEmpty && _foodQuestion.hasMatch(text);
+    final today = brief?.json['today'];
+    final remaining = today is Map ? (today['remaining'] as Map?)?.cast<String, dynamic>() : null;
+    KynoMealOffer? meal;
+    MealMarks? marks;
 
     try {
+      // A photo of food is read by the app's own plate reader first (better
+      // at portions, and it gets no personal data). Kyno then answers about
+      // the priced meal in words. Anything else on the photo, a menu or a
+      // machine, goes to Kyno as it is.
+      if (imageList.length == 1) {
+        meal = await _readPlate(imageList.single);
+        if (!mounted) return;
+        if (meal != null) {
+          marks = MealMarks.of(meal.result, remaining: remaining);
+          _counting.value = true;
+        }
+      }
+      final plate = meal;
       // Everything before this question. Photos stay in the thread as a note
       // (Kyno's reply already describes them); answers written on the phone
       // while the AI was down aren't the model's words, so they're left out.
@@ -676,40 +694,39 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
       final dayPlan = widget.embedded ? WorkoutService.instance.planFor(DateTime.now()) : null;
       final stream = AiCoachService.instance.streamMessage(
-        message:                text,
-        imagesBytes:            imageList,
+        message:                plate == null ? text : plateMessage(plate.result, marks!, text),
+        imagesBytes:            plate == null ? imageList : const [],
+        logCard:                plate == null,
         dateKey:                _dateKey,
         isGymDay:               widget.isGymDay ?? dayPlan?.isTraining,
         workoutType:            widget.workoutType ?? dayPlan?.name,
         targetCaloriesOverride: widget.targetCaloriesOverride,
         conversationHistory:    history,
         weightContext:          widget.weightContext,
-        appContext:             brief?.json,
+        appContext:             plate != null || foodAskedAbout(text) != null ? brief?.aboutAMeal : brief?.json,
       );
 
       // What arrives, and what of it can be shown yet (see kyno_reply.dart):
       // the meal block stays hidden, and a sentence waits for the app's
       // numbers.
       var raw = '';
-      KynoMealOffer? meal;
-      MealMarks? marks;
       Future<void>? pricing;
       void show({bool done = false}) {
         final parts = splitKynoReply(raw, done: done);
-        if (parts.meal case final foods? when pricing == null) {
+        if (parts.meal case final foods? when pricing == null && plate == null) {
           pricing = foods.estimate().then((r) {
             if (r.items.isEmpty) return;
             meal = KynoMealOffer.of(foods, r, photo: imageList.firstOrNull);
-            final today = brief?.json['today'];
-            marks = MealMarks.of(r, remaining: today is Map ? (today['remaining'] as Map?)?.cast<String, dynamic>() : null);
+            marks = MealMarks.of(r, remaining: remaining);
           }).catchError((Object e) {
             debugPrint('[AI_COACH_SCREEN] pricing the meal failed: ${e.runtimeType}');
           }).then((_) {
             if (mounted && _loading | _isStreaming) show();
           });
         }
-        final text = fillMealMarks(parts.text, marks, done: done);
-        _counting.value = parts.counting || (parts.meal != null && marks == null);
+        var text = fillMealMarks(parts.text, marks, done: done);
+        if (parts.meal != null && marks != null) text = alignTotals(text, parts.meal!, marks!);
+        _counting.value = plate != null || parts.counting || (parts.meal != null && marks == null);
         if (!done && text.trim().isNotEmpty && !_isStreaming) {
           setState(() {
             _loading     = false;   // hide typing dots
@@ -733,6 +750,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       if (!mounted) return;
       show(done: true);
       _counting.value = false;
+      if (imageList.isEmpty && asksForIdeas(text)) meal = null;
       final finalResponseText = _streamingTextNotifier.value.trim().isEmpty && meal != null
           ? "Here's what I'd log."
           : _streamingTextNotifier.value;
@@ -760,6 +778,25 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     } catch (e) {
       if (!mounted) return;
       debugPrint('[AI_COACH_SCREEN] Stream failed: $e');
+      _counting.value = false;
+      // The photo was read and priced; only Kyno's words are missing. The
+      // numbers and the button are what was asked for.
+      if (imageList.isNotEmpty && meal != null) {
+        final n = marks!;
+        setState(() {
+          _loading = false;
+          _isStreaming = false;
+          _messages.add(_ChatMessage(
+            role: _Role.assistant,
+            text: "That's about **${thousands(n.kcal)} kcal** and **${n.protein} g protein**."
+                '${(n.kcalLeft ?? -1) >= 0 ? ' You\'d still have ${thousands(n.kcalLeft!)} kcal left today.' : ''}',
+            meal: meal,
+          ));
+          _streamingTextNotifier.value = '';
+        });
+        _onContent(ease: true);
+        return;
+      }
       // No connection, or the AI service is down (5xx): answer from the
       // phone instead of a dead end.
       final serverDown = (_aiCoachStatusOf(e) ?? 0) >= 500;
@@ -794,6 +831,21 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         _streamingTextNotifier.value = '';
       });
       _onContent(ease: true);
+    }
+  }
+
+  /// The meal on a photo, read and priced, or null when it shows no food the
+  /// app can make out (Kyno then looks at the photo itself). Only the photo
+  /// goes: the plate reader may be Google's free tier, and the privacy policy
+  /// keeps what people write to Kyno away from it.
+  static Future<KynoMealOffer?> _readPlate(Uint8List photo) async {
+    try {
+      final foods = await MealPhotoService.instance.read(photo).timeout(const Duration(seconds: 30));
+      final r = await foods.estimate();
+      return r.items.isEmpty ? null : KynoMealOffer.of(foods, r, photo: photo);
+    } catch (e) {
+      debugPrint('[AI_COACH_SCREEN] plate not read: ${e is MealPhotoException ? e.kind.name : e.runtimeType}');
+      return null;
     }
   }
 
