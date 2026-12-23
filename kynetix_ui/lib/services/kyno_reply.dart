@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import '../models/nutrition_result.dart';
@@ -43,15 +44,71 @@ KynoReplyParts splitKynoReply(String raw, {required bool done}) {
     // Never closed: the foods end at the last brace.
     final last = raw.lastIndexOf('}');
     if (last < open.end) return (text: before.trim(), meal: null, counting: false);
-    final meal = MealPhotoReading.tryParse(raw.substring(open.end, last + 1));
+    final meal = readMealBlock(raw.substring(open.end, last + 1));
     return (text: '$before\n${raw.substring(last + 1)}'.trim(), meal: meal, counting: false);
   }
-  final meal = MealPhotoReading.tryParse(raw.substring(open.end, close));
+  final meal = readMealBlock(raw.substring(open.end, close));
   // A block that is not a meal (a snippet of JSON someone asked for) stays.
   if (meal == null && open[1]!.toLowerCase() == 'json') return (text: raw, meal: null, counting: false);
   final after = raw.substring(close + 3);
   final text = '${before.trimRight()}${before.trim().isEmpty ? '' : '\n\n'}${after.trimLeft()}';
   return (text: done ? text.trim() : text, meal: meal, counting: false);
+}
+
+const Set<String> _measures = {
+  'katori', 'bowl', 'cup', 'glass', 'plate', 'scoop', 'spoon', 'tbsp', 'tsp', 'ladle', 'slice', //
+};
+
+/// The foods in Kyno's block. Models are loose with it: a number is null, a
+/// unit is "katori". What is missing is worked out or left to the app's own
+/// pricing, because a named food is always worth a card.
+MealPhotoReading? readMealBlock(String body) {
+  Object? j;
+  try {
+    j = jsonDecode(body.trim());
+  } catch (_) {
+    return null;
+  }
+  if (j is! Map || j['is_food'] == false || j['items'] is! List) return null;
+  double? number(Object? v, double max) {
+    final d = v is num ? v.toDouble() : (v is String ? double.tryParse(v.trim()) : null);
+    return d != null && d.isFinite && d >= 0 && d <= max ? d : null;
+  }
+
+  final foods = <MealPhotoFood>[];
+  for (final raw in (j['items'] as List).take(8)) {
+    if (raw is! Map) continue;
+    final name = '${raw['name'] ?? ''}'.toLowerCase().replaceAll(RegExp(r"[^a-z0-9 &'\-]+"), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (name.length < 2 || name.length > 40 || foods.any((f) => f.name == name)) continue;
+    final said = '${raw['unit'] ?? ''}'.toLowerCase().trim();
+    final unit = said.length > 3 && said.endsWith('s') && said != 'glass' ? said.substring(0, said.length - 1) : said;
+    final count = number(raw['count'], 30), grams = number(raw['grams'], 2000);
+    final kcal = number(raw['kcal'], 2500), protein = number(raw['protein_g'], 200);
+    // Energy that is not protein, split the way an ordinary meal is.
+    final rest = math.max(0.0, (kcal ?? 0) - 4 * (protein ?? 0));
+    final measure = _measures.contains(unit) ? unit : null;
+    final weighed = measure == null && (unit == 'g' || unit == 'ml' || count == null) && grams != null && grams >= 1;
+    foods.add(MealPhotoFood(
+      name: name,
+      count: weighed ? null : (count == null || count == 0 ? 1 : count),
+      unit: weighed ? (unit == 'ml' ? 'ml' : 'g') : (measure == null ? 'piece' : 'g'),
+      measure: weighed ? null : measure,
+      grams: grams ?? 0,
+      kcal: kcal ?? 0,
+      proteinG: protein ?? 0,
+      carbsG: number(raw['carbs_g'], 400) ?? rest * 0.6 / 4,
+      fatG: number(raw['fat_g'], 200) ?? rest * 0.4 / 9,
+      fiberG: number(raw['fiber_g'], 100) ?? 0,
+      confidence: number(raw['confidence'], 1) ?? 0.6,
+      priced: kcal != null && kcal > 0 && protein != null,
+    ));
+  }
+  if (foods.isEmpty) return null;
+  final title = j['title'];
+  return MealPhotoReading(
+    foods: foods,
+    title: title is String && title.trim().isNotEmpty && title.length <= 60 ? title.trim() : null,
+  );
 }
 
 /// The numbers that go where Kyno left marks.
@@ -146,14 +203,28 @@ String plateMessage(NutritionResult r, MealMarks n, String asked) {
       '${asked.isEmpty ? 'What does this come to, and does it fit today?' : asked}';
 }
 
+final RegExp _saidKcal = RegExp(r'(?<![\d.,])(\d[\d,]*)(?=\*{0,2}\s*\*{0,2}kcal)');
+final RegExp _saidProtein = RegExp(r'(?<![\d.,])(\d[\d,]*)(?=\*{0,2}\s*\*{0,2}g\*{0,2}\s+(?:of\s+)?protein)');
+final RegExp _halfNumber = RegExp(r'\*{0,2}\d[\d,.]*\*{0,2}\s*(?:k|kc|kca|g\*{0,2}(?:\s+[a-z]{0,6})?)?$');
+
 /// Totals Kyno wrote out itself, against the rules, as the app counts them:
-/// its own sum for the block becomes the card's.
-String alignTotals(String text, MealPhotoReading meal, MealMarks n) {
-  String swap(String t, num theirs, int ours, String unit) => theirs.round() == ours
-      ? t
-      : t.replaceAll(RegExp('(?<![\\d.,])${RegExp.escape(thousands(theirs))}(?=\\*{0,2}\\s*\\*{0,2}$unit)'), thousands(ours));
-  final protein = meal.foods.fold<double>(0, (a, f) => a + f.proteinG);
-  return swap(swap(text, meal.kcal, n.kcal, 'kcal'), protein, n.protein, r'g\*{0,2} protein');
+/// its own sum for the block, and what it says is left after it, become the
+/// card's. While the reply streams, a number waits for its unit, so none is
+/// seen changing.
+String alignTotals(String text, MealPhotoReading meal, MealMarks n, {bool done = true}) {
+  final protein = meal.foods.fold<double>(0, (a, f) => a + f.proteinG).round(), kcal = meal.kcal.round();
+  String swap(String t, RegExp said, int theirs, int ours, int? left) => t.replaceAllMapped(said, (m) {
+        final v = int.tryParse(m[1]!.replaceAll(',', ''));
+        if (v == null) return m[0]!;
+        if (v == theirs) return thousands(ours);
+        // What is left of the day, on their sum.
+        if (left != null && left >= 0 && (v - (left + ours - theirs)).abs() <= 1) return thousands(left);
+        return m[0]!;
+      });
+  var out = commaThousands(text);
+  if (kcal > 0) out = swap(out, _saidKcal, kcal, n.kcal, n.kcalLeft);
+  if (protein > 0) out = swap(out, _saidProtein, protein, n.protein, n.proteinLeft);
+  return done ? out : out.replaceFirst(_halfNumber, '');
 }
 
 final RegExp _wantsIdeas = RegExp(

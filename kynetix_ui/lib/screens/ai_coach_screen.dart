@@ -728,7 +728,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         }
         // Until the numbers are in, a sentence waits rather than losing them.
         var text = fillMealMarks(parts.text, marks, done: done && (pricing == null || priced));
-        if (parts.meal != null && marks != null) text = alignTotals(text, parts.meal!, marks!);
+        if (parts.meal != null && marks != null) text = alignTotals(text, parts.meal!, marks!, done: done);
         _counting.value = plate != null || parts.counting || (parts.meal != null && marks == null);
         if (!done && text.trim().isNotEmpty && !_isStreaming) {
           setState(() {

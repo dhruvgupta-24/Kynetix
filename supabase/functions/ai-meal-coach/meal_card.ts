@@ -25,7 +25,9 @@ then your answer. Not for food you suggest, a meal already logged, or a general 
 - name: common Indian name, lowercase, 2 to 4 words, with the brand if given. At most 8 items.
 - "piece" with a count for foods eaten by the piece; else count null and "g", or "ml" for drinks. grams is the
   whole amount. No amount given: one normal serving, and say which.
-The app reprices each food from its own table, so never write this meal's calories or macros yourself. Write
+- Fill every number with your best estimate, also for foods not in the data. Only count may be null.
+The app reprices each food from its own table, so your totals would be wrong: no digits for this meal's calories,
+macros or what is left. Write the marks
 {{kcal}} {{protein}} {{carbs}} {{fat}} and the app fills them in; for today after it, "{{kcal_left}} kcal left" and
 "{{protein_left}} g protein left". Example: "About **{{kcal}} kcal** and **{{protein}} g protein**. You'd still have
 {{kcal_left}} kcal left for dinner, so keep the rice small."

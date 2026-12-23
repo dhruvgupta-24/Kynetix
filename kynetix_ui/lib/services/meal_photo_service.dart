@@ -33,6 +33,13 @@ class MealPhotoFood {
   /// 0 to 1: how sure Kyno is of the food and its amount.
   final double confidence;
 
+  /// A household measure [count] is in ("katori", "cup"), when Kyno gave one.
+  final String? measure;
+
+  /// False when Kyno named the food but gave no usable numbers: the app then
+  /// prices it like a typed food.
+  final bool priced;
+
   const MealPhotoFood({
     required this.name,
     required this.unit,
@@ -44,6 +51,8 @@ class MealPhotoFood {
     required this.fiberG,
     required this.confidence,
     this.count,
+    this.measure,
+    this.priced = true,
   });
 
   bool get byPiece => unit == 'piece' && count != null;
@@ -54,6 +63,7 @@ class MealPhotoFood {
   /// How a person would type it: "3 roti", "150 g dal tadka", "250 ml lassi".
   String get line {
     if (byPiece) return '${_fmt(count!)} $name';
+    if (measure != null && count != null) return '${_fmt(count!)} $measure $name';
     final amount = grams.round();
     return '$amount ${unit == 'ml' ? 'ml' : 'g'} $name';
   }
@@ -205,7 +215,7 @@ class MealPhotoReading {
     for (final f in foods) {
       final p = f.parsed;
       parsed.add(p);
-      estimates[p.normalizedName.toLowerCase().trim()] = f.toItem(p);
+      if (f.priced) estimates[p.normalizedName.toLowerCase().trim()] = f.toItem(p);
     }
     return (pipeline ?? NutritionPipeline.instance).estimateMeal(
       mealText,

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/services/kyno_reply.dart';
+import 'package:kynetix/services/meal_photo_service.dart';
 import 'package:kynetix/ui/k_format.dart';
 
 // Kyno's reply arrives a few letters at a time. No part of the hidden block or
@@ -63,6 +64,40 @@ void main() {
           const MealMarks(kcal: 320, protein: 12, carbs: 0, fat: 0)),
       'About **320 kcal** and 12 g protein, not 1360 kcal. Milk has 360 mg.',
     );
+  });
+
+  test('a real reply: empty numbers, a katori, and its own totals', () {
+    // Word for word what the live model sent on 23 December.
+    const raw = '```meal\n{"is_food": true, "title": "roti with dal", "items": [{"name": "roti", "count": 2, "unit": "piece", '
+        '"grams": null, "kcal": 200, "protein_g": 6, "carbs_g": null, "fat_g": null, "fiber_g": null, "confidence": 0.9}, '
+        '{"name": "dal", "count": 1, "unit": "katori", "grams": null, "kcal": 113, "protein_g": 6, "carbs_g": null, '
+        '"fat_g": null, "fiber_g": null, "confidence": 0.7}]}\n```\n\n'
+        'About **313 kcal** and **12 g protein**. You\u2019d still have **1\u202F865 kcal** and **110 g protein** left.';
+    final r = splitKynoReply(raw, done: true);
+    expect(r.meal!.mealText, '2 roti, 1 katori dal');
+    expect(r.meal!.foods.every((f) => f.priced && f.carbsG > 0), isTrue);
+    const ours = MealMarks(kcal: 340, protein: 13, carbs: 0, fat: 0, kcalLeft: 1838, proteinLeft: 109);
+    expect(alignTotals(r.text, r.meal!, ours),
+        'About **340 kcal** and **13 g protein**. You\u2019d still have **1,838 kcal** and **109 g protein** left.');
+    for (var i = raw.indexOf('About'); i <= raw.length; i++) {
+      final part = splitKynoReply(raw.substring(0, i), done: false);
+      final seen = alignTotals(part.text, part.meal!, ours, done: false);
+      expect(seen, isNot(contains('313')), reason: seen);
+      expect(seen, isNot(contains('865')), reason: seen);
+    }
+  });
+
+  test('loose blocks still make a card', () {
+    MealPhotoFood one(String item) => readMealBlock('{"items": [$item]}')!.foods.single;
+    expect(one('{"name": "Masala Chai", "count": 1, "unit": "cup", "grams": 200, "kcal": 80, "protein_g": 2}').line, '1 cup masala chai');
+    expect(one('{"name": "milk", "count": 1, "unit": "ml", "grams": 300, "kcal": 174, "protein_g": 9}').line, '300 ml milk');
+    expect(one('{"name": "rice", "count": null, "unit": "g", "grams": 200, "kcal": 260, "protein_g": 5}').line, '200 g rice');
+    expect(one('{"name": "curd", "unit": "bowls", "count": 2}').line, '2 bowl curd');
+    final bare = one('{"name": "samosa"}');
+    expect(bare.line, '1 samosa');
+    expect(bare.priced, isFalse, reason: 'the app prices it, not with zero');
+    expect(readMealBlock('{"is_food": false, "items": []}'), isNull);
+    expect(readMealBlock('{"items": [{"name": "?"}]}'), isNull);
   });
 
   test('asking for ideas is not telling what was eaten', () {
