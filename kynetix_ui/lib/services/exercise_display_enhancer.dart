@@ -306,6 +306,12 @@ class ExerciseDisplayEnhancer {
     ],
   };
 
+  /// Short forms that keep their capitals.
+  static const Map<String, String> _writtenAs = {
+    'db': 'DB', 'bb': 'BB', 'ohp': 'OHP', 'rdl': 'RDL', 'ez': 'EZ', 'jm': 'JM', 'it': 'IT',
+    'ez-bar': 'EZ-Bar', 'ez-barbell': 'EZ-Barbell', 'sz-bar': 'SZ-Bar', 'v-bar': 'V-Bar', 't-bar': 'T-Bar',
+  };
+
   /// Derives a clean human-friendly display name.
   static String deriveDisplayName(String rawName, String equipment) {
     if (rawName.isEmpty) return '';
@@ -317,10 +323,7 @@ class ExerciseDisplayEnhancer {
     if (lower == 't-bar row' || lower == 't bar row') {
       return 'T-Bar Row';
     }
-    if (lower.startsWith('lever t bar row') || lower.startsWith('lever t-bar row') || lower.startsWith('lever reverse t-bar row')) {
-      if (lower.contains('reverse')) {
-        return 'Machine Reverse T-Bar Row';
-      }
+    if (lower.startsWith('lever t bar row') || lower.startsWith('lever t-bar row')) {
       return 'T-Bar Row (Machine)';
     }
     if (lower.startsWith('lever seated row')) {
@@ -328,9 +331,6 @@ class ExerciseDisplayEnhancer {
     }
     if (lower.startsWith('lever alternating narrow grip seated row')) {
       return 'Single-Arm Machine Row';
-    }
-    if (lower == 'cable lat pulldown full range of motion') {
-      return 'Cable Lat Pulldown';
     }
     if (lower == 'cable seated row') {
       return 'Seated Cable Row';
@@ -377,23 +377,15 @@ class ExerciseDisplayEnhancer {
     if (lower == 'dumbbell straight leg deadlift' || lower == 'dumbbell stiff leg deadlift') {
       return 'Dumbbell Stiff-Leg Deadlift';
     }
-    if (lower == 'barbell glute bridge') {
-      return 'Barbell Glute Bridge / Hip Thrust';
-    }
 
     // Capitalize properly
     final words = clean.split(' ');
     final capitalized = words.map((w) {
-      if (w.isEmpty) return '';
-      if (w.toLowerCase() == 'db') return 'DB';
-      if (w.toLowerCase() == 'bb') return 'BB';
-      if (w.toLowerCase() == 'ohp') return 'OHP';
-      if (w.toLowerCase() == 'rdl') return 'RDL';
-      if (w.toLowerCase() == 't-bar' || w.toLowerCase() == 't-bar,') return 'T-Bar';
-      if (w.startsWith('(') && w.endsWith(')')) {
-        return '(${w.substring(1, 2).toUpperCase()}${w.substring(2, w.length - 1).toLowerCase()})';
-      }
-      return '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}';
+      // The word without the bracket, comma or degree sign stuck to it.
+      final parts = RegExp(r'^(\(?)([a-z0-9-]*)(.*)$').firstMatch(w.toLowerCase())!;
+      final word = parts[2]!;
+      if (word.isEmpty) return w;
+      return '${parts[1]}${_writtenAs[word] ?? '${word[0].toUpperCase()}${word.substring(1)}'}${parts[3]}';
     }).join(' ');
 
     return capitalized;

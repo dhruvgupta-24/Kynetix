@@ -152,7 +152,7 @@
     "name": "Barbell / EZ-Bar Skullcrusher",
     "category": "Arms",
     "bodyPart": "Upper Arms",
-    "equipment": "EZ Barbell",
+    "equipment": "Barbell",
     "equipmentGroup": "Barbell",
     "targetMuscle": "Triceps",
     "muscleGroup": "Triceps",
@@ -329,8 +329,8 @@
       "overhead press"
     ],
     "exerciseType": 0,
-    "imageRef": "1456-wdRZISl.jpg",
-    "gifRef": "1456-wdRZISl.gif",
+    "imageRef": "1457-Kyd9Rz5.jpg",
+    "gifRef": "1457-Kyd9Rz5.gif",
     "defaultTargetSets": 3,
     "defaultRepMin": 5,
     "defaultRepMax": 8
@@ -1230,7 +1230,7 @@
   },
   {
     "id": "0003",
-    "name": "Air Bike",
+    "name": "Bicycle Crunch",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -1248,11 +1248,13 @@
       "Continue alternating sides in a pedaling motion for the desired number of repetitions."
     ],
     "aliases": [
-      "air bike",
+      "bicycle crunch",
       "body weight",
       "abs",
       "waist",
-      "hip flexors"
+      "hip flexors",
+      "air bike crunch",
+      "bicycle crunches"
     ],
     "exerciseType": 4,
     "imageRef": "0003-1ZFqTDN.jpg",
@@ -1263,7 +1265,7 @@
   },
   {
     "id": "1512",
-    "name": "All Fours Squad Stretch",
+    "name": "All Fours Quad Stretch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -1282,6 +1284,7 @@
       "Switch legs and repeat the stretch on the other side."
     ],
     "aliases": [
+      "all fours quad stretch",
       "all fours squad stretch",
       "body weight",
       "quads",
@@ -1533,7 +1536,7 @@
   },
   {
     "id": "3214",
-    "name": "Arms Apart Circular Toe Touch (male)",
+    "name": "Arms Apart Circular Toe Touch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -1553,6 +1556,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "arms apart circular toe touch",
       "arms apart circular toe touch (male)",
       "body weight",
       "glutes",
@@ -1568,7 +1572,7 @@
   },
   {
     "id": "3204",
-    "name": "Arms Overhead Full Sit-up (male)",
+    "name": "Arms Overhead Full Sit-up",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -1587,6 +1591,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "arms overhead full sit-up",
       "arms overhead full sit-up (male)",
       "body weight",
       "abs",
@@ -1945,7 +1950,7 @@
   },
   {
     "id": "0016",
-    "name": "Assisted Prone Hamstring",
+    "name": "Assisted Prone Leg Curl (With Partner)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Assisted",
@@ -1964,6 +1969,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "assisted prone leg curl (with partner)",
       "assisted prone hamstring",
       "assisted",
       "hamstrings",
@@ -2014,14 +2020,14 @@
   {
     "id": "1714",
     "name": "Assisted Prone Rectus Femoris Stretch",
-    "category": "Core",
-    "bodyPart": "Waist",
+    "category": "Legs",
+    "bodyPart": "Upper Legs",
     "equipment": "Assisted",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Abs",
-    "muscleGroup": "Abs",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps"
+      "Hip Flexors"
     ],
     "instructions": [
       "Lie face down on the ground with your legs straight.",
@@ -2033,9 +2039,9 @@
     "aliases": [
       "assisted prone rectus femoris stretch",
       "assisted",
-      "abs",
-      "waist",
-      "quadriceps"
+      "quads",
+      "upper legs",
+      "hip flexors"
     ],
     "exerciseType": 4,
     "imageRef": "1714-2Ryn564.jpg",
@@ -2358,7 +2364,7 @@
   },
   {
     "id": "3220",
-    "name": "Astride Jumps (male)",
+    "name": "Astride Jumps",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Body Weight",
@@ -2379,6 +2385,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "astride jumps",
       "astride jumps (male)",
       "body weight",
       "cardiovascular system",
@@ -2706,7 +2713,7 @@
   },
   {
     "id": "0971",
-    "name": "Band Assisted Wheel Rollerout",
+    "name": "Band Assisted Wheel Rollout",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Band",
@@ -2724,6 +2731,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "band assisted wheel rollout",
       "band assisted wheel rollerout",
       "band",
       "abs",
@@ -3619,9 +3627,7 @@
     "equipmentGroup": "Band",
     "targetMuscle": "Forearms",
     "muscleGroup": "Forearms",
-    "secondaryMuscles": [
-      "Forearms"
-    ],
+    "secondaryMuscles": [],
     "instructions": [
       "Sit on a bench or chair with your feet flat on the ground.",
       "Hold the band with an overhand grip, palms facing down, and wrap it around your fingers.",
@@ -3905,7 +3911,8 @@
       "band",
       "quads",
       "upper legs",
-      "glutes"
+      "glutes",
+      "band bulgarian split squat"
     ],
     "exerciseType": 3,
     "imageRef": "1001-y8bYM8w.jpg",
@@ -3921,10 +3928,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Band",
     "equipmentGroup": "Band",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -3940,7 +3947,8 @@
       "band",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 3,
     "imageRef": "1004-TUZLh71.jpg",
@@ -4273,7 +4281,7 @@
   },
   {
     "id": "1369",
-    "name": "Band Two Legs Calf Raise - (band Under Both Legs) V. 2",
+    "name": "Band Two Leg Calf Raise (Band Under Both Feet)",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Band",
@@ -4292,6 +4300,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "band two leg calf raise (band under both feet)",
       "band two legs calf raise - (band under both legs) v. 2",
       "band",
       "calves",
@@ -4777,10 +4786,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -4799,7 +4808,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb clean-grip front squat"
+      "bb clean-grip front squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0029-qi996YS.jpg",
@@ -5201,10 +5211,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5223,7 +5233,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb front chest squat"
+      "bb front chest squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0039-IeTIEqg.jpg",
@@ -5309,10 +5320,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5331,7 +5342,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb front squat"
+      "bb front squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0042-zG0zs85.jpg",
@@ -5347,10 +5359,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5371,7 +5383,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb full squat"
+      "bb full squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0043-qXTaZnJ.jpg",
@@ -5382,15 +5395,15 @@
   },
   {
     "id": "1461",
-    "name": "Barbell Full Squat (back Pov)",
+    "name": "Barbell Full Squat (Back View)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5406,12 +5419,14 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell full squat (back view)",
       "barbell full squat (back pov)",
       "barbell",
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb full squat (back pov)"
+      "bb full squat (back pov)",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1461-DhMl549.jpg",
@@ -5422,15 +5437,15 @@
   },
   {
     "id": "1462",
-    "name": "Barbell Full Squat (side Pov)",
+    "name": "Barbell Full Squat (Side View)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5446,12 +5461,14 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell full squat (side view)",
       "barbell full squat (side pov)",
       "barbell",
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb full squat (side pov)"
+      "bb full squat (side pov)",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1462-iYzB0Cz.jpg",
@@ -5467,10 +5484,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5490,7 +5507,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb full zercher squat"
+      "bb full zercher squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1545-vR1vold.jpg",
@@ -5537,7 +5555,7 @@
   },
   {
     "id": "3562",
-    "name": "Barbell Glute Bridge Two Legs On Bench (male)",
+    "name": "Barbell Glute Bridge Two Legs On Bench",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -5557,6 +5575,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell glute bridge two legs on bench",
       "barbell glute bridge two legs on bench (male)",
       "barbell",
       "glutes",
@@ -5648,10 +5667,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -5669,7 +5688,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb hack squat"
+      "bb hack squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0046-5VCj6iH.jpg",
@@ -5685,10 +5705,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -5707,7 +5727,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb high bar squat"
+      "bb high bar squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1436-Gnfo4FM.jpg",
@@ -5905,10 +5926,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -5926,7 +5947,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb jefferson squat"
+      "bb jefferson squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0051-pkSoCW9.jpg",
@@ -5977,10 +5999,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -5997,7 +6019,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb jump squat"
+      "bb jump squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0053-1gFNTZV.jpg",
@@ -6049,10 +6072,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -6069,7 +6092,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb low bar squat"
+      "bb low bar squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1435-bTpEUcm.jpg",
@@ -6255,7 +6279,7 @@
   },
   {
     "id": "0058",
-    "name": "Barbell Lying Lifting (on Hip)",
+    "name": "Barbell Hip Thrust",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -6274,12 +6298,16 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell hip thrust",
       "barbell lying lifting (on hip)",
       "barbell",
       "glutes",
       "upper legs",
       "hamstrings",
-      "bb lying lifting (on hip)"
+      "bb lying lifting (on hip)",
+      "hip thrust",
+      "hip thrusts",
+      "bench hip thrust"
     ],
     "exerciseType": 0,
     "imageRef": "0058-SNFfUff.jpg",
@@ -6398,10 +6426,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -6419,7 +6447,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb narrow stance squat"
+      "bb narrow stance squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0063-elhhVgj.jpg",
@@ -6576,7 +6605,7 @@
   },
   {
     "id": "0068",
-    "name": "Barbell One Leg Squat",
+    "name": "Barbell Bulgarian Split Squat",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -6596,12 +6625,15 @@
       "Repeat for the desired number of repetitions, then switch legs and repeat."
     ],
     "aliases": [
+      "barbell bulgarian split squat",
       "barbell one leg squat",
       "barbell",
       "quads",
       "upper legs",
       "glutes",
-      "bb one leg squat"
+      "bb one leg squat",
+      "bulgarian split squat",
+      "rear foot elevated split squat"
     ],
     "exerciseType": 0,
     "imageRef": "0068-uKyN64F.jpg",
@@ -7115,7 +7147,7 @@
   },
   {
     "id": "0077",
-    "name": "Barbell Rear Lunge V. 2",
+    "name": "Barbell Rear Lunge (From Step)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -7135,6 +7167,7 @@
       "Repeat with the other leg."
     ],
     "aliases": [
+      "barbell rear lunge (from step)",
       "barbell rear lunge v. 2",
       "barbell",
       "glutes",
@@ -7151,7 +7184,7 @@
   },
   {
     "id": "0079",
-    "name": "Barbell Revers Wrist Curl V. 2",
+    "name": "Barbell Seated Reverse Wrist Curl",
     "category": "Arms",
     "bodyPart": "Lower Arms",
     "equipment": "Barbell",
@@ -7171,6 +7204,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell seated reverse wrist curl",
       "barbell revers wrist curl v. 2",
       "barbell",
       "forearms",
@@ -7510,7 +7544,7 @@
   },
   {
     "id": "0084",
-    "name": "Barbell Rollerout",
+    "name": "Barbell Rollout",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Barbell",
@@ -7528,6 +7562,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell rollout",
       "barbell rollerout",
       "barbell",
       "abs",
@@ -7544,7 +7579,7 @@
   },
   {
     "id": "0083",
-    "name": "Barbell Rollerout From Bench",
+    "name": "Barbell Rollout From Bench",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Barbell",
@@ -7564,6 +7599,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell rollout from bench",
       "barbell rollerout from bench",
       "barbell",
       "abs",
@@ -8004,7 +8040,7 @@
   },
   {
     "id": "0096",
-    "name": "Barbell Side Bent V. 2",
+    "name": "Barbell Side Bend",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Barbell",
@@ -8024,6 +8060,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell side bend",
       "barbell side bent v. 2",
       "barbell",
       "abs",
@@ -8040,7 +8077,7 @@
   },
   {
     "id": "0098",
-    "name": "Barbell Side Split Squat",
+    "name": "Barbell Side Split Squat (Side To Side)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -8061,6 +8098,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell side split squat (side to side)",
       "barbell side split squat",
       "barbell",
       "quads",
@@ -8077,7 +8115,7 @@
   },
   {
     "id": "0097",
-    "name": "Barbell Side Split Squat V. 2",
+    "name": "Barbell Side Split Squat",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -8099,6 +8137,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell side split squat",
       "barbell side split squat v. 2",
       "barbell",
       "quads",
@@ -8177,7 +8216,8 @@
       "quads",
       "upper legs",
       "glutes",
-      "bb single leg split squat"
+      "bb single leg split squat",
+      "barbell bulgarian split squat"
     ],
     "exerciseType": 0,
     "imageRef": "0099-gGNQmVt.jpg",
@@ -8188,7 +8228,7 @@
   },
   {
     "id": "2799",
-    "name": "Barbell Sitted Alternate Leg Raise",
+    "name": "Barbell Seated Alternate Leg Raise",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Barbell",
@@ -8205,6 +8245,7 @@
       "Continue alternating legs for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell seated alternate leg raise",
       "barbell sitted alternate leg raise",
       "barbell",
       "abs",
@@ -8221,7 +8262,7 @@
   },
   {
     "id": "2800",
-    "name": "Barbell Sitted Alternate Leg Raise (female)",
+    "name": "Barbell Seated Alternate Leg Raise",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Barbell",
@@ -8240,6 +8281,7 @@
       "Continue alternating legs for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell seated alternate leg raise",
       "barbell sitted alternate leg raise (female)",
       "barbell",
       "abs",
@@ -8296,10 +8338,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -8317,7 +8359,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb speed squat"
+      "bb speed squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0101-euI1BwR.jpg",
@@ -8328,7 +8371,7 @@
   },
   {
     "id": "2810",
-    "name": "Barbell Split Squat V. 2",
+    "name": "Barbell Split Squat (Bar Between Legs)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
@@ -8348,6 +8391,7 @@
       "Repeat with your left leg forward for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell split squat (bar between legs)",
       "barbell split squat v. 2",
       "barbell",
       "quads",
@@ -8440,7 +8484,7 @@
   },
   {
     "id": "0103",
-    "name": "Barbell Standing Ab Rollerout",
+    "name": "Barbell Standing Ab Rollout",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Barbell",
@@ -8459,6 +8503,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell standing ab rollout",
       "barbell standing ab rollerout",
       "barbell",
       "abs",
@@ -8719,7 +8764,7 @@
   },
   {
     "id": "0108",
-    "name": "Barbell Standing Leg Calf Raise",
+    "name": "Barbell Standing Calf Raise (On Step)",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Barbell",
@@ -8737,6 +8782,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell standing calf raise (on step)",
       "barbell standing leg calf raise",
       "barbell",
       "calves",
@@ -9182,10 +9228,10 @@
   },
   {
     "id": "0120",
-    "name": "Barbell Upright Row",
+    "name": "Ez Bar Upright Row",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
-    "equipment": "Barbell",
+    "equipment": "Ez Barbell",
     "equipmentGroup": "Barbell",
     "targetMuscle": "Shoulders",
     "muscleGroup": "Shoulders",
@@ -9201,9 +9247,9 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "ez bar upright row",
       "barbell upright row",
-      "barbell",
-      "delts",
+      "ez barbell",
       "shoulders",
       "traps",
       "bb upright row"
@@ -9217,7 +9263,7 @@
   },
   {
     "id": "0119",
-    "name": "Barbell Upright Row V. 2",
+    "name": "Barbell Upright Row (To Face Height)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Barbell",
@@ -9236,6 +9282,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell upright row (to face height)",
       "barbell upright row v. 2",
       "barbell",
       "delts",
@@ -9252,7 +9299,7 @@
   },
   {
     "id": "0121",
-    "name": "Barbell Upright Row V. 3",
+    "name": "Barbell Upright Row",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Barbell",
@@ -9271,6 +9318,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell upright row",
       "barbell upright row v. 3",
       "barbell",
       "delts",
@@ -9466,7 +9514,7 @@
   },
   {
     "id": "0125",
-    "name": "Barbell Wrist Curl V. 2",
+    "name": "Barbell Seated Wrist Curl",
     "category": "Arms",
     "bodyPart": "Lower Arms",
     "equipment": "Barbell",
@@ -9486,6 +9534,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "barbell seated wrist curl",
       "barbell wrist curl v. 2",
       "barbell",
       "forearms",
@@ -9507,10 +9556,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -9529,7 +9578,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "bb zercher squat"
+      "bb zercher squat",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0127-LSTChY9.jpg",
@@ -9540,7 +9590,7 @@
   },
   {
     "id": "3212",
-    "name": "Basic Toe Touch (male)",
+    "name": "Basic Toe Touch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -9559,6 +9609,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "basic toe touch",
       "basic toe touch (male)",
       "body weight",
       "glutes",
@@ -9815,7 +9866,7 @@
   },
   {
     "id": "3639",
-    "name": "Bent Knee Lying Twist (male)",
+    "name": "Bent Knee Lying Twist",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -9835,6 +9886,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "bent knee lying twist",
       "bent knee lying twist (male)",
       "body weight",
       "glutes",
@@ -9883,7 +9935,7 @@
   },
   {
     "id": "0139",
-    "name": "Biceps Narrow Pull-ups",
+    "name": "Narrow Grip Inverted Row (Biceps)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Body Weight",
@@ -9901,6 +9953,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "narrow grip inverted row (biceps)",
       "biceps narrow pull-ups",
       "body weight",
       "biceps",
@@ -9988,10 +10041,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -10008,7 +10061,8 @@
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "3543-wfotm7S.jpg",
@@ -10501,7 +10555,7 @@
   },
   {
     "id": "2466",
-    "name": "Bridge - Mountain Climber (cross Body)",
+    "name": "Cross Body Mountain Climber",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -10525,6 +10579,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cross body mountain climber",
       "bridge - mountain climber (cross body)",
       "body weight",
       "abs",
@@ -10969,7 +11024,7 @@
   },
   {
     "id": "0154",
-    "name": "Cable Cross-over Revers Fly",
+    "name": "Cable Cross-over Reverse Fly",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Cable",
@@ -10989,6 +11044,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cable cross-over reverse fly",
       "cable cross-over revers fly",
       "cable",
       "delts",
@@ -11218,7 +11274,7 @@
   },
   {
     "id": "0159",
-    "name": "Cable Decline Seated Wide-grip Row",
+    "name": "Cable Incline Bench Wide-grip Row",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Cable",
@@ -11238,6 +11294,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cable incline bench wide-grip row",
       "cable decline seated wide-grip row",
       "cable",
       "upper back",
@@ -11888,7 +11945,7 @@
   },
   {
     "id": "3697",
-    "name": "Cable Kneeling Rear Delt Row (with Rope) (male)",
+    "name": "Cable Kneeling Rear Delt Row (with Rope)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Cable",
@@ -11909,6 +11966,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cable kneeling rear delt row (with rope)",
       "cable kneeling rear delt row (with rope) (male)",
       "cable",
       "delts",
@@ -11958,7 +12016,7 @@
   },
   {
     "id": "2330",
-    "name": "Cable Lat Pulldown Full Range Of Motion",
+    "name": "Cable Standing Crossover Lat Pulldown",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Cable",
@@ -11979,6 +12037,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cable standing crossover lat pulldown",
       "cable lat pulldown full range of motion",
       "cable",
       "lats",
@@ -12125,7 +12184,8 @@
       "cable",
       "pectorals",
       "chest",
-      "deltoids"
+      "deltoids",
+      "low to high cable fly"
     ],
     "exerciseType": 2,
     "imageRef": "0179-FVmZVhk.jpg",
@@ -12312,7 +12372,7 @@
   },
   {
     "id": "0186",
-    "name": "Cable Lying Triceps Extension V. 2",
+    "name": "Cable Lying Triceps Extension (On Floor)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Cable",
@@ -12331,6 +12391,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cable lying triceps extension (on floor)",
       "cable lying triceps extension v. 2",
       "cable",
       "triceps",
@@ -12765,7 +12826,7 @@
   },
   {
     "id": "3563",
-    "name": "Cable One Arm Pulldown",
+    "name": "Cable One Arm Straight Arm Pulldown",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Cable",
@@ -12788,6 +12849,7 @@
       "Switch sides and repeat the exercise with the other arm."
     ],
     "aliases": [
+      "cable one arm straight arm pulldown",
       "cable one arm pulldown",
       "cable",
       "lats",
@@ -13300,7 +13362,7 @@
   },
   {
     "id": "0199",
-    "name": "Cable Pushdown (straight Arm) V. 2",
+    "name": "Cable Straight Arm Pushdown",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Cable",
@@ -13320,6 +13382,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cable straight arm pushdown",
       "cable pushdown (straight arm) v. 2",
       "cable",
       "lats",
@@ -13695,7 +13758,6 @@
     "targetMuscle": "Forearms",
     "muscleGroup": "Forearms",
     "secondaryMuscles": [
-      "Forearms",
       "Wrists"
     ],
     "instructions": [
@@ -13710,7 +13772,8 @@
       "cable reverse wrist curl",
       "cable",
       "forearms",
-      "lower arms"
+      "lower arms",
+      "wrists"
     ],
     "exerciseType": 2,
     "imageRef": "0210-eYmsEPR.jpg",
@@ -15005,7 +15068,8 @@
       "cable",
       "pectorals",
       "chest",
-      "deltoids"
+      "deltoids",
+      "high to low cable fly"
     ],
     "exerciseType": 2,
     "imageRef": "0227-Pr9Rhf4.jpg",
@@ -16489,7 +16553,7 @@
   },
   {
     "id": "3216",
-    "name": "Chest Tap Push-up (male)",
+    "name": "Chest Tap Push-up",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Body Weight",
@@ -16509,6 +16573,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "chest tap push-up",
       "chest tap push-up (male)",
       "body weight",
       "pectorals",
@@ -17102,10 +17167,10 @@
   },
   {
     "id": "2331",
-    "name": "Cycle Cross Trainer",
+    "name": "Air Bike (Assault Bike)",
     "category": "Cardio",
     "bodyPart": "Cardio",
-    "equipment": "Leverage Machine",
+    "equipment": "Stationary Bike",
     "equipmentGroup": "Machine",
     "targetMuscle": "Cardio",
     "muscleGroup": "Cardio",
@@ -17122,11 +17187,15 @@
       "Continue pedaling for the desired duration of your cardio workout."
     ],
     "aliases": [
+      "air bike (assault bike)",
       "cycle cross trainer",
-      "leverage machine",
+      "stationary bike",
       "cardiovascular system",
       "cardio",
-      "quadriceps"
+      "quadriceps",
+      "air bike",
+      "assault bike",
+      "fan bike"
     ],
     "exerciseType": 2,
     "imageRef": "2331-XSCHmiI.jpg",
@@ -17727,7 +17796,7 @@
   },
   {
     "id": "0287",
-    "name": "Dumbbell Arnold Press V. 2",
+    "name": "Dumbbell Arnold Press (No Back Support)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -17746,6 +17815,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell arnold press (no back support)",
       "dumbbell arnold press v. 2",
       "dumbbell",
       "delts",
@@ -17872,10 +17942,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -17892,7 +17962,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "db bench squat"
+      "db bench squat",
+      "quads"
     ],
     "exerciseType": 1,
     "imageRef": "0291-mnzcrIB.jpg",
@@ -18305,7 +18376,7 @@
   },
   {
     "id": "1731",
-    "name": "Dumbbell Close Grip Press",
+    "name": "Dumbbell Close-grip Press (Two Dumbbells)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -18325,6 +18396,7 @@
       "After a second pause at the contracted position, repeat the movement for the prescribed amount of repetitions."
     ],
     "aliases": [
+      "dumbbell close-grip press (two dumbbells)",
       "dumbbell close grip press",
       "dumbbell",
       "triceps",
@@ -18341,7 +18413,7 @@
   },
   {
     "id": "0296",
-    "name": "Dumbbell Close-grip Press",
+    "name": "Dumbbell Close-grip Press (One Dumbbell)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -18361,6 +18433,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell close-grip press (one dumbbell)",
       "dumbbell close-grip press",
       "dumbbell",
       "triceps",
@@ -18800,7 +18873,7 @@
   },
   {
     "id": "0305",
-    "name": "Dumbbell Decline Shrug",
+    "name": "Dumbbell Chest-supported Shrug",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Dumbbell",
@@ -18820,12 +18893,14 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell chest-supported shrug",
       "dumbbell decline shrug",
       "dumbbell",
       "traps",
       "back",
       "shoulders",
-      "db decline shrug"
+      "db decline shrug",
+      "incline bench shrug"
     ],
     "exerciseType": 1,
     "imageRef": "0305-cwsAI4G.jpg",
@@ -18836,7 +18911,7 @@
   },
   {
     "id": "0304",
-    "name": "Dumbbell Decline Shrug V. 2",
+    "name": "Dumbbell Chest-supported Shrug V. 2",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Dumbbell",
@@ -18856,6 +18931,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell chest-supported shrug v. 2",
       "dumbbell decline shrug v. 2",
       "dumbbell",
       "traps",
@@ -19117,7 +19193,7 @@
   },
   {
     "id": "0309",
-    "name": "Dumbbell Front Raise V. 2",
+    "name": "Dumbbell Front Raise (One Dumbbell)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -19136,6 +19212,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell front raise (one dumbbell)",
       "dumbbell front raise v. 2",
       "dumbbell",
       "delts",
@@ -19296,7 +19373,7 @@
   },
   {
     "id": "0312",
-    "name": "Dumbbell Hammer Curl V. 2",
+    "name": "Dumbbell Hammer Curl (Both Arms)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -19317,6 +19394,7 @@
       "Repeat for the recommended amount of repetitions."
     ],
     "aliases": [
+      "dumbbell hammer curl (both arms)",
       "dumbbell hammer curl v. 2",
       "dumbbell",
       "biceps",
@@ -19510,7 +19588,7 @@
   },
   {
     "id": "0316",
-    "name": "Dumbbell Incline Breeding",
+    "name": "Dumbbell Incline Chest Fly",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Dumbbell",
@@ -19531,6 +19609,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell incline chest fly",
       "dumbbell incline breeding",
       "dumbbell",
       "pectorals",
@@ -19547,7 +19626,7 @@
   },
   {
     "id": "0318",
-    "name": "Dumbbell Incline Curl",
+    "name": "Dumbbell Incline Alternate Curl",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -19567,6 +19646,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell incline alternate curl",
       "dumbbell incline curl",
       "dumbbell",
       "biceps",
@@ -19583,7 +19663,7 @@
   },
   {
     "id": "0317",
-    "name": "Dumbbell Incline Curl V. 2",
+    "name": "Dumbbell Incline Curl (Both Arms)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -19602,6 +19682,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell incline curl (both arms)",
       "dumbbell incline curl v. 2",
       "dumbbell",
       "biceps",
@@ -20826,7 +20907,7 @@
   },
   {
     "id": "1729",
-    "name": "Dumbbell Lying Alternate Extension",
+    "name": "Dumbbell Incline Alternate Triceps Extension",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -20844,6 +20925,7 @@
       "Repeat with the other arm, alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell incline alternate triceps extension",
       "dumbbell lying alternate extension",
       "dumbbell",
       "triceps",
@@ -20929,7 +21011,7 @@
   },
   {
     "id": "0339",
-    "name": "Dumbbell Lying Femoral",
+    "name": "Dumbbell Lying Leg Curl",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Dumbbell",
@@ -20946,6 +21028,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell lying leg curl",
       "dumbbell lying femoral",
       "dumbbell",
       "hamstrings",
@@ -20985,7 +21068,9 @@
       "pectorals",
       "chest",
       "triceps",
-      "db lying hammer press"
+      "db lying hammer press",
+      "dumbbell neutral grip bench press",
+      "neutral grip dumbbell bench press"
     ],
     "exerciseType": 1,
     "imageRef": "0340-7gdLIXa.jpg",
@@ -21031,7 +21116,7 @@
   },
   {
     "id": "0341",
-    "name": "Dumbbell Lying One Arm Deltoid Rear",
+    "name": "Dumbbell Lying One Arm Rear Delt Raise",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -21050,6 +21135,7 @@
       "Repeat for the desired number of repetitions, then switch arms."
     ],
     "aliases": [
+      "dumbbell lying one arm rear delt raise",
       "dumbbell lying one arm deltoid rear",
       "dumbbell",
       "delts",
@@ -21101,7 +21187,7 @@
   },
   {
     "id": "0342",
-    "name": "Dumbbell Lying One Arm Press V. 2",
+    "name": "Dumbbell Lying One Arm Press (Elbow Out)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Dumbbell",
@@ -21121,6 +21207,7 @@
       "Repeat for the desired number of repetitions, then switch to the other arm."
     ],
     "aliases": [
+      "dumbbell lying one arm press (elbow out)",
       "dumbbell lying one arm press v. 2",
       "dumbbell",
       "pectorals",
@@ -21659,7 +21746,7 @@
   },
   {
     "id": "0352",
-    "name": "Dumbbell Neutral Grip Bench Press",
+    "name": "Dumbbell Neutral Grip Lying Triceps Extension",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -21678,12 +21765,11 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
-      "dumbbell neutral grip bench press",
+      "dumbbell neutral grip lying triceps extension",
       "dumbbell",
       "triceps",
       "upper arms",
-      "chest",
-      "db neutral grip bench press"
+      "chest"
     ],
     "exerciseType": 1,
     "imageRef": "0352-pP8wP2P.jpg",
@@ -22610,7 +22696,7 @@
   },
   {
     "id": "0360",
-    "name": "Dumbbell One Arm Shoulder Press V. 2",
+    "name": "Dumbbell One Arm Shoulder Press (Hand On Hip)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -22628,6 +22714,7 @@
       "Repeat for the desired number of repetitions, then switch to the other arm."
     ],
     "aliases": [
+      "dumbbell one arm shoulder press (hand on hip)",
       "dumbbell one arm shoulder press v. 2",
       "dumbbell",
       "delts",
@@ -22932,13 +23019,14 @@
     "id": "0365",
     "name": "Dumbbell Over Bench Neutral Wrist Curl",
     "category": "Arms",
-    "bodyPart": "Upper Arms",
+    "bodyPart": "Lower Arms",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Biceps",
-    "muscleGroup": "Biceps",
+    "targetMuscle": "Forearms",
+    "muscleGroup": "Forearms",
     "secondaryMuscles": [
-      "Forearms"
+      "Biceps",
+      "Brachialis"
     ],
     "instructions": [
       "Sit on a bench with your feet flat on the ground and hold a dumbbell in each hand, palms facing up.",
@@ -22950,9 +23038,9 @@
     "aliases": [
       "dumbbell over bench neutral wrist curl",
       "dumbbell",
-      "biceps",
-      "upper arms",
       "forearms",
+      "lower arms",
+      "biceps",
       "db over bench neutral wrist curl"
     ],
     "exerciseType": 1,
@@ -22966,13 +23054,14 @@
     "id": "0366",
     "name": "Dumbbell Over Bench One Arm Neutral Wrist Curl",
     "category": "Arms",
-    "bodyPart": "Upper Arms",
+    "bodyPart": "Lower Arms",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Biceps",
-    "muscleGroup": "Biceps",
+    "targetMuscle": "Forearms",
+    "muscleGroup": "Forearms",
     "secondaryMuscles": [
-      "Forearms"
+      "Biceps",
+      "Brachialis"
     ],
     "instructions": [
       "Sit on a bench with a dumbbell in one hand and your arm extended over the bench, palm facing up.",
@@ -22983,9 +23072,9 @@
     "aliases": [
       "dumbbell over bench one arm neutral wrist curl",
       "dumbbell",
-      "biceps",
-      "upper arms",
       "forearms",
+      "lower arms",
+      "biceps",
       "db over bench one arm neutral wrist curl"
     ],
     "exerciseType": 1,
@@ -23067,7 +23156,7 @@
   },
   {
     "id": "0368",
-    "name": "Dumbbell Over Bench Revers Wrist Curl",
+    "name": "Dumbbell Over Bench Reverse Wrist Curl",
     "category": "Arms",
     "bodyPart": "Lower Arms",
     "equipment": "Dumbbell",
@@ -23086,6 +23175,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell over bench reverse wrist curl",
       "dumbbell over bench revers wrist curl",
       "dumbbell",
       "forearms",
@@ -23212,7 +23302,7 @@
   },
   {
     "id": "0370",
-    "name": "Dumbbell Peacher Hammer Curl",
+    "name": "Dumbbell Preacher Hammer Curl",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -23233,6 +23323,7 @@
       "Repeat for the recommended amount of repetitions."
     ],
     "aliases": [
+      "dumbbell preacher hammer curl",
       "dumbbell peacher hammer curl",
       "dumbbell",
       "biceps",
@@ -23249,15 +23340,15 @@
   },
   {
     "id": "0371",
-    "name": "Dumbbell Plyo Squat",
+    "name": "Dumbbell Plie Squat",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -23270,12 +23361,15 @@
       "Continue alternating the position of your feet with each jump for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell plie squat",
       "dumbbell plyo squat",
       "dumbbell",
       "glutes",
       "upper legs",
       "quadriceps",
-      "db plyo squat"
+      "db plyo squat",
+      "quads",
+      "sumo dumbbell squat"
     ],
     "exerciseType": 1,
     "imageRef": "0371-S4pwGlc.jpg",
@@ -23392,7 +23486,7 @@
   },
   {
     "id": "0373",
-    "name": "Dumbbell Pronate-grip Triceps Extension",
+    "name": "Dumbbell Pronated Grip Triceps Extension",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -23410,6 +23504,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell pronated grip triceps extension",
       "dumbbell pronate-grip triceps extension",
       "dumbbell",
       "triceps",
@@ -23642,7 +23737,7 @@
   },
   {
     "id": "0376",
-    "name": "Dumbbell Raise",
+    "name": "Dumbbell Upright Row (At Sides)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -23661,6 +23756,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell upright row (at sides)",
       "dumbbell raise",
       "dumbbell",
       "delts",
@@ -23677,7 +23773,7 @@
   },
   {
     "id": "2292",
-    "name": "Dumbbell Rear Delt Raise",
+    "name": "Dumbbell Upright Row (At Sides, Back View)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -23696,6 +23792,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell upright row (at sides, back view)",
       "dumbbell rear delt raise",
       "dumbbell",
       "delts",
@@ -23712,7 +23809,7 @@
   },
   {
     "id": "0377",
-    "name": "Dumbbell Rear Delt Row_shoulder",
+    "name": "Dumbbell One Arm Rear Delt Row",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -23733,6 +23830,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell one arm rear delt row",
       "dumbbell rear delt row_shoulder",
       "dumbbell",
       "delts",
@@ -23891,7 +23989,7 @@
   },
   {
     "id": "0382",
-    "name": "Dumbbell Revers Grip Biceps Curl",
+    "name": "Dumbbell Reverse Grip Biceps Curl",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -23910,6 +24008,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell reverse grip biceps curl",
       "dumbbell revers grip biceps curl",
       "dumbbell",
       "biceps",
@@ -24076,7 +24175,7 @@
   },
   {
     "id": "2327",
-    "name": "Dumbbell Reverse Grip Row (female)",
+    "name": "Dumbbell Reverse Grip Row",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Dumbbell",
@@ -24097,6 +24196,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell reverse grip row",
       "dumbbell reverse grip row (female)",
       "dumbbell",
       "upper back",
@@ -24435,7 +24535,7 @@
   },
   {
     "id": "3546",
-    "name": "Dumbbell Seated Alternate Shoulder",
+    "name": "Dumbbell Seated Alternate Shoulder Press",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -24454,6 +24554,7 @@
       "Continue alternating between arms for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell seated alternate shoulder press",
       "dumbbell seated alternate shoulder",
       "dumbbell",
       "delts",
@@ -24959,7 +25060,7 @@
   },
   {
     "id": "0395",
-    "name": "Dumbbell Seated Lateral Raise V. 2",
+    "name": "Dumbbell Seated Lateral Raise (With Back Support)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -24978,6 +25079,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell seated lateral raise (with back support)",
       "dumbbell seated lateral raise v. 2",
       "dumbbell",
       "delts",
@@ -24996,13 +25098,14 @@
     "id": "0397",
     "name": "Dumbbell Seated Neutral Wrist Curl",
     "category": "Arms",
-    "bodyPart": "Upper Arms",
+    "bodyPart": "Lower Arms",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Biceps",
-    "muscleGroup": "Biceps",
+    "targetMuscle": "Forearms",
+    "muscleGroup": "Forearms",
     "secondaryMuscles": [
-      "Forearms"
+      "Biceps",
+      "Brachialis"
     ],
     "instructions": [
       "Sit on a bench with your feet flat on the ground and hold a dumbbell in each hand, palms facing each other.",
@@ -25014,9 +25117,9 @@
     "aliases": [
       "dumbbell seated neutral wrist curl",
       "dumbbell",
-      "biceps",
-      "upper arms",
       "forearms",
+      "lower arms",
+      "biceps",
       "db seated neutral wrist curl"
     ],
     "exerciseType": 1,
@@ -25312,7 +25415,7 @@
   },
   {
     "id": "0403",
-    "name": "Dumbbell Seated Revers Grip Concentration Curl",
+    "name": "Dumbbell Seated Reverse Grip Concentration Curl",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -25331,6 +25434,7 @@
       "Repeat for the desired number of repetitions, then switch arms."
     ],
     "aliases": [
+      "dumbbell seated reverse grip concentration curl",
       "dumbbell seated revers grip concentration curl",
       "dumbbell",
       "biceps",
@@ -25451,7 +25555,7 @@
   },
   {
     "id": "2188",
-    "name": "Dumbbell Seated Triceps Extension",
+    "name": "Dumbbell Seated Triceps Extension (One Dumbbell)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -25469,6 +25573,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell seated triceps extension (one dumbbell)",
       "dumbbell seated triceps extension",
       "dumbbell",
       "triceps",
@@ -25791,7 +25896,8 @@
       "quads",
       "upper legs",
       "glutes",
-      "db single leg split squat"
+      "db single leg split squat",
+      "dumbbell bulgarian split squat"
     ],
     "exerciseType": 1,
     "imageRef": "0410-qx4fgX7.jpg",
@@ -25807,10 +25913,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -25828,7 +25934,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "db single leg squat"
+      "db single leg squat",
+      "quads"
     ],
     "exerciseType": 1,
     "imageRef": "0411-H6ybluc.jpg",
@@ -25844,10 +25951,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Dumbbell",
     "equipmentGroup": "Dumbbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -25864,7 +25971,8 @@
       "glutes",
       "upper legs",
       "quadriceps",
-      "db squat"
+      "db squat",
+      "quads"
     ],
     "exerciseType": 1,
     "imageRef": "0413-HsvHqgf.jpg",
@@ -26266,7 +26374,7 @@
   },
   {
     "id": "2321",
-    "name": "Dumbbell Standing Inner Biceps Curl V. 2",
+    "name": "Dumbbell Standing Inner Biceps Curl",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -26286,6 +26394,7 @@
       "Repeat for the recommended amount of repetitions."
     ],
     "aliases": [
+      "dumbbell standing inner biceps curl",
       "dumbbell standing inner biceps curl v. 2",
       "dumbbell",
       "biceps",
@@ -27221,7 +27330,7 @@
   },
   {
     "id": "1765",
-    "name": "Dumbbell Upright Row (back Pov)",
+    "name": "Dumbbell Upright Row (Back View)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Dumbbell",
@@ -27241,6 +27350,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell upright row (back view)",
       "dumbbell upright row (back pov)",
       "dumbbell",
       "delts",
@@ -27431,7 +27541,7 @@
   },
   {
     "id": "2189",
-    "name": "Dumbbells Seated Triceps Extension",
+    "name": "Dumbbell Seated Triceps Extension (Two Dumbbells)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Dumbbell",
@@ -27449,6 +27559,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dumbbell seated triceps extension (two dumbbells)",
       "dumbbells seated triceps extension",
       "dumbbell",
       "triceps",
@@ -27465,7 +27576,7 @@
   },
   {
     "id": "1167",
-    "name": "Dynamic Chest Stretch (male)",
+    "name": "Dynamic Chest Stretch",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Body Weight",
@@ -27485,6 +27596,7 @@
       "Return to the starting position and repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "dynamic chest stretch",
       "dynamic chest stretch (male)",
       "body weight",
       "pectorals",
@@ -28991,7 +29103,7 @@
   },
   {
     "id": "0454",
-    "name": "Ez Barbell Spider Curl",
+    "name": "Ez Barbell Spider Curl (On Incline Bench)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Ez Barbell",
@@ -29010,6 +29122,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "ez barbell spider curl (on incline bench)",
       "ez barbell spider curl",
       "ez barbell",
       "biceps",
@@ -29026,7 +29139,7 @@
   },
   {
     "id": "1628",
-    "name": "Ez Barbell Spider Curl",
+    "name": "Ez Barbell Spider Curl (On Preacher Bench)",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Ez Barbell",
@@ -29045,6 +29158,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "ez barbell spider curl (on preacher bench)",
       "ez barbell spider curl",
       "ez barbell",
       "biceps",
@@ -29442,7 +29556,7 @@
   },
   {
     "id": "3470",
-    "name": "Forward Lunge (male)",
+    "name": "Forward Lunge",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -29462,6 +29576,7 @@
       "Repeat with your left leg, alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "forward lunge",
       "forward lunge (male)",
       "body weight",
       "glutes",
@@ -29482,10 +29597,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -29501,7 +29616,8 @@
       "barbell",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "3194-bdWcbaU.jpg",
@@ -29866,7 +29982,7 @@
   },
   {
     "id": "3523",
-    "name": "Glute Bridge Two Legs On Bench (male)",
+    "name": "Glute Bridge Two Legs On Bench",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -29885,6 +30001,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "glute bridge two legs on bench",
       "glute bridge two legs on bench (male)",
       "body weight",
       "glutes",
@@ -30076,7 +30193,7 @@
   },
   {
     "id": "3221",
-    "name": "Half Knee Bends (male)",
+    "name": "Half Knee Bends",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Body Weight",
@@ -30096,6 +30213,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "half knee bends",
       "half knee bends (male)",
       "body weight",
       "cardiovascular system",
@@ -30111,7 +30229,7 @@
   },
   {
     "id": "3202",
-    "name": "Half Sit-up (male)",
+    "name": "Half Sit-up",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -30129,6 +30247,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "half sit-up",
       "half sit-up (male)",
       "body weight",
       "abs",
@@ -30177,7 +30296,7 @@
   },
   {
     "id": "2139",
-    "name": "Hands Bike",
+    "name": "Hand Bike (Arm Ergometer)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Upper Body Ergometer",
@@ -30196,11 +30315,13 @@
       "Continue pedaling for the desired duration or number of repetitions."
     ],
     "aliases": [
+      "hand bike (arm ergometer)",
       "hands bike",
       "upper body ergometer",
       "pectorals",
       "chest",
-      "triceps"
+      "triceps",
+      "arm bike"
     ],
     "exerciseType": 2,
     "imageRef": "2139-pAIWRGu.jpg",
@@ -30211,7 +30332,7 @@
   },
   {
     "id": "3218",
-    "name": "Hands Clasped Circular Toe Touch (male)",
+    "name": "Hands Clasped Circular Toe Touch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -30231,6 +30352,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "hands clasped circular toe touch",
       "hands clasped circular toe touch (male)",
       "body weight",
       "glutes",
@@ -30246,7 +30368,7 @@
   },
   {
     "id": "3215",
-    "name": "Hands Reversed Clasped Circular Toe Touch (male)",
+    "name": "Hands Reversed Clasped Circular Toe Touch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -30268,6 +30390,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "hands reversed clasped circular toe touch",
       "hands reversed clasped circular toe touch (male)",
       "body weight",
       "glutes",
@@ -30387,7 +30510,7 @@
   },
   {
     "id": "0472",
-    "name": "Hanging Leg Raise",
+    "name": "Hanging Knee Raise",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -30405,11 +30528,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "hanging knee raise",
       "hanging leg raise",
       "body weight",
       "abs",
       "waist",
-      "hip flexors"
+      "hip flexors",
+      "hanging knee raises"
     ],
     "exerciseType": 4,
     "imageRef": "0472-I3tsCnC.jpg",
@@ -30541,7 +30666,8 @@
       "body weight",
       "abs",
       "waist",
-      "hip flexors"
+      "hip flexors",
+      "hanging leg raise"
     ],
     "exerciseType": 4,
     "imageRef": "0475-4Ml7QFO.jpg",
@@ -30659,7 +30785,7 @@
   },
   {
     "id": "1418",
-    "name": "Hug Keens To Chest",
+    "name": "Hug Knees To Chest",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -30678,6 +30804,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "hug knees to chest",
       "hug keens to chest",
       "body weight",
       "glutes",
@@ -30864,7 +30991,7 @@
   },
   {
     "id": "3698",
-    "name": "Inchworm V. 2",
+    "name": "Inchworm (From Plank)",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -30883,6 +31010,7 @@
       "Continue walking your hands forward, repeating the movement for the desired number of repetitions."
     ],
     "aliases": [
+      "inchworm (from plank)",
       "inchworm v. 2",
       "body weight",
       "abs",
@@ -31139,7 +31267,7 @@
   },
   {
     "id": "0495",
-    "name": "Incline Twisting Sit-up",
+    "name": "Decline Twisting Sit-up",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -31160,6 +31288,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "decline twisting sit-up",
       "incline twisting sit-up",
       "body weight",
       "abs",
@@ -31386,7 +31515,7 @@
   },
   {
     "id": "0497",
-    "name": "Inverted Row V. 2",
+    "name": "Upside-down Inverted Row",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Body Weight",
@@ -31406,6 +31535,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "upside-down inverted row",
       "inverted row v. 2",
       "body weight",
       "upper back",
@@ -31604,7 +31734,7 @@
   },
   {
     "id": "3224",
-    "name": "Jack Jump (male)",
+    "name": "Jack Jump",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Body Weight",
@@ -31622,6 +31752,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "jack jump",
       "jack jump (male)",
       "body weight",
       "cardiovascular system",
@@ -31744,10 +31875,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -31764,7 +31895,8 @@
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "0514-LIlE5Tn.jpg",
@@ -31780,10 +31912,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -31799,7 +31931,8 @@
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "0513-TDYiji6.jpg",
@@ -32383,10 +32516,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Kettlebell",
     "equipmentGroup": "Kettlebell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -32403,7 +32536,8 @@
       "kettlebell",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 1,
     "imageRef": "0533-DB0n8AG.jpg",
@@ -32419,10 +32553,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Kettlebell",
     "equipmentGroup": "Kettlebell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -32438,7 +32572,8 @@
       "kettlebell",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 1,
     "imageRef": "0534-ZA8b5hc.jpg",
@@ -32763,7 +32898,7 @@
   },
   {
     "id": "0543",
-    "name": "Kettlebell Pirate Supper Legs",
+    "name": "Kettlebell Pirate Ships",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Kettlebell",
@@ -32783,6 +32918,7 @@
       "Repeat for the desired number of repetitions, then switch sides."
     ],
     "aliases": [
+      "kettlebell pirate ships",
       "kettlebell pirate supper legs",
       "kettlebell",
       "delts",
@@ -32803,10 +32939,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Kettlebell",
     "equipmentGroup": "Kettlebell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -32822,7 +32958,8 @@
       "kettlebell",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "0544-5bpPTHv.jpg",
@@ -33257,11 +33394,11 @@
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Hamstrings",
-    "muscleGroup": "Hamstrings",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
-      "Glutes"
+      "Glutes",
+      "Hamstrings"
     ],
     "instructions": [
       "Sit on the edge of a bench or chair with your feet flat on the ground and your knees bent at a 90-degree angle.",
@@ -33273,9 +33410,9 @@
     "aliases": [
       "kick out sit",
       "body weight",
-      "hamstrings",
+      "quads",
       "upper legs",
-      "quadriceps"
+      "glutes"
     ],
     "exerciseType": 4,
     "imageRef": "0555-v7p5bYl.jpg",
@@ -33361,10 +33498,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Barbell",
     "equipmentGroup": "Barbell",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -33381,7 +33518,8 @@
       "barbell",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1420-UgDm3oy.jpg",
@@ -33427,7 +33565,7 @@
   },
   {
     "id": "3239",
-    "name": "Kneeling Plank Tap Shoulder (male)",
+    "name": "Kneeling Plank Tap Shoulder",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -33446,6 +33584,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "kneeling plank tap shoulder",
       "kneeling plank tap shoulder (male)",
       "body weight",
       "abs",
@@ -33461,7 +33600,7 @@
   },
   {
     "id": "3211",
-    "name": "Kneeling Push-up (male)",
+    "name": "Kneeling Push-up",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Body Weight",
@@ -33480,6 +33619,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "kneeling push-up",
       "kneeling push-up (male)",
       "body weight",
       "pectorals",
@@ -33700,7 +33840,7 @@
   },
   {
     "id": "2271",
-    "name": "Left Hook. Boxing",
+    "name": "Left Hook (Boxing)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Body Weight",
@@ -33720,6 +33860,7 @@
       "Snap your arm back to the starting position and repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "left hook (boxing)",
       "left hook. boxing",
       "body weight",
       "delts",
@@ -33947,7 +34088,7 @@
   },
   {
     "id": "0574",
-    "name": "Lever Bent Over Row",
+    "name": "Landmine Bent Over Row",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Barbell",
@@ -33967,11 +34108,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "landmine bent over row",
       "lever bent over row",
       "barbell",
       "upper back",
       "back",
-      "biceps"
+      "biceps",
+      "t-bar row with barbell"
     ],
     "exerciseType": 0,
     "imageRef": "0574-X3cqyXz.jpg",
@@ -33982,11 +34125,11 @@
   },
   {
     "id": "3200",
-    "name": "Lever Bent-over Row With V-bar",
+    "name": "Landmine Bent-over Row With V-bar",
     "category": "Back",
     "bodyPart": "Back",
-    "equipment": "Leverage Machine",
-    "equipmentGroup": "Machine",
+    "equipment": "Barbell",
+    "equipmentGroup": "Barbell",
     "targetMuscle": "Upper Back",
     "muscleGroup": "Upper Back",
     "secondaryMuscles": [
@@ -34001,13 +34144,14 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "landmine bent-over row with v-bar",
       "lever bent-over row with v-bar",
-      "leverage machine",
+      "barbell",
       "upper back",
       "back",
       "biceps"
     ],
-    "exerciseType": 2,
+    "exerciseType": 0,
     "imageRef": "3200-LuBEORI.jpg",
     "gifRef": "3200-LuBEORI.gif",
     "defaultTargetSets": 3,
@@ -34085,7 +34229,7 @@
   },
   {
     "id": "0577",
-    "name": "Lever Chest Press",
+    "name": "Lever Chest Press (Weight Stack)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Leverage Machine",
@@ -34104,6 +34248,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever chest press (weight stack)",
       "lever chest press",
       "leverage machine",
       "pectorals",
@@ -34119,7 +34264,7 @@
   },
   {
     "id": "0576",
-    "name": "Lever Chest Press",
+    "name": "Lever Chest Press (Plate Loaded)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Leverage Machine",
@@ -34138,6 +34283,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever chest press (plate loaded)",
       "lever chest press",
       "leverage machine",
       "pectorals",
@@ -34470,7 +34616,7 @@
   },
   {
     "id": "2286",
-    "name": "Lever Hip Extension V. 2",
+    "name": "Lever Hip Extension",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Leverage Machine",
@@ -34488,6 +34634,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever hip extension",
       "lever hip extension v. 2",
       "leverage machine",
       "glutes",
@@ -34508,10 +34655,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Leverage Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -34528,7 +34675,8 @@
       "leverage machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 2,
     "imageRef": "2611-9KU9TYF.jpg",
@@ -34887,7 +35035,7 @@
   },
   {
     "id": "0589",
-    "name": "Lever One Arm Bent Over Row",
+    "name": "Landmine One Arm Bent Over Row",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Barbell",
@@ -34908,6 +35056,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "landmine one arm bent over row",
       "lever one arm bent over row",
       "barbell",
       "upper back",
@@ -35308,7 +35457,7 @@
   },
   {
     "id": "1349",
-    "name": "Lever Reverse T-bar Row",
+    "name": "Lever Chest-supported T-bar Row",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Leverage Machine",
@@ -35329,11 +35478,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever chest-supported t-bar row",
       "lever reverse t-bar row",
       "leverage machine",
       "upper back",
       "back",
-      "biceps"
+      "biceps",
+      "chest supported t-bar row"
     ],
     "exerciseType": 2,
     "imageRef": "1349-BgljGjd.jpg",
@@ -35518,7 +35669,7 @@
   },
   {
     "id": "3760",
-    "name": "Lever Seated Crunch V. 2",
+    "name": "Lever Seated Crunch (With Straps)",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Leverage Machine",
@@ -35538,6 +35689,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever seated crunch (with straps)",
       "lever seated crunch v. 2",
       "leverage machine",
       "abs",
@@ -35936,7 +36088,7 @@
   },
   {
     "id": "0603",
-    "name": "Lever Shoulder Press",
+    "name": "Lever Squat To Shoulder Press",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Leverage Machine",
@@ -35955,11 +36107,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
-      "lever shoulder press",
+      "lever squat to shoulder press",
       "leverage machine",
       "delts",
       "shoulders",
-      "triceps"
+      "triceps",
+      "viking press",
+      "squat to press machine"
     ],
     "exerciseType": 2,
     "imageRef": "0603-67n3r98.jpg",
@@ -35970,7 +36124,7 @@
   },
   {
     "id": "0869",
-    "name": "Lever Shoulder Press V. 2",
+    "name": "Lever Shoulder Press",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Leverage Machine",
@@ -35990,6 +36144,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever shoulder press",
       "lever shoulder press v. 2",
       "leverage machine",
       "delts",
@@ -36005,7 +36160,7 @@
   },
   {
     "id": "2318",
-    "name": "Lever Shoulder Press V. 3",
+    "name": "Lever Shoulder Press (With Footplate)",
     "category": "Shoulders",
     "bodyPart": "Shoulders",
     "equipment": "Leverage Machine",
@@ -36025,6 +36180,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "lever shoulder press (with footplate)",
       "lever shoulder press v. 3",
       "leverage machine",
       "delts",
@@ -36629,10 +36785,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -36648,7 +36804,8 @@
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "0624-sVQCCeG.jpg",
@@ -37000,7 +37157,7 @@
   },
   {
     "id": "3217",
-    "name": "Modified Hindu Push-up (male)",
+    "name": "Modified Hindu Push-up",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Body Weight",
@@ -37020,6 +37177,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "modified hindu push-up",
       "modified hindu push-up (male)",
       "body weight",
       "pectorals",
@@ -37176,7 +37334,7 @@
   },
   {
     "id": "1401",
-    "name": "Muscle-up (on Vertical Bar)",
+    "name": "Muscle-up (On Bar)",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Body Weight",
@@ -37197,6 +37355,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "muscle-up (on bar)",
       "muscle-up (on vertical bar)",
       "body weight",
       "lats",
@@ -37313,7 +37472,7 @@
   },
   {
     "id": "1495",
-    "name": "Oblique Crunch V. 2",
+    "name": "Oblique Crunch (Feet On Bench)",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -37332,6 +37491,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "oblique crunch (feet on bench)",
       "oblique crunch v. 2",
       "body weight",
       "abs",
@@ -37380,7 +37540,7 @@
   },
   {
     "id": "0636",
-    "name": "Olympic Barbell Hammer Curl",
+    "name": "Triceps Bar Hammer Curl",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Olympic Barbell",
@@ -37400,6 +37560,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "triceps bar hammer curl",
       "olympic barbell hammer curl",
       "olympic barbell",
       "biceps",
@@ -37416,7 +37577,7 @@
   },
   {
     "id": "0637",
-    "name": "Olympic Barbell Triceps Extension",
+    "name": "Triceps Bar Seated Overhead Extension",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Olympic Barbell",
@@ -37434,6 +37595,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "triceps bar seated overhead extension",
       "olympic barbell triceps extension",
       "olympic barbell",
       "triceps",
@@ -37692,15 +37854,15 @@
   },
   {
     "id": "1476",
-    "name": "One Leg Squat",
+    "name": "Bulgarian Split Squat (Foot On Box)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -37713,11 +37875,14 @@
       "Repeat with the other leg."
     ],
     "aliases": [
-      "one leg squat",
+      "bulgarian split squat (foot on box)",
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads",
+      "bodyweight bulgarian split squat",
+      "rear foot elevated split squat"
     ],
     "exerciseType": 4,
     "imageRef": "1476-C31LMnP.jpg",
@@ -38082,15 +38247,16 @@
   {
     "id": "3119",
     "name": "Potty Squat",
-    "category": "Core",
-    "bodyPart": "Waist",
+    "category": "Legs",
+    "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Abs",
-    "muscleGroup": "Abs",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
-      "Glutes"
+      "Glutes",
+      "Hamstrings",
+      "Calves"
     ],
     "instructions": [
       "Stand with your feet shoulder-width apart, toes pointing slightly outward.",
@@ -38103,9 +38269,9 @@
     "aliases": [
       "potty squat",
       "body weight",
-      "abs",
-      "waist",
-      "quadriceps"
+      "quads",
+      "upper legs",
+      "glutes"
     ],
     "exerciseType": 4,
     "imageRef": "3119-75Bgtjy.jpg",
@@ -38121,10 +38287,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -38141,7 +38307,8 @@
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "3132-b63ZzGe.jpg",
@@ -38226,7 +38393,7 @@
   },
   {
     "id": "3203",
-    "name": "Prisoner Half Sit-up (male)",
+    "name": "Prisoner Half Sit-up",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -38244,6 +38411,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "prisoner half sit-up",
       "prisoner half sit-up (male)",
       "body weight",
       "abs",
@@ -38468,7 +38636,7 @@
   },
   {
     "id": "1307",
-    "name": "Push Up On Bosu Ball",
+    "name": "Push-up On Bosu Ball (Dome Up)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Bosu Ball",
@@ -38488,6 +38656,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "push-up on bosu ball (dome up)",
       "push up on bosu ball",
       "bosu ball",
       "pectorals",
@@ -38537,7 +38706,7 @@
   },
   {
     "id": "0653",
-    "name": "Push-up (bosu Ball)",
+    "name": "Push-up On Bosu Ball (Flat Side Up)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Bosu Ball",
@@ -38557,6 +38726,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "push-up on bosu ball (flat side up)",
       "push-up (bosu ball)",
       "bosu ball",
       "pectorals",
@@ -38572,7 +38742,7 @@
   },
   {
     "id": "0655",
-    "name": "Push-up (on Stability Ball)",
+    "name": "Push-up (Hands On Stability Ball)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Stability Ball",
@@ -38592,6 +38762,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "push-up (hands on stability ball)",
       "push-up (on stability ball)",
       "stability ball",
       "pectorals",
@@ -38607,7 +38778,7 @@
   },
   {
     "id": "0656",
-    "name": "Push-up (on Stability Ball)",
+    "name": "Push-up (Feet On Stability Ball)",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Stability Ball",
@@ -38627,6 +38798,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "push-up (feet on stability ball)",
       "push-up (on stability ball)",
       "stability ball",
       "pectorals",
@@ -38924,7 +39096,7 @@
   },
   {
     "id": "3533",
-    "name": "Quads",
+    "name": "Bulgarian Split Squat (Foot On Bench)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -38944,10 +39116,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "bulgarian split squat (foot on bench)",
       "quads",
       "body weight",
       "upper legs",
-      "hamstrings"
+      "hamstrings",
+      "bodyweight bulgarian split squat",
+      "rear foot elevated split squat"
     ],
     "exerciseType": 4,
     "imageRef": "3533-6YUfHPL.jpg",
@@ -38991,7 +39166,7 @@
   },
   {
     "id": "3552",
-    "name": "Quick Feet V. 2",
+    "name": "Quick Feet",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -39009,6 +39184,7 @@
       "Continue for the desired duration or number of repetitions."
     ],
     "aliases": [
+      "quick feet",
       "quick feet v. 2",
       "body weight",
       "quads",
@@ -39197,7 +39373,7 @@
   },
   {
     "id": "3236",
-    "name": "Resistance Band Hip Thrusts On Knees (female)",
+    "name": "Resistance Band Hip Thrusts On Knees",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Resistance Band",
@@ -39218,6 +39394,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "resistance band hip thrusts on knees",
       "resistance band hip thrusts on knees (female)",
       "resistance band",
       "glutes",
@@ -39471,7 +39648,7 @@
   },
   {
     "id": "0672",
-    "name": "Reverse Dip",
+    "name": "Cobra Push-up",
     "category": "Arms",
     "bodyPart": "Upper Arms",
     "equipment": "Body Weight",
@@ -39489,6 +39666,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "cobra push-up",
       "reverse dip",
       "body weight",
       "triceps",
@@ -39852,7 +40030,7 @@
   },
   {
     "id": "2205",
-    "name": "Roller Hip Lat Stretch",
+    "name": "Roller Outer Hip Stretch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Roller",
@@ -39871,6 +40049,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "roller outer hip stretch",
       "roller hip lat stretch",
       "roller",
       "glutes",
@@ -39955,7 +40134,7 @@
   },
   {
     "id": "2203",
-    "name": "Roller Seated Shoulder Flexor Depresor Retractor",
+    "name": "Roller Seated Shoulder Flexor Depressor Retractor",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Roller",
@@ -39974,6 +40153,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "roller seated shoulder flexor depressor retractor",
       "roller seated shoulder flexor depresor retractor",
       "roller",
       "pectorals",
@@ -39989,7 +40169,7 @@
   },
   {
     "id": "2209",
-    "name": "Roller Seated Single Leg Shoulder Flexor Depresor Retractor",
+    "name": "Roller Seated Single Leg Shoulder Flexor Depressor Retractor",
     "category": "Chest",
     "bodyPart": "Chest",
     "equipment": "Roller",
@@ -40009,6 +40189,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "roller seated single leg shoulder flexor depressor retractor",
       "roller seated single leg shoulder flexor depresor retractor",
       "roller",
       "pectorals",
@@ -40024,16 +40205,16 @@
   },
   {
     "id": "2207",
-    "name": "Roller Side Lat Stretch",
-    "category": "Back",
-    "bodyPart": "Back",
+    "name": "Roller Outer Thigh Stretch (IT Band)",
+    "category": "Legs",
+    "bodyPart": "Upper Legs",
     "equipment": "Roller",
     "equipmentGroup": "Accessories",
-    "targetMuscle": "Lats",
-    "muscleGroup": "Lats",
+    "targetMuscle": "Abductors",
+    "muscleGroup": "Abductors",
     "secondaryMuscles": [
-      "Shoulders",
-      "Triceps"
+      "Glutes",
+      "Quadriceps"
     ],
     "instructions": [
       "Stand with your feet shoulder-width apart and hold the roller with both hands in front of your body.",
@@ -40043,11 +40224,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "roller outer thigh stretch (it band)",
       "roller side lat stretch",
       "roller",
-      "lats",
-      "back",
-      "shoulders"
+      "abductors",
+      "upper legs",
+      "glutes",
+      "it band roll"
     ],
     "exerciseType": 4,
     "imageRef": "2207-c3Pfhti.jpg",
@@ -40131,11 +40314,11 @@
   },
   {
     "id": "0684",
-    "name": "Run (equipment)",
+    "name": "Treadmill Run",
     "category": "Cardio",
     "bodyPart": "Cardio",
-    "equipment": "Body Weight",
-    "equipmentGroup": "Bodyweight",
+    "equipment": "Treadmill",
+    "equipmentGroup": "Machine",
     "targetMuscle": "Cardio",
     "muscleGroup": "Cardio",
     "secondaryMuscles": [
@@ -40151,13 +40334,16 @@
       "Remember to breathe deeply and maintain good posture throughout the exercise."
     ],
     "aliases": [
+      "treadmill run",
       "run (equipment)",
-      "body weight",
+      "treadmill",
       "cardiovascular system",
       "cardio",
-      "quadriceps"
+      "quadriceps",
+      "treadmill running",
+      "jogging"
     ],
-    "exerciseType": 4,
+    "exerciseType": 2,
     "imageRef": "0684-y5p0H8a.jpg",
     "gifRef": "0684-y5p0H8a.gif",
     "defaultTargetSets": 3,
@@ -40338,7 +40524,7 @@
   },
   {
     "id": "3219",
-    "name": "Scissor Jumps (male)",
+    "name": "Scissor Jumps",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Body Weight",
@@ -40358,6 +40544,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "scissor jumps",
       "scissor jumps (male)",
       "body weight",
       "cardiovascular system",
@@ -40373,7 +40560,7 @@
   },
   {
     "id": "1390",
-    "name": "Seated Calf Stretch (male)",
+    "name": "Seated Calf Stretch",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Body Weight",
@@ -40391,6 +40578,7 @@
       "Switch legs and repeat the stretch."
     ],
     "aliases": [
+      "seated calf stretch",
       "seated calf stretch (male)",
       "body weight",
       "calves",
@@ -40473,7 +40661,7 @@
   },
   {
     "id": "0690",
-    "name": "Seated Lower Back Stretch",
+    "name": "Seated Overhead Lat Stretch",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Body Weight",
@@ -40492,6 +40680,7 @@
       "Slowly return to the starting position and repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "seated overhead lat stretch",
       "seated lower back stretch",
       "body weight",
       "lats",
@@ -40611,7 +40800,7 @@
   },
   {
     "id": "0697",
-    "name": "Self Assisted Inverse Leg Curl",
+    "name": "Self Assisted Inverse Leg Curl (On Pulldown Seat)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -40630,6 +40819,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "self assisted inverse leg curl (on pulldown seat)",
       "self assisted inverse leg curl",
       "body weight",
       "hamstrings",
@@ -40645,7 +40835,7 @@
   },
   {
     "id": "1766",
-    "name": "Self Assisted Inverse Leg Curl",
+    "name": "Self Assisted Inverse Leg Curl (Feet Under Bench)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -40665,6 +40855,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "self assisted inverse leg curl (feet under bench)",
       "self assisted inverse leg curl",
       "body weight",
       "hamstrings",
@@ -40716,7 +40907,7 @@
   },
   {
     "id": "3222",
-    "name": "Semi Squat Jump (male)",
+    "name": "Semi Squat Jump",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Body Weight",
@@ -40736,6 +40927,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "semi squat jump",
       "semi squat jump (male)",
       "body weight",
       "cardiovascular system",
@@ -40925,7 +41117,7 @@
   },
   {
     "id": "0705",
-    "name": "Side Bridge V. 2",
+    "name": "Side Bridge",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -40945,6 +41137,7 @@
       "Repeat on the other side."
     ],
     "aliases": [
+      "side bridge",
       "side bridge v. 2",
       "body weight",
       "abs",
@@ -41063,7 +41256,7 @@
   },
   {
     "id": "3667",
-    "name": "Side Lying Hip Adduction (male)",
+    "name": "Side Lying Hip Adduction",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -41082,6 +41275,7 @@
       "Repeat for the desired number of repetitions, then switch sides."
     ],
     "aliases": [
+      "side lying hip adduction",
       "side lying hip adduction (male)",
       "body weight",
       "adductors",
@@ -41272,7 +41466,7 @@
   },
   {
     "id": "3213",
-    "name": "Side-to-side Toe Touch (male)",
+    "name": "Side-to-side Toe Touch",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -41290,6 +41484,7 @@
       "Repeat the side-to-side bending motion for the desired number of repetitions."
     ],
     "aliases": [
+      "side-to-side toe touch",
       "side-to-side toe touch (male)",
       "body weight",
       "abs",
@@ -41443,15 +41638,15 @@
   },
   {
     "id": "1759",
-    "name": "Single Leg Squat (pistol) Male",
+    "name": "Single Leg Squat (Pistol)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41465,11 +41660,15 @@
       "Repeat for the desired number of repetitions, then switch legs."
     ],
     "aliases": [
+      "single leg squat (pistol)",
       "single leg squat (pistol) male",
       "body weight",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads",
+      "one leg squat",
+      "pistol squat"
     ],
     "exerciseType": 4,
     "imageRef": "1759-nqs5HGV.jpg",
@@ -41515,7 +41714,7 @@
   },
   {
     "id": "0735",
-    "name": "Sit-up V. 2",
+    "name": "Sit-up",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -41533,11 +41732,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "sit-up",
       "sit-up v. 2",
       "body weight",
       "abs",
       "waist",
-      "hip flexors"
+      "hip flexors",
+      "sit up"
     ],
     "exerciseType": 4,
     "imageRef": "0735-Bn6TXyO.jpg",
@@ -41732,10 +41933,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41752,7 +41953,8 @@
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 2,
     "imageRef": "1425-WWD6FzI.jpg",
@@ -41763,7 +41965,7 @@
   },
   {
     "id": "0738",
-    "name": "Sled 45в° Calf Press",
+    "name": "Sled 45° Calf Press",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Sled Machine",
@@ -41781,11 +41983,12 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
-      "sled 45в° calf press",
+      "sled 45° calf press",
       "sled machine",
       "calves",
       "lower legs",
-      "hamstrings"
+      "hamstrings",
+      "sled 45 degree calf press"
     ],
     "exerciseType": 2,
     "imageRef": "0738-qCNVnaU.jpg",
@@ -41796,15 +41999,15 @@
   },
   {
     "id": "0739",
-    "name": "Sled 45в° Leg Press",
+    "name": "Sled 45° Leg Press",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41818,11 +42021,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
-      "sled 45в° leg press",
+      "sled 45° leg press",
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads",
+      "sled 45 degree leg press"
     ],
     "exerciseType": 2,
     "imageRef": "0739-10Z2DXU.jpg",
@@ -41833,15 +42038,15 @@
   },
   {
     "id": "1464",
-    "name": "Sled 45в° Leg Press (back Pov)",
+    "name": "Sled 45° Leg Press (Back View)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41855,11 +42060,14 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
-      "sled 45в° leg press (back pov)",
+      "sled 45° leg press (back view)",
+      "sled 45° leg press (back pov)",
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads",
+      "sled 45 degree leg press"
     ],
     "exerciseType": 2,
     "imageRef": "1464-yn2lLSI.jpg",
@@ -41870,15 +42078,15 @@
   },
   {
     "id": "1463",
-    "name": "Sled 45° Leg Press (side Pov)",
+    "name": "Sled 45° Leg Press (Side View)",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41891,11 +42099,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "sled 45° leg press (side view)",
       "sled 45° leg press (side pov)",
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 2,
     "imageRef": "1463-2Qh2J1e.jpg",
@@ -41906,15 +42116,15 @@
   },
   {
     "id": "0740",
-    "name": "Sled 45в° Leg Wide Press",
+    "name": "Sled 45° Wide Leg Press",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41927,11 +42137,15 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
-      "sled 45в° leg wide press",
+      "sled 45° wide leg press",
+      "sled 45° leg wide press",
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads",
+      "wide stance leg press",
+      "sled 45 leg wide press"
     ],
     "exerciseType": 2,
     "imageRef": "0740-tj41Nu6.jpg",
@@ -41976,15 +42190,15 @@
   },
   {
     "id": "0741",
-    "name": "Sled Closer Hack Squat",
+    "name": "Sled Close Stance Hack Squat",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -41998,11 +42212,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "sled close stance hack squat",
       "sled closer hack squat",
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 2,
     "imageRef": "0741-gf3ZjB9.jpg",
@@ -42052,10 +42268,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -42073,7 +42289,8 @@
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 2,
     "imageRef": "0743-Qa55kX1.jpg",
@@ -42125,10 +42342,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Sled Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -42147,7 +42364,8 @@
       "sled machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 2,
     "imageRef": "0744-9n2149Z.jpg",
@@ -42588,10 +42806,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Smith Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves",
       "Core"
@@ -42612,7 +42830,8 @@
       "smith machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1433-lFhb2Rw.jpg",
@@ -42628,10 +42847,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Smith Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -42651,7 +42870,8 @@
       "smith machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "3281-NNoHCEA.jpg",
@@ -42667,10 +42887,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Smith Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -42691,7 +42911,8 @@
       "smith machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0755-ZuPXtCK.jpg",
@@ -42849,10 +43070,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Smith Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -42870,7 +43091,8 @@
       "smith machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0760-7zdxRTl.jpg",
@@ -42886,10 +43108,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Smith Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -42911,7 +43133,8 @@
       "smith machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "1434-RGLscZM.jpg",
@@ -43205,7 +43428,7 @@
   },
   {
     "id": "0763",
-    "name": "Smith Reverse Calf Raises",
+    "name": "Smith Reverse Calf Raise (Heels On Step)",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Smith Machine",
@@ -43225,6 +43448,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "smith reverse calf raise (heels on step)",
       "smith reverse calf raises",
       "smith machine",
       "calves",
@@ -43240,7 +43464,7 @@
   },
   {
     "id": "1394",
-    "name": "Smith Reverse Calf Raises",
+    "name": "Smith Standing Calf Raise (Bar Behind Back)",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Smith Machine",
@@ -43260,6 +43484,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "smith standing calf raise (bar behind back)",
       "smith reverse calf raises",
       "smith machine",
       "calves",
@@ -43545,7 +43770,8 @@
       "smith machine",
       "quads",
       "upper legs",
-      "glutes"
+      "glutes",
+      "smith bulgarian split squat"
     ],
     "exerciseType": 0,
     "imageRef": "0768-wWFspEi.jpg",
@@ -43598,10 +43824,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Smith Machine",
     "equipmentGroup": "Machine",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -43621,7 +43847,8 @@
       "smith machine",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 0,
     "imageRef": "0770-jFtipLl.jpg",
@@ -43705,7 +43932,7 @@
   },
   {
     "id": "0773",
-    "name": "Smith Standing Leg Calf Raise",
+    "name": "Smith Standing Calf Raise",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Smith Machine",
@@ -43725,6 +43952,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "smith standing calf raise",
       "smith standing leg calf raise",
       "smith machine",
       "calves",
@@ -43812,7 +44040,7 @@
   },
   {
     "id": "1396",
-    "name": "Smith Toe Raise",
+    "name": "Smith Seated Calf Raise",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Smith Machine",
@@ -43834,11 +44062,13 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "smith seated calf raise",
       "smith toe raise",
       "smith machine",
       "calves",
       "lower legs",
-      "ankles"
+      "ankles",
+      "smith machine seated calf raise"
     ],
     "exerciseType": 3,
     "imageRef": "1396-Y4QlY8z.jpg",
@@ -44523,7 +44753,7 @@
   },
   {
     "id": "1397",
-    "name": "Standing Calves",
+    "name": "Standing Calf Stretch (Against Wall)",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Body Weight",
@@ -44541,6 +44771,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "standing calf stretch (against wall)",
       "standing calves",
       "body weight",
       "calves",
@@ -44556,7 +44787,7 @@
   },
   {
     "id": "1398",
-    "name": "Standing Calves Calf Stretch",
+    "name": "Standing Calf Stretch (Foot On Bench)",
     "category": "Legs",
     "bodyPart": "Lower Legs",
     "equipment": "Body Weight",
@@ -44577,6 +44808,7 @@
       "Repeat on the other leg."
     ],
     "aliases": [
+      "standing calf stretch (foot on bench)",
       "standing calves calf stretch",
       "body weight",
       "calves",
@@ -44728,7 +44960,7 @@
   },
   {
     "id": "0796",
-    "name": "Standing Wheel Rollerout",
+    "name": "Standing Wheel Rollout",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Wheel Roller",
@@ -44747,6 +44979,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "standing wheel rollout",
       "standing wheel rollerout",
       "wheel roller",
       "abs",
@@ -44762,7 +44995,7 @@
   },
   {
     "id": "3223",
-    "name": "Star Jump (male)",
+    "name": "Star Jump",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Body Weight",
@@ -44782,6 +45015,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "star jump",
       "star jump (male)",
       "body weight",
       "cardiovascular system",
@@ -44797,7 +45031,7 @@
   },
   {
     "id": "2138",
-    "name": "Stationary Bike Run V. 3",
+    "name": "Spin Bike",
     "category": "Cardio",
     "bodyPart": "Cardio",
     "equipment": "Stationary Bike",
@@ -44820,11 +45054,14 @@
       "Stretch your legs and cool down after the workout."
     ],
     "aliases": [
+      "spin bike",
       "stationary bike run v. 3",
       "stationary bike",
       "cardiovascular system",
       "cardio",
-      "quadriceps"
+      "quadriceps",
+      "spinning",
+      "stationary bike sprint"
     ],
     "exerciseType": 2,
     "imageRef": "2138-H1PESYI.jpg",
@@ -44835,10 +45072,10 @@
   },
   {
     "id": "0798",
-    "name": "Stationary Bike Walk",
+    "name": "Upright Stationary Bike",
     "category": "Cardio",
     "bodyPart": "Cardio",
-    "equipment": "Leverage Machine",
+    "equipment": "Stationary Bike",
     "equipmentGroup": "Machine",
     "targetMuscle": "Cardio",
     "muscleGroup": "Cardio",
@@ -44857,11 +45094,14 @@
       "Stretch your leg muscles after the workout to prevent tightness and promote recovery."
     ],
     "aliases": [
+      "upright stationary bike",
       "stationary bike walk",
-      "leverage machine",
+      "stationary bike",
       "cardiovascular system",
       "cardio",
-      "quadriceps"
+      "quadriceps",
+      "exercise bike",
+      "cycling"
     ],
     "exerciseType": 2,
     "imageRef": "0798-a8VDgLw.jpg",
@@ -45184,7 +45424,7 @@
   },
   {
     "id": "3433",
-    "name": "Swimmer Kicks V. 2 (male)",
+    "name": "Swimmer Kicks",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -45204,6 +45444,7 @@
       "Lower your chest and legs back down to the starting position."
     ],
     "aliases": [
+      "swimmer kicks",
       "swimmer kicks v. 2 (male)",
       "body weight",
       "glutes",
@@ -45705,7 +45946,7 @@
   },
   {
     "id": "2801",
-    "name": "Twisted Leg Raise (female)",
+    "name": "Twisted Leg Raise",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Body Weight",
@@ -45725,6 +45966,7 @@
       "Continue alternating sides for the desired number of repetitions."
     ],
     "aliases": [
+      "twisted leg raise",
       "twisted leg raise (female)",
       "body weight",
       "abs",
@@ -45740,7 +45982,7 @@
   },
   {
     "id": "3231",
-    "name": "Two Toe Touch (male)",
+    "name": "Two Toe Touch",
     "category": "Back",
     "bodyPart": "Back",
     "equipment": "Body Weight",
@@ -45759,6 +46001,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "two toe touch",
       "two toe touch (male)",
       "body weight",
       "spine",
@@ -46024,7 +46267,7 @@
     "name": "Walking On Incline Treadmill",
     "category": "Cardio",
     "bodyPart": "Cardio",
-    "equipment": "Leverage Machine",
+    "equipment": "Treadmill",
     "equipmentGroup": "Machine",
     "targetMuscle": "Cardio",
     "muscleGroup": "Cardio",
@@ -46043,10 +46286,12 @@
     ],
     "aliases": [
       "walking on incline treadmill",
-      "leverage machine",
+      "treadmill",
       "cardiovascular system",
       "cardio",
-      "quadriceps"
+      "quadriceps",
+      "incline walk",
+      "treadmill walk"
     ],
     "exerciseType": 2,
     "imageRef": "3666-rjiM4L3.jpg",
@@ -46164,7 +46409,7 @@
   },
   {
     "id": "3643",
-    "name": "Weighted Cossack Squats (male)",
+    "name": "Weighted Cossack Squats",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Weighted",
@@ -46185,6 +46430,7 @@
       "Repeat on the other side, alternating between legs."
     ],
     "aliases": [
+      "weighted cossack squats",
       "weighted cossack squats (male)",
       "weighted",
       "glutes",
@@ -47005,10 +47251,10 @@
     "bodyPart": "Upper Legs",
     "equipment": "Weighted",
     "equipmentGroup": "Bodyweight",
-    "targetMuscle": "Glutes",
-    "muscleGroup": "Glutes",
+    "targetMuscle": "Quads",
+    "muscleGroup": "Quads",
     "secondaryMuscles": [
-      "Quadriceps",
+      "Glutes",
       "Hamstrings",
       "Calves"
     ],
@@ -47025,7 +47271,8 @@
       "weighted",
       "glutes",
       "upper legs",
-      "quadriceps"
+      "quadriceps",
+      "quads"
     ],
     "exerciseType": 4,
     "imageRef": "0852-JZuApnB.jpg",
@@ -47307,7 +47554,7 @@
   },
   {
     "id": "0857",
-    "name": "Wheel Rollerout",
+    "name": "Wheel Rollout",
     "category": "Core",
     "bodyPart": "Waist",
     "equipment": "Wheel Roller",
@@ -47326,6 +47573,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "wheel rollout",
       "wheel rollerout",
       "wheel roller",
       "abs",
@@ -47547,7 +47795,7 @@
   },
   {
     "id": "1604",
-    "name": "World Greatest Stretch",
+    "name": "World's Greatest Stretch",
     "category": "Legs",
     "bodyPart": "Upper Legs",
     "equipment": "Body Weight",
@@ -47568,11 +47816,13 @@
       "Switch sides and repeat the stretch with your left foot forward."
     ],
     "aliases": [
+      "world's greatest stretch",
       "world greatest stretch",
       "body weight",
       "hamstrings",
       "upper legs",
-      "glutes"
+      "glutes",
+      "worlds greatest stretch"
     ],
     "exerciseType": 4,
     "imageRef": "1604-DFGXwZr.jpg",
@@ -47616,7 +47866,7 @@
   },
   {
     "id": "0859",
-    "name": "Wrist Rollerer",
+    "name": "Wrist Roller",
     "category": "Arms",
     "bodyPart": "Lower Arms",
     "equipment": "Weighted",
@@ -47636,6 +47886,7 @@
       "Repeat for the desired number of repetitions."
     ],
     "aliases": [
+      "wrist roller",
       "wrist rollerer",
       "weighted",
       "forearms",

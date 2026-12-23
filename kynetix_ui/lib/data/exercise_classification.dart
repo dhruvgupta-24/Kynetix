@@ -179,7 +179,7 @@ class ExerciseClassifier {
     'rdl': 'Barbell',
     'deadlift': 'Barbell',
     'squat': 'Barbell',
-    'skullcrusher': 'EZ Barbell',
+    'skullcrusher': 'Barbell',
     'incline_db_press': 'Dumbbell',
     'incline_db_curl': 'Dumbbell',
     'hammer_curl': 'Dumbbell',
@@ -401,6 +401,7 @@ class ExerciseClassifier {
       case 'skierg machine':
       case 'stationary bike':
       case 'stepmill machine':
+      case 'treadmill':
       case 'upper body ergometer':
         return _kind(EquipmentKind.cardioMachine, true);
       case 'hammer':
