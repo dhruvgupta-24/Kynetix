@@ -180,9 +180,9 @@
           "headlineScale": 1.12
         },
         "callout": {
-          "focusX": 0.22,
-          "focusY": 0.685,
-          "zoom": 2,
+          "focusX": 0.31,
+          "focusY": 0.657,
+          "zoom": 1.6,
           "shape": "rounded"
         },
         "transforms": {
@@ -212,9 +212,9 @@
           },
           "callout": {
             "x": 330,
-            "y": 1500,
+            "y": 1455,
             "width": 700,
-            "height": 190,
+            "height": 250,
             "rotation": -2,
             "zIndex": 6
           }
@@ -354,33 +354,42 @@
       },
       {
         "id": "k06-sets",
-        "layout": "device-top",
+        "layout": "two-devices",
         "label": {
-          "en": "TRAINING"
+          "en": "KNOW WHAT'S READY"
         },
         "headline": {
-          "en": "EVERY SET.\n[ONE] TAP."
+          "en": "EVERY SET.\nEVERY [MUSCLE]."
         },
-        "screenshot": "/screenshots/android/phone/en/workout.png",
+        "screenshot": "/screenshots/android/phone/en/body.png",
+        "screenshotSecondary": "/screenshots/android/phone/en/workout.png",
         "typography": {
-          "headlineScale": 1.3
+          "headlineScale": 1.12
         },
         "transforms": {
-          "device": {
-            "x": 185,
-            "y": -150,
-            "width": 710,
-            "height": 1538,
-            "rotation": -5,
-            "zIndex": 3
-          },
           "caption": {
             "x": 40,
-            "y": 1440,
+            "y": 150,
             "width": 1000,
-            "height": 400,
+            "height": 360,
             "rotation": 0,
             "zIndex": 4
+          },
+          "deviceSecondary": {
+            "x": 70,
+            "y": 760,
+            "width": 540,
+            "height": 1170,
+            "rotation": -6,
+            "zIndex": 2
+          },
+          "device": {
+            "x": 385,
+            "y": 600,
+            "width": 640,
+            "height": 1387,
+            "rotation": 4,
+            "zIndex": 3
           }
         }
       },
@@ -415,7 +424,48 @@
             "rotation": 0,
             "zIndex": 3
           }
-        }
+        },
+        "imageElements": [
+          {
+            "id": "m-coin",
+            "src": "/medals/logged-30.png",
+            "transform": {
+              "x": -45,
+              "y": 1040,
+              "width": 360,
+              "height": 360,
+              "rotation": -6,
+              "zIndex": 6
+            },
+            "fit": "contain"
+          },
+          {
+            "id": "m-hex",
+            "src": "/medals/workouts-30.png",
+            "transform": {
+              "x": 815,
+              "y": 1400,
+              "width": 310,
+              "height": 310,
+              "rotation": 8,
+              "zIndex": 6
+            },
+            "fit": "contain"
+          },
+          {
+            "id": "m-petal",
+            "src": "/medals/protein-7.png",
+            "transform": {
+              "x": 760,
+              "y": 545,
+              "width": 340,
+              "height": 340,
+              "rotation": 10,
+              "zIndex": 2
+            },
+            "fit": "contain"
+          }
+        ]
       },
       {
         "id": "k08-cards",

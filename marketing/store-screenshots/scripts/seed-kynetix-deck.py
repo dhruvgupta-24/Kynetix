@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PROJECT = ROOT / "app-store-screenshots.json"
 SHOT = "/screenshots/android/phone/en/"
 CARD = "/cards/"
+MEDAL = "/medals/"
 BONE_LINE = "rgba(242,241,236,0.16)"
 
 
@@ -32,6 +33,10 @@ def card(id_, src, x, y, w, rot, z, border=True, radius=22, shadow=70):
         el["border"] = BONE_LINE
         el["radius"] = radius
     return el
+
+
+def medal(id_, src, x, y, w, rot, z):
+    return {"id": id_, "src": MEDAL + src, "fit": "contain", "transform": t(x, y, w, w, rot, z)}
 
 
 def txt(id_, text, x, y, w, h, size, weight=800, color=None, align="left", z=6):
@@ -71,11 +76,11 @@ android = [
     slide("k03-dal", "two-devices", "SIZED TO YOUR PLATE", "DAL THAT KNOWS\nYOUR [ROTI].", SHOT + "dal_2.png",
           screenshotSecondary=SHOT + "dal_1.png",
           typography={"headlineScale": 1.12},
-          callout={"focusX": 0.22, "focusY": 0.685, "zoom": 2.0, "shape": "rounded"},
+          callout={"focusX": 0.31, "focusY": 0.657, "zoom": 1.6, "shape": "rounded"},
           transforms={"caption": t(40, 150, 1000, 330, 0, 4),
                       "deviceSecondary": phone(70, 760, 520, -6, 2),
                       "device": phone(420, 680, 600, 4, 3),
-                      "callout": t(330, 1500, 700, 190, -2, 6)},
+                      "callout": t(330, 1455, 700, 250, -2, 6)},
           textElements=[
               txt("dal-a", "2 roti  \u2192  70 g dal", 60, 470, 960, 60, 40, 600, "#B9B8B2", "center"),
               txt("dal-b", "+ 1 ladle rice  \u2192  130 g dal", 60, 540, 960, 60, 40, 700, "#FF6A3D", "center"),
@@ -92,14 +97,23 @@ android = [
                       "deviceSecondary": phone(80, 700, 560, -7, 2),
                       "device": phone(380, 590, 640, 4, 3)},
           textElements=[txt("sub", "Meals and lifts, read together.", 140, 430, 800, 70, 40, 500, "#55544F", "center")]),
-    # 06 WORKOUT: device on top, tilted, caption below.
-    slide("k06-sets", "device-top", "TRAINING", "EVERY SET.\n[ONE] TAP.", SHOT + "workout.png",
-          typography={"headlineScale": 1.3},
-          transforms={"device": phone(185, -150, 710, -5, 3), "caption": t(40, 1440, 1000, 400, 0, 4)}),
-    # 07 PRS: bone contrast slide, the finish screen.
+    # 06 TRAINING: the body that says what is ready in front, the set logger behind
+    # (the back phone is drawn dimmed).
+    slide("k06-sets", "two-devices", "KNOW WHAT'S READY", "EVERY SET.\nEVERY [MUSCLE].", SHOT + "body.png",
+          screenshotSecondary=SHOT + "workout.png",
+          typography={"headlineScale": 1.12},
+          transforms={"caption": t(40, 150, 1000, 360, 0, 4),
+                      "deviceSecondary": phone(70, 760, 540, -6, 2),
+                      "device": phone(385, 600, 640, 4, 3)}),
+    # 07 PRS: bone contrast slide, the finish screen and the medals it earns.
     slide("k07-prs", "hero", "SPLITS, PRS, STREAKS", "EVERY PR,\n[COUNTED].", SHOT + "done.png", inverted=True,
           typography={"headlineScale": 1.3},
-          transforms={"caption": t(40, 150, 1000, 380, 0, 4), "device": phone(175, 600, 730)}),
+          transforms={"caption": t(40, 150, 1000, 380, 0, 4), "device": phone(175, 600, 730)},
+          imageElements=[
+              medal("m-coin", "logged-30.png", -45, 1040, 360, -6, 6),
+              medal("m-hex", "workouts-30.png", 815, 1400, 310, 8, 6),
+              medal("m-petal", "protein-7.png", 760, 545, 340, 10, 2),
+          ]),
     # 08 CARDS + the rest: share cards fanned, the promises in one line.
     slide("k08-cards", "no-device", "SHARE CARDS", "MADE TO BE\n[POSTED].",
           typography={"headlineScale": 1.3},
@@ -150,6 +164,6 @@ data.update({
         "headlineWeight": 800, "headlineScale": 1, "headlineCase": "upper", "captionAlign": "auto",
     },
 })
-data["slidesByDevice"] = {"android": android, "feature-graphic": feature}
+data.setdefault("slidesByDevice", {}).update({"android": android, "feature-graphic": feature})
 PROJECT.write_text(json.dumps(data, indent=2) + "\n", encoding="utf8")
 print("seeded", len(android), "android screens + feature graphic")
