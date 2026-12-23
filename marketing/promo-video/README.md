@@ -1,6 +1,6 @@
 # Kynetix promo film
 
-The Play Store promo (1440p, 60 fps, about 52 s) as an HTML timeline,
+The Play Store promo (1440p, 60 fps, about 55 s) as an HTML timeline,
 rendered frame by frame. No new tools: it uses the Playwright and installed
 Google Chrome from `../store-screenshots`, plus ffmpeg.
 
@@ -19,8 +19,8 @@ node render.mjs --stills 7.5,15.5,43.8            # out/stills/*.png
 ## Footage
 
 Phone clips live outside the repo, in
-`Desktop/Kynetix-play-upload/video/clips/` (`typeit`, `dal`, `snap`, `sets`,
-`done`, `kyno`). They are recorded on a real phone with the QA build signed in
+`Desktop/Kynetix-play-upload/video/clips/` (`typeit`, `dal`, `snap`, `body`,
+`sets`, `done`, `medal`, `kyno`). They are recorded on a real phone with the QA build signed in
 as the demo account (see `kynetix_ui/tool/store_demo/`):
 
 1. Status bar demo mode on (clock 13:24, full battery, no notifications), and
@@ -39,7 +39,19 @@ clock from one with the right time instead of re-recording:
 `python clockfix.py png REF.png shot.png` (dark screens; it redraws the digits
 over each frame's own status-bar background).
 
-Each scene in `SCENES` lists its clip segments as `[from, to, speed]`.
+Each scene in `SCENES` lists its clip segments as `[from, to, speed]`, and its
+camera as `[scene seconds, scale, focus x, focus y]`: the focus is a point on
+the phone (0 to 1) that glides to the middle of the right half. Move in on the
+thing that changes; a phone at rest is unreadable on a phone.
+
+Trim each clip to what the film uses. The page loads only the clips between
+`--from` and `--to`, but a long all-intra clip still costs a lot of memory:
+rendering two pieces side by side is safe on 16 GB, four is not. Join pieces
+with ffmpeg's concat (`-c copy`), then add the music.
+
+While recording, hide pop-up notifications
+(`settings put global heads_up_notifications_enabled 0`) and put the old value
+back afterwards.
 
 ## Music
 

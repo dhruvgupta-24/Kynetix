@@ -14,7 +14,7 @@
   html, body { width: 2560px; height: 1440px; overflow: hidden; background: var(--bg); }
   #stage { position: absolute; inset: 0; overflow: hidden; color: var(--bone); font-family: "Inter K", sans-serif;
     background: radial-gradient(1400px 1000px at 72% 52%, #17171a 0%, var(--bg) 70%); }
-  .abs { position: absolute; will-change: transform, opacity; }
+  .abs { position: absolute; }
   .kicker { font: 600 26px/1 "Inter K"; letter-spacing: .24em; text-transform: uppercase; color: var(--muted); }
   .kicker b { color: var(--ember); font-weight: 600; }
   .head { font: 800 132px/0.98 "Bricolage K"; letter-spacing: -.02em; }
@@ -23,7 +23,7 @@
   .num { font: 700 112px/1 "Inter Tight K"; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
   .unit { font: 600 36px/1 "Inter K"; color: var(--muted); margin-left: 10px; letter-spacing: 0; }
   .pill { font: 600 30px/1 "Inter K"; color: var(--bone); border: 1.5px solid var(--line); border-radius: 999px; padding: 18px 28px; }
-  .phone { width: 572px; height: 1272px; border-radius: 78px; padding: 13px; background: linear-gradient(150deg, #2a2a2d, #121214 40%, #0d0d0f);
+  .phone { transform-origin: 0 0; width: 572px; height: 1272px; border-radius: 78px; padding: 13px; background: linear-gradient(150deg, #2a2a2d, #121214 40%, #0d0d0f);
     box-shadow: 0 0 0 1.5px rgba(242,241,236,.10), 0 60px 120px rgba(0,0,0,.55); }
   .screen { position: relative; width: 100%; height: 100%; border-radius: 66px; overflow: hidden; background: #000; }
   .screen video, .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
@@ -39,27 +39,43 @@
 // ── Timeline (seconds). The music is 84 BPM: a bar is 2.859 s, the first
 // downbeat lands at 0.683 s. Scene cuts sit on bar lines.
 const BAR = 2.859, B0 = 0.683, bar = (n) => +(B0 + n * BAR).toFixed(3);
-const CLIPS = new URLSearchParams(location.search).get('clips') || '../../../Kynetix-play-upload/video/clips';
+const PARAMS = new URLSearchParams(location.search);
+const CLIPS = PARAMS.get('clips') || '../../../Kynetix-play-upload/video/clips';
 
-// Each scene: [start, end), text, phone clip segments [clipStart, clipEnd, rate].
+// Each scene: [start, end), text, phone clip segments [clipStart, clipEnd, rate],
+// and the camera: [scene seconds, scale, focus x, focus y] (focus is a point on
+// the phone, 0 to 1; it glides to the middle of the phone's side of the stage).
+const REST = [1, 0.5, 0.5];
 const SCENES = [
   { id: 'intro', t0: 0, t1: bar(1) },
   { id: 'type', t0: bar(1), t1: bar(3), kicker: '<b>01</b> · Food', head: 'Type it like<br>you <em>say it.</em>',
-    sub: '“2 roti, 1 katori dal and aloo sabzi”', clip: 'typeit', segs: [[3.0, 10.1, 1.6], [11.0, 12.4, 1.0]] },
-  { id: 'dal', t0: bar(3), t1: bar(6), kicker: '<b>02</b> · Smart portions', head: 'Dal that knows<br>your <em>roti.</em>',
-    sub: 'Add rice and the dal grows with it, sized to how you eat.', clip: 'dal',
-    segs: [[6.5, 8.8, 1.3], [13.8, 16.0, 1.3], [19.2, 24.2, 1.6], [28.8, 31.6, 1.4]] },
-  { id: 'snap', t0: bar(6), t1: bar(8), kicker: '<b>03</b> · Snap', head: 'Or just<br><em>snap it.</em>',
-    sub: 'Kyno names each food and sizes the portion.', clip: 'snap', segs: [[5.0, 12.0, 1.6], [12.0, 13.4, 1.0]] },
-  { id: 'set', t0: bar(8), t1: bar(10), kicker: '<b>04</b> · Train', head: 'Every set.<br><em>One tap.</em>',
-    sub: 'Rest timer, plate maths and your last numbers, right there.', clip: 'sets', segs: [[0.3, 2.8, 1.0], [9.8, 13.0, 1.0]] },
-  { id: 'pr', t0: bar(10), t1: bar(12), kicker: '<b>05</b> · Progress', head: 'Every PR,<br><em>counted.</em>',
-    sub: 'Your bests, found for you the moment you finish.', clip: 'done', segs: [[0.0, 1.5, 1.0], [5.3, 9.518, 1.0]] },
-  { id: 'kyno', t0: bar(12), t1: bar(14), kicker: '<b>06</b> · Kyno', head: 'A coach that<br>reads <em>both.</em>',
-    sub: 'Your meals and your lifts, read together. Ideas from your own log.', clip: 'kyno', segs: [[1.6, 4.4, 1.0], [10.6, 13.518, 1.0]] },
-  { id: 'share', t0: bar(14), t1: bar(16), kicker: '<b>07</b> · Share', head: 'Made to be<br><em>posted.</em>', sub: 'Five share cards from every workout.' },
-  { id: 'end', t0: bar(16), t1: bar(16) + 6.1 },
+    sub: '“2 roti, 1 katori dal and aloo sabzi”', clip: 'typeit', segs: [[1.1, 3.1, 0.72], [3.85, 5.7, 0.75]],
+    cam: [[0.5, ...REST], [1.3, 1.5, 0.5, 0.24], [2.7, 1.5, 0.5, 0.24], [3.5, 1.42, 0.5, 0.46], [5.2, 1.42, 0.5, 0.5]] },
+  { id: 'dal', t0: bar(3), t1: bar(5), kicker: '<b>02</b> · Smart portions', head: 'Dal that knows<br>your <em>roti.</em>',
+    sub: 'Add a roti and the dal grows with it, sized to how you eat.', clip: 'dal', segs: [[2.0, 6.03, 0.74]],
+    cam: [[0.0, 1.42, 0.5, 0.5], [0.8, 1.62, 0.5, 0.56], [5.2, 1.7, 0.5, 0.57]] },
+  { id: 'snap', t0: bar(5), t1: bar(7), kicker: '<b>03</b> · Snap', head: 'Or just<br><em>snap it.</em>',
+    sub: 'Kyno names each food and sizes the portion.', clip: 'snap', segs: [[5.0, 12.0, 1.6], [12.0, 13.4, 1.0]],
+    cam: [[0.6, ...REST], [2.6, 1.12, 0.5, 0.42], [4.4, 1.4, 0.5, 0.66], [5.6, 1.44, 0.5, 0.68]] },
+  { id: 'body', t0: bar(7), t1: bar(9), kicker: '<b>04</b> · Recovery', head: 'Know what’s<br><em>ready.</em>',
+    sub: 'Tap a muscle and see if it has recovered.', clip: 'body', segs: [[1.9, 3.1, 1.0], [5.7, 8.0, 1.15], [9.1, 11.6, 1.0]],
+    cam: [[0.6, ...REST], [1.5, 1.5, 0.5, 0.6], [5.6, 1.62, 0.5, 0.62]] },
+  { id: 'set', t0: bar(9), t1: bar(11), kicker: '<b>05</b> · Train', head: 'Every set.<br><em>One tap.</em>',
+    sub: 'Rest timer, plate maths and your last numbers, right there.', clip: 'sets', segs: [[0.3, 2.8, 1.0], [9.8, 13.0, 1.0]],
+    cam: [[0.6, ...REST], [1.6, 1.34, 0.5, 0.36], [2.5, 1.34, 0.5, 0.4], [3.4, 1.4, 0.5, 0.72], [5.6, 1.44, 0.5, 0.74]] },
+  { id: 'pr', t0: bar(11), t1: bar(12), kicker: '<b>06</b> · Progress', head: 'Every PR,<br><em>counted.</em>',
+    sub: 'Found for you the moment you finish.', clip: 'done', segs: [[5.3, 8.3, 1.0]],
+    cam: [[0.3, 1.1, 0.5, 0.4], [2.8, 1.4, 0.5, 0.36]] },
+  { id: 'medal', t0: bar(12), t1: bar(14), kicker: '<b>07</b> · Badges', head: 'Earned.<br>Then <em>struck.</em>',
+    sub: 'Medals you can tilt, spin and turn over.', clip: 'medal', segs: [[1.7, 2.9, 1.2], [3.9, 5.6, 1.1], [7.4, 9.0, 1.0], [10.2, 10.95, 0.6]],
+    cam: [[0.3, ...REST], [1.3, 1.85, 0.5, 0.42], [5.6, 1.95, 0.5, 0.42]] },
+  { id: 'kyno', t0: bar(14), t1: bar(16), kicker: '<b>08</b> · Kyno', head: 'A coach that<br>reads <em>both.</em>',
+    sub: 'Your meals and your lifts. Ideas from your own log.', clip: 'kyno', segs: [[0.2, 2.1, 1.1], [7.2, 10.4, 0.85]],
+    cam: [[0.5, 1.05, 0.5, 0.4], [1.6, 1.12, 0.5, 0.36], [2.8, 1.42, 0.5, 0.44], [5.6, 1.46, 0.5, 0.46]] },
+  { id: 'share', t0: bar(16), t1: bar(17), kicker: '<b>09</b> · Share', head: 'Made to be<br><em>posted.</em>', sub: 'Five share cards from every workout.' },
+  { id: 'end', t0: bar(17), t1: bar(17) + 6.1 },
 ];
+const scene = (id) => SCENES.find((s) => s.id === id);
 const DURATION = SCENES[SCENES.length - 1].t1;
 
 // ── Easing and interpolation ────────────────────────────────────────────────
@@ -69,6 +85,20 @@ const outExpo = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
 const inCubic = (x) => x * x * x;
 const prog = (t, a, b) => clamp((t - a) / (b - a));
 const lerp = (a, b, x) => a + (b - a) * x;
+const inOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+
+// The camera over the whole film: every scene's keys on one line, so a scene
+// always starts from where the last one left off.
+const CAM = SCENES.flatMap((s) => (s.cam ?? []).map(([t, ...k]) => [s.t0 + t, ...k]));
+function camera(t) {
+  if (t <= CAM[0][0]) return CAM[0].slice(1);
+  for (let i = 1; i < CAM.length; i++) {
+    if (t > CAM[i][0]) continue;
+    const [a, b] = [CAM[i - 1], CAM[i]], x = inOut(prog(t, a[0], b[0]));
+    return [1, 2, 3].map((k) => lerp(a[k], b[k], x));
+  }
+  return CAM[CAM.length - 1].slice(1);
+}
 
 // ── Build the stage ─────────────────────────────────────────────────────────
 const stage = document.getElementById('stage');
@@ -100,8 +130,11 @@ const PHONE_X = 1640, PHONE_Y = 84;
 const phone = el(`<div class="abs phone" style="left:${PHONE_X}px;top:${PHONE_Y}px;opacity:0"><div class="screen" id="screen"></div></div>`);
 const screen = phone.querySelector('#screen');
 const videos = {};
+// Only the clips this stretch of film shows (render.mjs passes from and to):
+// all of them at once is several GB of decoded video.
+const FROM = Number(PARAMS.get('from') ?? 0), TO = Number(PARAMS.get('to') ?? DURATION);
 for (const s of SCENES) {
-  if (!s.clip || videos[s.clip]) continue;
+  if (!s.clip || videos[s.clip] || s.t1 < FROM || s.t0 - 0.3 > TO) continue;
   const v = document.createElement('video');
   v.src = `${CLIPS}/${s.clip}.mp4`; v.muted = true; v.preload = 'auto'; v.playsInline = true;
   screen.appendChild(v); videos[s.clip] = v;
@@ -120,10 +153,9 @@ for (const s of SCENES) {
 const typeNums = el(`<div class="abs row" style="left:${TEXT_X}px;top:880px;opacity:0">
   <span class="num" id="kc">0</span><span class="unit">kcal</span><span style="width:40px"></span>
   <span class="num" id="pr" style="color:#79D49B">0</span><span class="unit">g protein</span></div>`);
-const dalA = el(`<div class="abs row" style="left:${TEXT_X}px;top:880px;opacity:0;font:600 44px/1 'Inter K'">
-  <span style="color:#B9B8B2">2 roti</span><span class="arrow">→</span><span class="num" style="font-size:96px">70</span><span class="unit">g dal</span></div>`);
-const dalB = el(`<div class="abs row" style="left:${TEXT_X}px;top:1010px;opacity:0;font:600 44px/1 'Inter K'">
-  <span style="color:#B9B8B2">2 roti + 1 ladle rice</span><span class="arrow">→</span><span class="num" style="font-size:96px;color:var(--ember)">130</span><span class="unit">g dal</span></div>`);
+const dalRow = el(`<div class="abs row" style="left:${TEXT_X}px;top:880px;opacity:0;font:600 44px/1 'Inter K'">
+  <span class="num" id="rotiN">2</span><span class="unit">roti</span><span class="arrow" style="margin:0 14px">→</span>
+  <span class="num" id="dalN" style="color:var(--ember)">70</span><span class="unit">g dal</span></div>`);
 
 // Share cards (filled from cards/*.png when present).
 const CARDS = ['card-equivalent-graphite', 'card-sticker-on-tile', 'card-poster-paper', 'card-receipt-graphite', 'card-skyline-graphite'];
@@ -172,12 +204,17 @@ async function frame(t) {
   introB.style.opacity = (ib * (1 - iout)).toFixed(4);
   introB.style.transform = `translateY(${(lerp(30, 0, ib) - 40 * iout).toFixed(2)}px) scale(${lerp(1.04, 1, ib).toFixed(4)})`;
 
-  // Phone: rises in with the first scene, leaves before the share cards.
+  // Phone: rises in with the first scene, leaves before the share cards. The
+  // camera holds its focus in the middle of the right half.
+  const leave = scene('share').t0;
   const pin = outCubic(prog(t, bar(1) - 0.2, bar(1) + 0.6));
-  const pout = inCubic(prog(t, bar(14) - 0.4, bar(14) + 0.1));
+  const pout = inCubic(prog(t, leave - 0.4, leave + 0.1));
   phone.style.opacity = (pin * (1 - pout)).toFixed(4);
-  const drift = Math.sin(t * 0.35) * 6;
-  phone.style.transform = `translateY(${(lerp(260, 0, pin) + drift + 120 * pout).toFixed(2)}px) rotate(${(lerp(3, 0, pin) + Math.sin(t * 0.25) * 0.4).toFixed(3)}deg)`;
+  const [z, fx, fy] = camera(t);
+  const calm = 1 / z; // the drift shrinks as the camera closes in
+  const x = 1926 - z * fx * 572 - PHONE_X, y = 720 - z * fy * 1272 - PHONE_Y;
+  phone.style.transform = `translate(${x.toFixed(2)}px, ${(y + lerp(260, 0, pin) + Math.sin(t * 0.35) * 6 * calm + 120 * pout).toFixed(2)}px)`
+    + ` scale(${z.toFixed(4)}) rotate(${(lerp(3, 0, pin) + Math.sin(t * 0.25) * 0.4 * calm).toFixed(3)}deg)`;
 
   for (const s of SCENES) {
     if (s.h) textIn(s, t);
@@ -195,23 +232,25 @@ async function frame(t) {
   }
 
   // Type scene numbers: count up when the estimate lands in the clip.
-  const ty = SCENES[1], land = ty.t0 + (10.1 - 3.0) / 1.6;
+  const ty = scene('type'), land = ty.t0 + (3.1 - 1.1) / 0.72 + (4.4 - 3.85) / 0.75;
   const tn = outCubic(prog(t, land, land + 0.7));
   typeNums.style.opacity = (prog(t, land - 0.05, land + 0.2) * (1 - inCubic(prog(t, ty.t1 - 0.32, ty.t1)))).toFixed(4);
   typeNums.style.transform = `translateY(${lerp(20, 0, tn).toFixed(2)}px)`;
   document.getElementById('kc').textContent = Math.round(383 * tn);
   document.getElementById('pr').textContent = (13.7 * tn).toFixed(1);
 
-  // Dal scene: 70 g when the first dal row shows, 130 g when the second does.
-  const dl = SCENES[2];
-  const seg = (i) => dl.t0 + dl.segs.slice(0, i).reduce((sum, [a, b, r]) => sum + (b - a) / r, 0);
-  const aIn = outCubic(prog(t, seg(1) + 0.3, seg(1) + 0.8)), bIn = outCubic(prog(t, seg(3) + 0.4, seg(3) + 0.9));
-  const dOut = 1 - inCubic(prog(t, dl.t1 - 0.32, dl.t1));
-  dalA.style.opacity = (aIn * dOut).toFixed(4); dalA.style.transform = `translateX(${lerp(-24, 0, aIn).toFixed(2)}px)`;
-  dalB.style.opacity = (bIn * dOut).toFixed(4); dalB.style.transform = `translateX(${lerp(-24, 0, bIn).toFixed(2)}px)`;
+  // Dal scene: the line counts up with each tap on the phone (at 2.9 s and
+  // 5.35 s of the clip).
+  const dl = scene('dal'), tapAt = (c) => dl.t0 + (c - dl.segs[0][0]) / dl.segs[0][2];
+  const one = outCubic(prog(t, tapAt(2.9), tapAt(2.9) + 0.6)), two = outCubic(prog(t, tapAt(5.35), tapAt(5.35) + 0.6));
+  const dIn = outCubic(prog(t, dl.t0 + 0.3, dl.t0 + 0.8));
+  dalRow.style.opacity = (dIn * (1 - inCubic(prog(t, dl.t1 - 0.32, dl.t1)))).toFixed(4);
+  dalRow.style.transform = `translateX(${lerp(-24, 0, dIn).toFixed(2)}px)`;
+  document.getElementById('rotiN').textContent = 2 + (t >= tapAt(2.9) ? 1 : 0) + (t >= tapAt(5.35) ? 1 : 0);
+  document.getElementById('dalN').textContent = Math.round((70 + 35 * one + 35 * two) / 5) * 5;
 
   // Share cards fan out from a stack.
-  const sh = SCENES[7];
+  const sh = scene('share');
   cardEls.forEach((c, i) => {
     const a = outExpo(prog(t, sh.t0 + 0.15 + i * 0.09, sh.t0 + 0.95 + i * 0.09));
     const o = inCubic(prog(t, sh.t1 - 0.35, sh.t1));
@@ -221,7 +260,7 @@ async function frame(t) {
   });
 
   // End card: the shear assembles, then the lines.
-  const en = SCENES[8];
+  const en = scene('end');
   const w = outExpo(prog(t, en.t0, en.t0 + 0.9));
   wordmark.style.opacity = prog(t, en.t0, en.t0 + 0.3).toFixed(4);
   document.getElementById('wmt').setAttribute('transform', `translate(${lerp(-260, 70, w).toFixed(2)} 0)`);

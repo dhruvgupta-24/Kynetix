@@ -32,7 +32,11 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
   page.on('console', (m) => { if (m.type() === 'error') console.error('[page]', m.text()); });
-  const url = pathToFileURL(resolve(here, 'index.html')).href + '?clips=' + encodeURIComponent(pathToFileURL(clips).href);
+  // The page loads only the clips between from and to (stills: the times asked for).
+  const wanted = arg('stills', null)?.split(',').map(Number);
+  const span = wanted ? [Math.min(...wanted), Math.max(...wanted)] : [Number(arg('from', 0)), Number(arg('to', 1e6))];
+  const url = pathToFileURL(resolve(here, 'index.html')).href + '?clips=' + encodeURIComponent(pathToFileURL(clips).href)
+    + `&from=${span[0]}&to=${span[1]}`;
   await page.goto(url);
   await page.evaluate(() => window.FILM.ready);
   const duration = await page.evaluate(() => window.FILM.duration);
