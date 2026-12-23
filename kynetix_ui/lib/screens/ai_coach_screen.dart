@@ -658,7 +658,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       // the priced meal in words. Anything else on the photo, a menu or a
       // machine, goes to Kyno as it is.
       if (imageList.length == 1) {
-        meal = await _readPlate(imageList.single);
+        meal = await _readPlate(imageList.single, _pastDay);
         if (!mounted) return;
         if (meal != null) {
           marks = MealMarks.of(meal.result, remaining: remaining);
@@ -711,20 +711,23 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       // numbers.
       var raw = '';
       Future<void>? pricing;
+      var priced = false;
       void show({bool done = false}) {
         final parts = splitKynoReply(raw, done: done);
         if (parts.meal case final foods? when pricing == null && plate == null) {
           pricing = foods.estimate().then((r) {
             if (r.items.isEmpty) return;
-            meal = KynoMealOffer.of(foods, r, photo: imageList.firstOrNull);
+            meal = KynoMealOffer.of(foods, r, photo: imageList.firstOrNull, day: _pastDay);
             marks = MealMarks.of(r, remaining: remaining);
           }).catchError((Object e) {
             debugPrint('[AI_COACH_SCREEN] pricing the meal failed: ${e.runtimeType}');
           }).then((_) {
-            if (mounted && _loading | _isStreaming) show();
+            priced = true;
+            if (mounted && (_loading || _isStreaming)) show();
           });
         }
-        var text = fillMealMarks(parts.text, marks, done: done);
+        // Until the numbers are in, a sentence waits rather than losing them.
+        var text = fillMealMarks(parts.text, marks, done: done && (pricing == null || priced));
         if (parts.meal != null && marks != null) text = alignTotals(text, parts.meal!, marks!);
         _counting.value = plate != null || parts.counting || (parts.meal != null && marks == null);
         if (!done && text.trim().isNotEmpty && !_isStreaming) {
@@ -838,11 +841,11 @@ class _AiCoachScreenState extends State<AiCoachScreen>
   /// app can make out (Kyno then looks at the photo itself). Only the photo
   /// goes: the plate reader may be Google's free tier, and the privacy policy
   /// keeps what people write to Kyno away from it.
-  static Future<KynoMealOffer?> _readPlate(Uint8List photo) async {
+  static Future<KynoMealOffer?> _readPlate(Uint8List photo, DateTime? day) async {
     try {
       final foods = await MealPhotoService.instance.read(photo).timeout(const Duration(seconds: 30));
       final r = await foods.estimate();
-      return r.items.isEmpty ? null : KynoMealOffer.of(foods, r, photo: photo);
+      return r.items.isEmpty ? null : KynoMealOffer.of(foods, r, photo: photo, day: day);
     } catch (e) {
       debugPrint('[AI_COACH_SCREEN] plate not read: ${e is MealPhotoException ? e.kind.name : e.runtimeType}');
       return null;
@@ -902,7 +905,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
             role: _Role.assistant,
             text: '${guess ? 'My rough guess' : 'From the food list on your phone'}: '
                 '**${thousands(r.calories.mid)} kcal** and **${r.protein.mid.round()} g protein**.',
-            meal: KynoMealOffer(text: food, result: r),
+            meal: KynoMealOffer(text: food, result: r, day: _pastDay),
             offline: true,
           );
         }
@@ -1018,6 +1021,10 @@ class _AiCoachScreenState extends State<AiCoachScreen>
     // Shorter beside Kyno's face and "New chat", so it stays on one line.
     return _messages.isEmpty ? 'Your coach for food, training and recovery' : 'Food, training and recovery';
   }
+
+  /// The day this chat looks at, when it is not today: a meal logged from it
+  /// belongs there.
+  DateTime? get _pastDay => _isToday ? null : DateTime.tryParse(_dateKey);
 
   static String _prettyDate(String key) {
     final d = DateTime.tryParse(key);

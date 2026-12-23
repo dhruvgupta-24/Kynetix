@@ -12,6 +12,7 @@ import '../services/meal_photo_service.dart';
 import '../services/meal_repeat_service.dart';
 import '../ui/k_meal_mark.dart';
 import 'k_success_check.dart';
+import 'session_summary.dart' show dayMonth;
 
 // ─── One tap from Kyno's answer to the diary ──────────────────────────────────
 // Under an answer about food someone is eating: the foods, what they come to,
@@ -28,14 +29,23 @@ import 'k_success_check.dart';
 /// A meal Kyno read in the chat, and whether it has been logged. Lives with
 /// its message, so scrolling away and back keeps the state.
 class KynoMealOffer extends ChangeNotifier {
-  KynoMealOffer({required this.text, required this.result, this.title, this.unsure = const {}, this.photo});
+  KynoMealOffer({
+    required this.text,
+    required this.result,
+    this.title,
+    this.unsure = const {},
+    this.photo,
+    this.day,
+  });
 
-  factory KynoMealOffer.of(MealPhotoReading r, NutritionResult result, {Uint8List? photo}) => KynoMealOffer(
+  factory KynoMealOffer.of(MealPhotoReading r, NutritionResult result, {Uint8List? photo, DateTime? day}) =>
+      KynoMealOffer(
         text: r.mealText,
         title: r.title,
         result: result,
         unsure: {for (final f in r.foods) if (f.unsure) f.parsed.normalizedName.toLowerCase()},
         photo: photo,
+        day: day,
       );
 
   /// The meal as a person would type it: "2 roti, 150 g dal tadka".
@@ -47,15 +57,21 @@ class KynoMealOffer extends ChangeNotifier {
   final Set<String> unsure;
   final Uint8List? photo;
 
+  /// The past day the chat was about; null logs to today.
+  final DateTime? day;
+
   MealSection? _picked;
   MealEntry? _entry;
-  DateTime? _day;
+  DateTime? _loggedOn;
 
   /// The meal it goes to: the one picked, or the one it is time for.
   MealSection section([DateTime? now]) {
     final at = now ?? DateTime.now();
-    return _picked ?? DayDetailScreen.getSectionForTimeAndDate(at, at);
+    return _picked ?? DayDetailScreen.getSectionForTimeAndDate(at, day ?? at);
   }
+
+  /// "Lunch", or "Lunch, 12 Dec" when it is not today's.
+  String placeOf(MealSection s) => day == null ? s.displayName : '${s.displayName}, ${dayMonth(day!)}';
 
   MealEntry? get entry => _entry;
   bool get logged => _entry != null;
@@ -67,23 +83,24 @@ class KynoMealOffer extends ChangeNotifier {
 
   MealEntry log({MealSection? to}) {
     final now = DateTime.now();
-    final e = MealPhotoLogger.log(result: result, text: text, date: now, section: to ?? section(now), method: 'kyno');
-    _keep(e, now);
+    final on = day ?? now;
+    final e = MealPhotoLogger.log(result: result, text: text, date: on, section: to ?? section(now), method: 'kyno');
+    _keep(e, on);
     return e;
   }
 
-  void _keep(MealEntry e, DateTime day) {
+  void _keep(MealEntry e, DateTime on) {
     _entry = e;
-    _day = day;
+    _loggedOn = on;
     notifyListeners();
   }
 
   Future<void> undo() async {
-    final e = _entry, day = _day;
-    if (e == null || day == null) return;
+    final e = _entry, on = _loggedOn;
+    if (e == null || on == null) return;
     _entry = null;
     notifyListeners();
-    await MealRepeatService.undo(day, [e]);
+    await MealRepeatService.undo(on, [e]);
   }
 
   /// What Kyno is told about this card on the next turn.
@@ -119,18 +136,18 @@ class KynoLogCard extends StatelessWidget {
   }
 
   Future<void> _edit(BuildContext context) async {
-    final now = DateTime.now();
+    final now = DateTime.now(), on = offer.day ?? now;
     final saved = await Navigator.of(context).push<dynamic>(
       kRiseRoute<dynamic>(
         builder: (_) => AddMealScreen(
           section: offer.section(now),
-          date: now,
+          date: on,
           initialResult: offer.result,
           photo: offer.photo,
         ),
       ),
     );
-    if (saved is MealEntry) offer._keep(saved, now);
+    if (saved is MealEntry) offer._keep(saved, on);
   }
 
   @override
@@ -245,7 +262,7 @@ class KynoLogCard extends StatelessWidget {
         key: const ValueKey('open'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          KButton(label: 'Log to ${offer.section().displayName}', onTap: () => offer.log(to: offer.section())),
+          KButton(label: 'Log to ${offer.placeOf(offer.section())}', onTap: () => offer.log(to: offer.section())),
           Wrap(
             alignment: WrapAlignment.center,
             spacing: KSpacing.lg,
@@ -259,7 +276,7 @@ class KynoLogCard extends StatelessWidget {
 
   Widget _logged(BuildContext context) {
     final e = offer.entry!;
-    final said = 'Logged to ${e.section.displayName}';
+    final said = 'Logged to ${offer.placeOf(e.section)}';
     return Semantics(
       key: const ValueKey('logged'),
       container: true,

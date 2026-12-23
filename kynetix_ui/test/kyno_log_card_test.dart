@@ -224,6 +224,21 @@ void main() {
     });
   });
 
+  testWidgets('a chat about a past day logs to that day', (tester) async {
+    final day = DateTime.now().subtract(const Duration(days: 3));
+    AiCoachService.debugReply = (_, _, _) => Stream.fromIterable([_reply]);
+    await pumpReal(tester, AiCoachScreen(key: UniqueKey(), dateKey: dateKey(day)), settle: false);
+    await ask(tester, '2 roti and zorble stew');
+    await settle(tester);
+    final button = find.textContaining(RegExp(r'^Log to .+, \d+ \w+$'));
+    expect(button, findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await settle(tester);
+    expect(logged(), isEmpty);
+    expect(logFor(day).allEntries, hasLength(1));
+  });
+
   testWidgets('no connection: the phone answers from its own table', (tester) async {
     AiCoachService.debugReply = (_, _, _) => Stream.error(const SocketException('offline'));
     await open(tester);
