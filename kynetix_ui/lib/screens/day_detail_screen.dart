@@ -31,6 +31,7 @@ import '../ui/k_text_morph.dart';
 import '../ui/k_meal_mark.dart';
 import '../ui/k_rolling.dart';
 import '../widgets/k_success_check.dart';
+import '../widgets/log_meal_tiles.dart';
 
 class DayDetailScreen extends StatefulWidget {
   final DateTime date;
@@ -512,29 +513,13 @@ class _DayDetailContentState extends State<_DayDetailContent> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      KOptionRow(
-                        icon: KIcons.camera,
-                        title: 'Snap a meal',
-                        subtitle: 'Point at your plate. Kyno names each food and sizes it.',
-                        onTap: () => Navigator.pop(ctx, 'photo'),
-                      ),
-                      const KHairline(indent: 40),
-                      KOptionRow(
-                        icon: KIcons.kyno,
-                        leading: const KynoMark(size: 24, outlined: true),
-                        title: 'Describe it',
-                        subtitle: 'Type it like you\'d say it. Kyno does the maths.',
-                        onTap: () => Navigator.pop(ctx, 'ai'),
-                      ),
-                      const KHairline(indent: 40),
-                      KOptionRow(
-                        icon: KIcons.scan,
-                        title: 'Scan a barcode',
-                        subtitle: 'Packaged food. Logs the exact pack, like 40 g.',
-                        onTap: () => Navigator.pop(ctx, 'scan'),
+                      LogMealTiles(
+                        onSnap: () => Navigator.pop(ctx, 'photo'),
+                        onDescribe: () => Navigator.pop(ctx, 'ai'),
+                        onScan: () => Navigator.pop(ctx, 'scan'),
                       ),
                       if (repeat != null) ...[
-                        const KHairline(indent: 40),
+                        const SizedBox(height: KSpacing.sm),
                         KOptionRow(
                           icon: Icons.replay_rounded,
                           title: 'Same as ${repeat.when}',

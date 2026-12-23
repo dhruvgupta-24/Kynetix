@@ -2184,7 +2184,7 @@ class _MarkdownText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MarkdownBody(
-      data: noEmDash(text),
+      data: tightBold(noEmDash(text)),
       styleSheet: _markdownSheet(),
       // Never fetch images from model output: a planted instruction (e.g. in
       // a crowd-sourced product name) could put the user's data in an image

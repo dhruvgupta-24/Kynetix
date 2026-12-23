@@ -57,3 +57,10 @@ String noEmDash(String s) {
       .replaceAll(RegExp(r'\s*' + dash + r'\s*'), ', ')
       .replaceAll(', ,', ',');
 }
+
+final RegExp _looseBold = RegExp(r'\*\*(\s*)([^*\n]+?)(\s*)\*\*');
+
+/// Bold the way the model meant it. "**130 g + **" is not bold in Markdown
+/// (no space may touch the marks) and would show its asterisks; the spaces
+/// move outside.
+String tightBold(String s) => s.replaceAllMapped(_looseBold, (m) => '${m[1]}**${m[2]}**${m[3]}');
