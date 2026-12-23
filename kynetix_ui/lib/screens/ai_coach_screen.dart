@@ -660,12 +660,17 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       if (imageList.length == 1) {
         meal = await _readPlate(imageList.single, _pastDay);
         if (!mounted) return;
-        if (meal != null) {
-          marks = MealMarks.of(meal.result, remaining: remaining);
-          _counting.value = true;
-        }
+      } else if (imageList.isEmpty) {
+        // "How many calories in 2 roti": the app knows how to price that, so
+        // the answer never hangs on what the model makes of it.
+        meal = await _priceNamed(foodToPrice(text), _pastDay);
+        if (!mounted) return;
       }
       final plate = meal;
+      if (plate != null) {
+        marks = MealMarks.of(plate.result, remaining: remaining);
+        _counting.value = true;
+      }
       // Everything before this question. Photos stay in the thread as a note
       // (Kyno's reply already describes them); answers written on the phone
       // while the AI was down aren't the model's words, so they're left out.
@@ -694,7 +699,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
 
       final dayPlan = widget.embedded ? WorkoutService.instance.planFor(DateTime.now()) : null;
       final stream = AiCoachService.instance.streamMessage(
-        message:                plate == null ? text : plateMessage(plate.result, marks!, text),
+        message:                plate == null ? text : plateMessage(plate.result, marks!, text, photo: imageList.isNotEmpty),
         imagesBytes:            plate == null ? imageList : const [],
         logCard:                plate == null,
         dateKey:                _dateKey,
@@ -703,7 +708,7 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         targetCaloriesOverride: widget.targetCaloriesOverride,
         conversationHistory:    history,
         weightContext:          widget.weightContext,
-        appContext:             plate != null || foodAskedAbout(text) != null ? brief?.aboutAMeal : brief?.json,
+        appContext:             plate != null ? brief?.aboutAMeal : brief?.json,
       );
 
       // What arrives, and what of it can be shown yet (see kyno_reply.dart):
@@ -782,9 +787,9 @@ class _AiCoachScreenState extends State<AiCoachScreen>
       if (!mounted) return;
       debugPrint('[AI_COACH_SCREEN] Stream failed: $e');
       _counting.value = false;
-      // The photo was read and priced; only Kyno's words are missing. The
-      // numbers and the button are what was asked for.
-      if (imageList.isNotEmpty && meal != null) {
+      // The food was priced; only Kyno's words are missing. The numbers and
+      // the button are what was asked for.
+      if (meal != null) {
         final n = marks!;
         setState(() {
           _loading = false;
@@ -834,6 +839,21 @@ class _AiCoachScreenState extends State<AiCoachScreen>
         _streamingTextNotifier.value = '';
       });
       _onContent(ease: true);
+    }
+  }
+
+  /// The food named in a question, priced by the app; null when none is named
+  /// or the app could only guess.
+  static Future<KynoMealOffer?> _priceNamed(String? food, DateTime? day) async {
+    if (food == null) return null;
+    try {
+      final r = await NutritionPipeline.instance.estimateMeal(food).timeout(const Duration(seconds: 20));
+      return r.items.isEmpty || r.calories.mid <= 0 || r.fallbackReason != null
+          ? null
+          : KynoMealOffer(text: food, result: r, day: day);
+    } catch (e) {
+      debugPrint('[AI_COACH_SCREEN] food not priced: ${e.runtimeType}');
+      return null;
     }
   }
 

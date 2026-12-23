@@ -143,7 +143,10 @@ class MealMarks {
 }
 
 final RegExp _mark = RegExp(r'\{\{\s*(kcal_left|protein_left|kcal|protein|carbs|fat)\s*\}\}');
-final RegExp _halfMark = RegExp(r'\{\{?[a-z_\s]*\}?$');
+final RegExp _halfMark = RegExp(r'\{\{?[a-z_\d.,\s]*\}?$');
+
+/// A number the model put where a mark's name goes: "{{313}} kcal".
+final RegExp _numberMark = RegExp(r'\{\{\s*(\d[\d.,]*)\s*\}\}');
 
 /// "{{kcal_left}} kcal** left": over the target reads as over, not "-120 left".
 final RegExp _over = RegExp(r'\{\{\s*kcal_left\s*\}\}(\*{0,2}\s*kcal\*{0,2})\s+left\b');
@@ -153,6 +156,7 @@ final RegExp _over = RegExp(r'\{\{\s*kcal_left\s*\}\}(\*{0,2}\s*kcal\*{0,2})\s+l
 /// came is dropped rather than shown with a hole.
 String fillMealMarks(String text, MealMarks? n, {required bool done}) {
   if (!text.contains('{')) return text;
+  text = text.replaceAllMapped(_numberMark, (m) => m[1]!);
   if (n != null) {
     final left = n.kcalLeft;
     if (left != null && left < 0) {
@@ -184,9 +188,10 @@ String fillMealMarks(String text, MealMarks? n, {required bool done}) {
       .trim();
 }
 
-/// What Kyno is told about a photographed meal the app has already read and
-/// priced: it answers the question in words, with these very numbers.
-String plateMessage(NutritionResult r, MealMarks n, String asked) {
+/// What Kyno is told about a meal the app has already priced, from a photo or
+/// from the food named in the question: it answers in words, with these very
+/// numbers.
+String plateMessage(NutritionResult r, MealMarks n, String asked, {bool photo = true}) {
   final foods = [
     for (final i in r.items) '${foodAmount(i.quantity, i.unit)} ${i.name} (${i.calories.mid.round()} kcal)',
   ].join(', ');
@@ -194,7 +199,7 @@ String plateMessage(NutritionResult r, MealMarks n, String asked) {
     if (n.kcalLeft case final k?) k < 0 ? '${-k} kcal over the target' : '$k kcal left',
     if (n.proteinLeft case final p?) '${math.max(0, p)} g protein left',
   ].join(' and ');
-  return '[I sent a photo of my food. The app read it as: $foods. '
+  return '[${photo ? 'I sent a photo of my food. The app read it as' : 'The app looked up the food I ask about'}: $foods. '
       'Total: ${n.kcal} kcal, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat.'
       '${left.isEmpty ? '' : ' Today after it: $left.'} '
       'It is not logged yet; the app shows the foods and a log button itself, so do not mention logging and do not '
@@ -247,17 +252,33 @@ final RegExp _asksNumbers = RegExp(
   r'(?:\s+(?:have|has|contains?))?\s*\??$',
   caseSensitive: false,
 );
-final RegExp _saysAte = RegExp(
-  r'^(?:please\s+)?(?:log|add|i\s+(?:just\s+)?(?:had|ate|drank))\s+(.+?)\s*[.!]?$',
-  caseSensitive: false,
-);
+final RegExp _tellsToLog = RegExp(r'^(?:please\s+)?(?:log|add)\s+(.+?)\s*[.!]?$', caseSensitive: false);
+final RegExp _saysAte = RegExp(r'^i\s+(?:just\s+)?(?:had|ate|drank)\s+(.+?)\s*[.!]?$', caseSensitive: false);
 final RegExp _pointing = RegExp(r'^(?:this|that|it|these|those|my|the)\b', caseSensitive: false);
 
-/// The food in "how many calories in 2 roti and dal" or "I had a samosa";
-/// null when the question is about something else, or only points at it.
-String? foodAskedAbout(String text) {
+/// "How much protein do I need in a day" names no food, and neither does "I
+/// had a bad day".
+final RegExp _notFood = RegExp(
+  r"\b(?:i|i'm|me|we|you|need|should|burn|burnt|burned|day|days|daily|today|yesterday|tonight|night|week|month|goal|target|"
+  r'left|workout|session|gym|run|walk|time|sleep|nap|pain|ache|headache|cold|fever|injury|question|doubt|break)\b',
+  caseSensitive: false,
+);
+
+/// The food whose numbers are asked for, or that is to be logged: "how many
+/// calories in 2 roti and dal", "log 200 g curd". Null when the message is
+/// about something else, or only points at the food ("in this").
+String? foodToPrice(String text) => _foodIn(text, [_asksNumbers, _tellsToLog]);
+
+/// Like [foodToPrice], and also what someone says they had.
+String? foodAskedAbout(String text) => _foodIn(text, [_asksNumbers, _tellsToLog, _saysAte]);
+
+String? _foodIn(String text, List<RegExp> ways) {
   final t = text.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (t.length > 160) return null;
-  final food = (_asksNumbers.firstMatch(t) ?? _saysAte.firstMatch(t))?[1]?.trim();
-  return food == null || food.length < 3 || _pointing.hasMatch(food) ? null : food;
+  for (final way in ways) {
+    final food = way.firstMatch(t)?[1]?.trim();
+    if (food == null) continue;
+    return food.length < 3 || _pointing.hasMatch(food) || _notFood.hasMatch(food) ? null : food;
+  }
+  return null;
 }

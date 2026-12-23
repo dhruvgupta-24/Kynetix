@@ -245,7 +245,25 @@ void main() {
     await ask(tester, 'how many calories in 2 roti');
     await settle(tester);
     expect(find.byType(KynoLogCard), findsOneWidget);
+    expect(page(tester), contains("That's about"));
+    await ask(tester, 'I had 2 egg');
+    await settle(tester);
     expect(page(tester), contains('From the food list on your phone'));
+  });
+
+  testWidgets('a food asked for by name is priced by the app, whatever the AI does', (tester) async {
+    final sent = <String>[];
+    AiCoachService.debugReply = (m, _, _) {
+      sent.add(m);
+      return Stream.value('Light and easy.'); // no block at all
+    };
+    await open(tester);
+    await ask(tester, 'how many calories in 2 roti?');
+    await settle(tester);
+    final offer = tester.widget<KynoLogCard>(find.byType(KynoLogCard)).offer;
+    expect(sent.single, contains('Total: ${offer.result.calories.mid.round()} kcal'));
+    expect(sent.single, contains('looked up the food I ask about'));
+    expect(offer.text, '2 roti');
   });
 
   testWidgets('an ordinary answer has no card, and big text fits', (tester) async {

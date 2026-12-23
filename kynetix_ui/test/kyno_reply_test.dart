@@ -46,6 +46,15 @@ void main() {
     }
   });
 
+  test('digits where a mark belongs are still just a number', () {
+    // The live model, 23 December.
+    expect(fillMealMarks('About **{{313}} kcal** and {{ 1,865 }} kcal left', _marks, done: true),
+        'About **313 kcal** and 1,865 kcal left');
+    for (final half in ['About **{{', 'About **{{31', 'About **{{313}']) {
+      expect(fillMealMarks(half, _marks, done: false), 'About **');
+    }
+  });
+
   test('over the target reads as over', () {
     const over = MealMarks(kcal: 900, protein: 20, carbs: 0, fat: 0, kcalLeft: -120, proteinLeft: -4);
     expect(fillMealMarks('{{kcal_left}} kcal left, {{protein_left}} g protein left.', over, done: true),
@@ -132,7 +141,7 @@ void main() {
     ]) {
       expect(foodAskedAbout(q), food, reason: q);
     }
-    for (final q in ['how much calories in this', 'what should I eat', 'why is my bench stuck', 'log this', 'how many calories did I eat today']) {
+    for (final q in ['how much protein do I need in a day', 'I had a bad day', 'I had a good workout', 'how many calories do I burn on a walk', 'protein in my diet', 'how much calories in this', 'what should I eat', 'why is my bench stuck', 'log this', 'how many calories did I eat today']) {
       expect(foodAskedAbout(q), isNull, reason: q);
     }
   });
