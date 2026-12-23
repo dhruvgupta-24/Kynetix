@@ -180,6 +180,7 @@ class ExerciseLibraryService extends ChangeNotifier {
       for (final def in _allDefinitions) {
         _byId[def.id] = def;
       }
+      ExerciseIdentity.instance.inCatalog = (id) => _byId[id]?.toExercise();
       // Lets saved exercises be labelled by their library equipment.
       ExerciseClassifier.registerLibraryEquipment({
         for (final def in _allDefinitions) def.id: def.equipment,

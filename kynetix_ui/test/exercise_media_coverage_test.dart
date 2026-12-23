@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kynetix/data/exercise_classification.dart';
 import 'package:kynetix/models/exercise_definition.dart';
 import 'package:kynetix/models/workout_split.dart';
+import 'package:kynetix/services/exercise_identity.dart';
 import 'package:kynetix/services/exercise_library_service.dart';
 import 'package:kynetix/services/exercise_media_service.dart';
 
@@ -193,7 +194,7 @@ void main() {
     final misspelt = RegExp(
       r'\b(revers|rollerer|rollerout|peacher|sitted|keens|depresor|breeding|supper legs|side bent|squad)\b',
       caseSensitive: false);
-    for (final d in ExerciseLibraryService.instance.libraryDefinitions) {
+    for (final d in ExerciseLibraryService.instance.catalog) {
       for (final n in {d.canonicalName, d.displayName}) {
         if (n.isEmpty || broken.hasMatch(n) || leftover.hasMatch(n) || misspelt.hasMatch(n)) {
           bad.add('${d.id} "$n"');
@@ -228,7 +229,7 @@ void main() {
 
   test('two exercises share a name only when they are one movement', () {
     final byName = <String, Set<String>>{};
-    for (final d in ExerciseLibraryService.instance.libraryDefinitions) {
+    for (final d in ExerciseLibraryService.instance.catalog) {
       (byName['${d.displayName.toLowerCase()} | ${d.equipmentGroup}'] ??= {}).add(d.id);
     }
     byName.forEach((name, ids) {
@@ -251,7 +252,7 @@ void main() {
     };
     renamed.forEach((name, id) {
       final hits = ExerciseLibraryService.instance.search(query: name, limit: 5);
-      expect(hits.map((d) => d.id), contains(id), reason: name);
+      expect(hits.map((d) => d.id), contains(ExerciseIdentity.instance.idOf(id)), reason: name);
     });
   });
 

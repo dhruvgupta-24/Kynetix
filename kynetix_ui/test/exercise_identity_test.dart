@@ -81,6 +81,11 @@ void main() {
       expect(twice.values.toList(), [
         ['seated_cable_row', 'close_grip_cable_row'],
       ]);
+      final names = <String, List<String>>{};
+      for (final d in lib.catalog) {
+        names.putIfAbsent(d.displayName.toLowerCase(), () => []).add(d.id);
+      }
+      expect({for (final e in names.entries) if (e.value.length > 1) e.key: e.value}, isEmpty);
     });
 
     test('no entry is lost: every folded id still opens the exercise it is', () {

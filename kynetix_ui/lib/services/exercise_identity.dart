@@ -67,12 +67,18 @@ class ExerciseIdentity {
     '0027': 'bb_row', '0292': 'db_row', '0606': 'tbar_row', '0861': 'seated_cable_row',
     '0218': 'wide_grip_seated_row', '0198': 'lat_pulldown', '0652': 'pullups',
     '0238': 'cable_pullover', '0406': 'shrugs',
-    '1456': 'ohp', '2137': 'arnold_press', '0405': 'db_shoulder_press',
+    '1457': 'ohp', '2137': 'arnold_press', '0405': 'db_shoulder_press',
     '0869': 'machine_shoulder_press', '0334': 'lateral_raise', '0178': 'cable_lateral_raise',
     '0233': 'face_pull', '0602': 'rear_delt_fly',
     '0031': 'bb_curl', '0313': 'hammer_curl', '0315': 'incline_db_curl', '0868': 'cable_curl',
     '0592': 'machine_preacher_curl', '0200': 'tri_pushdown', '0201': 'rod_tricep_pushdown',
     '1722': 'overhead_tri_ext', '0060': 'skullcrusher',
+    // The dataset's own repeats: one name twice, or one lift filmed from
+    // another side.
+    '1371': '0088', '1680': '0422', '2800': '2799', '2802': '2801', '1288': '1286',
+    '1461': 'squat', '1462': 'squat', '1463': 'leg_press', '1464': 'leg_press',
+    '1765': '0437', '2292': '0376', '0304': '0305', '1439': '0580', '0513': '0514',
+    '0416': '0294', '0429': '0382', '1654': '0382', '0434': '0432',
     // An id only old logs carry.
     'db_curl': '0294',
   };
@@ -181,8 +187,11 @@ class ExerciseIdentity {
     for (final m in _merges.values) {
       if (!m.apart && m.into.id == id) return m.into;
     }
-    return null;
+    return inCatalog?.call(id);
   }
+
+  /// Looks an exercise up in the loaded catalog (set by the library).
+  Exercise? Function(String id)? inCatalog;
 
   static final Map<String, Exercise> _own = {for (final e in deduplicatedLibrary) e.id: e};
 
