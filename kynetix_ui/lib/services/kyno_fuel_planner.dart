@@ -11,6 +11,7 @@ import 'dart:math' as math;
 
 import '../data/kyno_food_catalog.dart';
 import '../models/day_log.dart';
+import '../ui/k_format.dart' show thousands;
 
 /// What's left of the day's targets (never negative except [kcal], which is
 /// negative when the user is already over).
@@ -393,7 +394,7 @@ abstract final class KynoFuelPlanner {
   }
 
   static String _headline(FuelGap gap) {
-    final k = gap.kcal.round();
+    final k = thousands(gap.kcal);
     final p = gap.protein.round();
     if (gap.caloriesDone && !gap.proteinDone) {
       return 'Calories are basically done. Close the last $p g of protein with something lean.';

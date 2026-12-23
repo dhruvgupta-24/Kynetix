@@ -6,6 +6,7 @@ import '../models/user_profile.dart';
 import '../services/day_pattern_service.dart';
 import '../services/nutrition_target_engine.dart';
 import 'day_fuel.dart' show displayKcal, displayProtein;
+import '../ui/k_format.dart' show thousands;
 
 // ─── CoachService ─────────────────────────────────────────────────────────────
 //
@@ -85,7 +86,7 @@ class CoachService {
         out.add(CoachInsight(
           type:       CoachInsightType.info,
           message:    'Protein is in a good place.',
-          actionHint: 'About ${remainCal.round()} kcal left. Eat them however you like.',
+          actionHint: 'About ${thousands(remainCal)} kcal left. Eat them however you like.',
         ));
       }
     }
@@ -95,7 +96,7 @@ class CoachService {
     if (calRat > 1.12) {
       out.add(CoachInsight(
         type:       CoachInsightType.overGoal,
-        message:    '${cal.round()} kcal, over today\'s target.',
+        message:    '${thousands(cal)} kcal, over today\'s target.',
         actionHint: proRat >= 0.85
             ? 'Protein is done too. No stress, tomorrow\'s a fresh page.'
             : 'If you eat again, keep it light and high in protein.',
@@ -137,7 +138,7 @@ class CoachService {
       // late-logging, likely genuinely under-eaten.
       out.add(CoachInsight(
         type:       CoachInsightType.underEaten,
-        message:    '${cal.round()} kcal so far. There\'s still room.',
+        message:    '${thousands(cal)} kcal so far. There\'s still room.',
         actionHint: 'Have a proper meal. A very low day isn\'t the goal.',
       ));
     }
@@ -200,7 +201,7 @@ class CoachService {
     if (calRat < 0.55 && hour >= 15) {
       return CoachInsight(
         type:       CoachInsightType.underEaten,
-        message:    'You trained, and you\'re at ${cal.round()} kcal so far.',
+        message:    'You trained, and you\'re at ${thousands(cal)} kcal so far.',
         actionHint: 'Under-fuelling slows recovery. Have a proper meal with protein in it.',
       );
     }

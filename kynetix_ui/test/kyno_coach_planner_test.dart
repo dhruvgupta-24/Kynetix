@@ -169,7 +169,7 @@ void main() {
     expect(p.verdict, SessionVerdict.belowPar);
     expect(p.verdictLine, startsWith('Today was below your level'));
     final findings = p.causes.map((c) => c.finding).join(' | ');
-    expect(findings, contains('1400 of 2400 kcal the day before'));
+    expect(findings, contains('1,400 of 2,400 kcal the day before'));
     expect(findings, contains('Protein was 60 of 140 g the day before'));
     expect(findings, contains('slept 5.5 h'));
   });

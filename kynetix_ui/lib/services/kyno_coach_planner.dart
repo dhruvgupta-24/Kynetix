@@ -4,6 +4,7 @@ import '../data/exercise_classification.dart';
 import '../models/exercise_definition.dart';
 import '../models/workout_session.dart';
 import '../models/workout_split.dart';
+import '../ui/k_format.dart' show thousands;
 
 // ─── KynoCoachPlanner ─────────────────────────────────────────────────────────
 //
@@ -575,7 +576,7 @@ class KynoCoachPlanner {
       if (d == null || !d.logged) continue;
       if (d.calorieTarget > 0 && d.calories < d.calorieTarget * 0.8) {
         causes.add(PerformanceCause(
-          'You ate ${d.calories.round()} of ${d.calorieTarget.round()} kcal $label.',
+          'You ate ${thousands(d.calories)} of ${thousands(d.calorieTarget)} kcal $label.',
           'Under-fuelled lifts feel heavy. Eat close to target the day before training, with carbs (rice, roti, poha) 2 to 3 hours before.',
         ));
       }

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/day_log.dart';
 import 'body_metrics_service.dart';
 import 'health_service.dart';
+import '../ui/k_format.dart' show thousands;
 
 // ─── Adaptive expenditure ─────────────────────────────────────────────────────
 //
@@ -101,10 +102,10 @@ class ExpenditureEstimate {
             ? 'dropped ${change.abs().toStringAsFixed(1)} kg'
             : 'rose ${change.toStringAsFixed(1)} kg';
     final s = StringBuffer(
-      'You ate about ${avgIntakeKcal!.round()} kcal a day on $loggedDays logged days, '
+      'You ate about ${thousands(avgIntakeKcal!)} kcal a day on $loggedDays logged days, '
       'and your trend weight $dir over $trendSpanDays days. ',
     );
-    s.write('That points to about ${observedKcal!.round()} kcal a day');
+    s.write('That points to about ${thousands(observedKcal!)} kcal a day');
     if (clamped) s.write(' (kept within 30% of the formula until more data agrees)');
     s.write('.');
     return s.toString();
